@@ -46,6 +46,15 @@
 - **证据**：vault `6a5e33d`（T8 5 卡 -1 空行）。
 - **普适教训**：**round-trip 序列化器的「不变集」须显式定义**——fm 字段值 round-trip（T7 测），但格式细节（frontmatter 后空行 / 缩进 / 引号风格）不在不变集（canonical 化刻意统一）。设计 serialize 时明确「保什么（值）、不保什么（格式）」，避免 reformat 意外移除被当 bug。
 
+### L13. CRLF hash 在新函数复发（L11 延续）+ brief 判据 bug 由 TDD 首跑兜底（M2·T4/T5）
+
+- **阶段 / 功能**：Phase III · M2 · T4（body 重建 `_regen_topic_body`）+ T5（成员反查 + 共享函数 `_regen_topics_two_zones`）。
+- **现象**：① T5 `_regen_topics_two_zones` 用 `hashlib.sha256(new_text.encode("utf-8"))`(LF) 算 hash（L11 复发），reviewer 抓（compile.py 其他 5 处 content_hash 全用 `read_bytes`，T5 是唯一例外）；② T4 brief 的 `_strip_trailing_static_section` 判据（末 `## ` 节含静态 `[[]]` 链接才剥）有 bug——fixture 把 zone②标题与 DV 围栏块拼同 part，`dv.start()` 落 zone②标题后，标题节不含静态链接→判据不成立→不剥→旧 zone①残留，TDD **首跑 GREEN 1 FAIL** 定位。
+- **根因**：① **L11 教训未主动扩散到新写代码**——新写算磁盘态 hash 的函数默认 `encode`，忘了 `read_bytes`（L11 当时只修了 retro-fit/reformat 脚本 + AGENTS 口径，没立成编码规范）；② **brief 不是绝对真理**——plan agent 写的判据（`_strip_trailing_static_section`）可能有边界 bug（zone②标题落 head 的边角），静态审 plan 难发现。
+- **对策**：① T5 fix 改 `card.read_bytes()`（L11 标准应用）；② T4 fix 改「剥首个 `## ` 行起全部」（intro 按 SCHEMA §6.4 无 `## `，不伤 intro）；③ **L11 立成编码规范**：所有算「磁盘态 content_hash」的函数第一反应 `read_bytes`（落盘字节），不用 `encode`（内存字符串）；④ **brief 判据须 TDD 首跑验证**——RED→GREEN 首跑 FAIL 是验证 brief 边界的机制。
+- **证据**：M2 T4 commit `31ccaee`（brief bug 修复）+ T5 commit `229ebe1`（CRLF read_bytes fix）；T4 首跑 FAIL 是发现 brief bug 的关键（静态审 + Self-Review 未抓）。
+- **普适教训**：① **跨 Task 踩坑教训须主动扩散到新写代码**——不要等 reviewer 抓复发，L11 这类「hash 口径」教训应沉淀为编码规范（新写 hash 函数默认 read_bytes），而非逐次事后修；② **brief（plan agent 产出）非绝对真理**——判据/边界可能有 bug，TDD RED→GREEN **首跑 FAIL** 是验证 brief 的机制（T4 首跑定位 `_strip` bug，是 TDD 价值的真体现，非假绿）；reviewer（独立核 diff）+ TDD（首跑验证 brief）双重兜底 brief bug。
+
 ---
 
 ## 一、Phase II · 自动化（T5–T7）
