@@ -1,7 +1,7 @@
 # my-llm-wiki 设计文档
 
 > **编译时 RAG / 双链 Wiki 本地知识库 — 确定性设计文档**
-> 版本：v1.4 ｜ 日期：2026-07-13 ｜ 状态：**确定性设计（已收束，待实施）**
+> 版本：v1.5 ｜ 日期：2026-07-13 ｜ 状态：**确定性设计（已收束，待实施）**
 > 取代关系：本文档是 `docs/design-draft.md`（v0.2 调研稿）收束后的**确定性契约**；调研表、概念溯源、选型推导留在 design-draft.md 作历史记录，本文档不重复。
 >
 > **v1.1 变更**：经 3 路独立 subagent 对抗审查收口——修 7 处 bug（§5.2 漏 confidence、§10 step 7 阈值矛盾等），并锁定执行层决策：执行模型与 adapter 形态（§4.3）、slug/alias 规则含 alias 冲突（§5.4）、topic 双写（§5.5）、hash 契约与矛盾标注（§6）、lint 两层与孤儿 type 豁免（§7）；细节约束入附录 C。
@@ -11,6 +11,8 @@
 > **v1.3 变更**：外部模型对抗审查 + 逐条核查后微补——吸收 6 条真值得修：`--commit` 重算磁盘 hash 校验（附录 C2）、lint 双向同步 + conflicts 死链（§7）、卡片改名机制（§5.4）、topic `--refresh-topics` 防漂移（§5.5）、slug 禁 Windows 保留字（§5.4）、log 轮转（附录 C1）；adapter 复现性加结构层约束（§4.3）。驳回 4 条（alias 全库扫 / domain_overrides / 写前重读 已处理；adapter 跨 agent 复现性非 P0、属 §10 边界）。
 
 > **v1.4 变更**：Phase III backlog F1 敲定 + 实施期对齐收口——① topic 枢纽页展现细化（§5.5 补「三区结构」定性：①静态成员列表 ②Dataview `TABLE` ③核心导读 `![[slug]]` 嵌入），不重开 topic 定位决策、仅展现层增订，模板落 SCHEMA §6.4 / lint `topic_structure` 规则（Phase III F1 实施跟进）；② §5.2 显式化 type 单复数映射（防代码回归）；③ §10 step4→step5 显式化「阶段过渡 bootstrap」（手工产物须 `--sync` 接入 manifest）。
+>
+> **v1.5 变更**：frontmatter 加 `summary`（必填、纯文本、≤60 字、唯一源）+ INDEX 每条内联 summary（Phase III · M1 · F2）。
 
 本文档是 `my-llm-wiki` 项目的**确定性设计蓝本**：所有架构决策已锁定，开放问题已逐条收束（附录 A）。实施以此为准；凡越出 §2 实现边界者须用户显式批准。
 
@@ -231,7 +233,9 @@ git clone <vault-private-remote> vault   # 落在被忽略的 /vault/
 
 ### 5.2 type — 8 种卡片类型 + per-type 字段契约
 
-通用字段（所有 type）：`id` `type` `title` `aliases` `tags` `status` `confidence` `created` `updated` `hash`。
+通用字段（所有 type）：`id` `type` `title` `summary` `aliases` `tags` `status` `confidence` `created` `updated` `hash`。
+
+> `summary` 是语义摘要唯一源——topic 枢纽页成员定位句从它派生；INDEX 每条内联 summary 服务 Agent 检索入口自包含。
 
 | type | 含义 | 落盘目录 | 专属字段 |
 |------|------|----------|----------|
@@ -459,7 +463,7 @@ vault/CLAUDE.md     # 顶部 @AGENTS.md 导入协议 + 知识库管理规范
 
 ### C1. 核心文件格式（B3）—— SCHEMA.md / AGENTS.md 落地
 
-- `INDEX.md`：按 type 分组；每条目 = `slug + title + status`（+ 可选 confidence/tags）；**由 `compile.py` 机械重组**（读全库 frontmatter 的 slug/title/status 字段，**不走 LLM**，省 token）；用**纯文本罗列**，不用 `[[ ]]`（见 §7 孤儿规则）。**人工批注守护**：重生成前 `compile.py` 从旧 INDEX 抽取 `<!-- human-notes:start -->…<!-- human-notes:end -->` 标记对内容，重生成后再注回（compile.py 负责，非 LLM）。
+- `INDEX.md`：按 type 分组；每条目 = `slug + title + status`（+ 可选 confidence/tags）；**每条内联 `summary`：`- slug — title (status) — summary`，纯文本、不含 `[[]]`（避孤儿规则 SCHEMA §10.2），Agent 一行解析、检索入口自包含。**由 `compile.py` 机械重组**（读全库 frontmatter 的 slug/title/status/summary 字段，**不走 LLM**，省 token）；用**纯文本罗列**，不用 `[[ ]]`（见 §7 孤儿规则）。**人工批注守护**：重生成前 `compile.py` 从旧 INDEX 抽取 `<!-- human-notes:start -->…<!-- human-notes:end -->` 标记对内容，重生成后再注回（compile.py 负责，非 LLM）。
 - `log.md`：append-only；每条 = `{date, sid, raw_path, sha256, card_ids[], tokens, model}`；**`tokens`/`model` 由 session journal 承载**（Claude Code 编译时写 journal，见 §4.3 step ③；`compile.py --commit` 从 journal 取值落 log，自身不调 LLM）；按 compile session 聚合。**轮转（v1.3）**：log.md 超 1000 行自动归档为 `log-YYYY-MM.md`（compile.py 负责）；Agent 查询走 INDEX.md 不读 log，token 成本可控。
 - `SCHEMA.md`：本文档 §5 + §6 内容落盘 + 每型完整模板示例。
 
