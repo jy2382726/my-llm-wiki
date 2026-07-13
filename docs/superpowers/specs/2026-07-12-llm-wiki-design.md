@@ -235,7 +235,7 @@ git clone <vault-private-remote> vault   # 落在被忽略的 /vault/
 
 通用字段（所有 type）：`id` `type` `title` `summary` `aliases` `tags` `status` `confidence` `created` `updated` `hash`。
 
-> `summary` 是语义摘要唯一源——topic 枢纽页成员定位句从它派生；INDEX 每条内联 summary 服务 Agent 检索入口自包含。
+> `summary` 是语义摘要唯一源——topic 枢纽页成员定位句从它派生；INDEX 每条内联 summary 服务 Agent 检索入口自包含。长度 ≤60 字符（中英文均按字符计），须概括本卡核心；lint **不查长度阈值**（靠约定，仅查双链 `[[ ]]`）。
 
 | type | 含义 | 落盘目录 | 专属字段 |
 |------|------|----------|----------|
@@ -463,7 +463,7 @@ vault/CLAUDE.md     # 顶部 @AGENTS.md 导入协议 + 知识库管理规范
 
 ### C1. 核心文件格式（B3）—— SCHEMA.md / AGENTS.md 落地
 
-- `INDEX.md`：按 type 分组；每条目 = `slug + title + status`（+ 可选 confidence/tags）；**每条内联 `summary`：`- slug — title (status) — summary`，纯文本、不含 `[[]]`（避孤儿规则 SCHEMA §10.2），Agent 一行解析、检索入口自包含。**由 `compile.py` 机械重组**（读全库 frontmatter 的 slug/title/status/summary 字段，**不走 LLM**，省 token）；用**纯文本罗列**，不用 `[[ ]]`（见 §7 孤儿规则）。**人工批注守护**：重生成前 `compile.py` 从旧 INDEX 抽取 `<!-- human-notes:start -->…<!-- human-notes:end -->` 标记对内容，重生成后再注回（compile.py 负责，非 LLM）。
+- `INDEX.md`：按 type 分组；每条目 = `slug + title + status`（+ 可选 confidence/tags）；**每条 INDEX 内联 `summary`：`- slug — title (status) — summary`，纯文本、不含 `[[]]`（避孤儿规则 SCHEMA §10.2），Agent 一行解析、检索入口自包含。**由 `compile.py` 机械重组**（读全库 frontmatter 的 slug/title/status/summary 字段，**不走 LLM**，省 token）；用**纯文本罗列**，不用 `[[ ]]`（见 §7 孤儿规则）。**人工批注守护**：重生成前 `compile.py` 从旧 INDEX 抽取 `<!-- human-notes:start -->…<!-- human-notes:end -->` 标记对内容，重生成后再注回（compile.py 负责，非 LLM）。
 - `log.md`：append-only；每条 = `{date, sid, raw_path, sha256, card_ids[], tokens, model}`；**`tokens`/`model` 由 session journal 承载**（Claude Code 编译时写 journal，见 §4.3 step ③；`compile.py --commit` 从 journal 取值落 log，自身不调 LLM）；按 compile session 聚合。**轮转（v1.3）**：log.md 超 1000 行自动归档为 `log-YYYY-MM.md`（compile.py 负责）；Agent 查询走 INDEX.md 不读 log，token 成本可控。
 - `SCHEMA.md`：本文档 §5 + §6 内容落盘 + 每型完整模板示例。
 
