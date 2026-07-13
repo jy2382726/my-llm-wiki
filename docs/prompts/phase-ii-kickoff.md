@@ -1,7 +1,7 @@
 # Phase II 启动提示词
 
 > **用途**：启动 my-llm-wiki Phase II（T5→T6→T7）开发。复制本文「## 提示词正文」为会话首条指令，或新会话说"按 Phase II 启动提示词执行"。
-> **关联**：[实施计划](../plans/2026-07-12-implementation-plan.md) Task 5/6/7 · [spec v1.4](../superpowers/specs/2026-07-12-llm-wiki-design.md) · [源数据准备手册](../guides/source-preparation.md)。
+> **关联**：[实施计划](../superpowers/plans/2026-07-12-implementation-plan.md) Task 5/6/7 · [spec v1.4](../superpowers/specs/2026-07-12-llm-wiki-design.md) · [源数据准备手册](../guides/source-preparation.md)。
 > **维护**：随 Phase II 推进，更新各批次完成状态（批 1 T5a–5f / 批 2 T6 / 批 3 T7）。
 
 ---
@@ -17,7 +17,7 @@
 ### 必读（真相源，按序）
 
 1. `docs/superpowers/specs/2026-07-12-llm-wiki-design.md`（spec v1.4，**只读，不重开决策**）—— §4.3 执行模型 / §6 卡片契约 / §7 lint 清单 / 附录 C。
-2. `docs/plans/2026-07-12-implementation-plan.md`（实施计划）—— **Task 5 / 6 / 7 各节**（接口签名锁定 + 测试基础设施约定 + Gate）；「全局约束」「共享接口」「测试基础设施约定」三块是 T5 的硬契约。
+2. `docs/superpowers/plans/2026-07-12-implementation-plan.md`（实施计划）—— **Task 5 / 6 / 7 各节**（接口签名锁定 + 测试基础设施约定 + Gate）；「全局约束」「共享接口」「测试基础设施约定」三块是 T5 的硬契约。
 3. `vault/AGENTS.md` + `vault/wiki/SCHEMA.md`（协议 + 卡片契约真相源，T5 脚本必须忠实实现它们）。
 4. 现有 8 张卡（`vault/wiki/<type>/*.md`）+ 现有桩（`vault/.scripts/{compile,lint}.py` + `config.example` + 4 adapter）——T5 在桩上实现、用 8 卡做真实测试夹具。
 
@@ -32,7 +32,7 @@
 
 ### 启动第一步：两个前置（必做，勿跳）
 
-1. **更新计划 T5e Gate（落实 F3）**：在 `docs/plans/2026-07-12-implementation-plan.md` 的 T5e Gate 判据里加一条——「lint.py 对 T4 产出的 8 卡 + **真实 manifest** 跑通端到端（hash 双向同步 / 孤儿 / 断链 / manifest_missing_entry / manifest_dangling_entry 全可判）」。T4 时 manifest↔lint 闭环被手工绕过，**T5 必须补验**，否则该闭环永远没验过。
+1. **更新计划 T5e Gate（落实 F3）**：在 `docs/superpowers/plans/2026-07-12-implementation-plan.md` 的 T5e Gate 判据里加一条——「lint.py 对 T4 产出的 8 卡 + **真实 manifest** 跑通端到端（hash 双向同步 / 孤儿 / 断链 / manifest_missing_entry / manifest_dangling_entry 全可判）」。T4 时 manifest↔lint 闭环被手工绕过，**T5 必须补验**，否则该闭环永远没验过。
 2. **L4 T4→T5 过渡（manifest bootstrap）**：T5b 实现 `--sync` 后、T5e 实跑 lint 前，**必须**把现有 8 张卡纳入 manifest——`compile.py --sync`（注册 `origin=manual, raw_hashes={}`，衍生卡 hash:""）。否则：① `--plan` 把 T4 的 4 篇 raw 全标 `to_compile`（重复编译）；② lint 对 8 卡报 `manifest_missing_entry` → T5e Gate 直接 fail。
 
 ### 执行节奏（3 批次，顺序不可换）

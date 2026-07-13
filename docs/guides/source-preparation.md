@@ -3,7 +3,7 @@
 > 如何为 my-llm-wiki 知识库准备 raw 源数据——从网络 / 本地材料到 `vault/raw/<type>/<id>.md` 的完整流程。
 >
 > **适用**：T4 手工 ingest 验证门 + adapter 充实前的所有手工 ingest。
-> **关联**：spec [§4.3](../superpowers/specs/2026-07-12-llm-wiki-design.md)（数据流 + adapter）、[`vault/wiki/SCHEMA.md`](../../vault/wiki/SCHEMA.md) §6（卡片契约）、[`vault/AGENTS.md`](../../vault/AGENTS.md)（编译器协议）、[实施计划 Task 4](../plans/2026-07-12-implementation-plan.md)。
+> **关联**：spec [§4.3](../superpowers/specs/2026-07-12-llm-wiki-design.md)（数据流 + adapter）、[`vault/wiki/SCHEMA.md`](../../vault/wiki/SCHEMA.md) §6（卡片契约）、[`vault/AGENTS.md`](../../vault/AGENTS.md)（编译器协议）、[实施计划 Task 4](../superpowers/plans/2026-07-12-implementation-plan.md)。
 
 ---
 

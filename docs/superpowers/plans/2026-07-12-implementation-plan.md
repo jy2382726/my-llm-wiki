@@ -28,7 +28,7 @@
 - **slug 规则锁定**（§5.4）：`[a-z0-9-]`、纯 ASCII、禁 Windows 保留字、全局唯一；中文走 `aliases` / `title`。
 - **manifest 主键**（§6）：`.compile-manifest.json` 以 **card slug 为主键**，覆盖全库卡（含手写卡 `origin=manual`）。
 - **平台 / cwd**：Windows 11 + Git Bash；脚本用 `pathlib`，`os.replace` 不跨卷。**所有命令假设 cwd = 产品 repo 根**（即 `my-llm-wiki/`）；vault 是其子目录，用 `git -C vault` 操作。（spec §4.4 原文 `cd my-llm-wiki && git init` 假设从父目录起；本计划按实际 cwd 语境改写。）
-- **跨文档引用规约（v1.4 对齐）**：design spec（[`docs/superpowers/specs/2026-07-12-llm-wiki-design.md`](../superpowers/specs/2026-07-12-llm-wiki-design.md)，§0–§10 + 附录）与 `vault/wiki/SCHEMA.md`（§0–§16）是两份独立编号文档。跨文档引用一律**双标**「spec §X / SCHEMA §Y」（如孤儿规则 = spec §7 / SCHEMA §10.2），避免读者心算对照；SCHEMA §0 待补「↔ spec 章节」对照列（vault 仓，留待后续）。
+- **跨文档引用规约（v1.4 对齐）**：design spec（[`docs/superpowers/specs/2026-07-12-llm-wiki-design.md`](../specs/2026-07-12-llm-wiki-design.md)，§0–§10 + 附录）与 `vault/wiki/SCHEMA.md`（§0–§16）是两份独立编号文档。跨文档引用一律**双标**「spec §X / SCHEMA §Y」（如孤儿规则 = spec §7 / SCHEMA §10.2），避免读者心算对照；SCHEMA §0 待补「↔ spec 章节」对照列（vault 仓，留待后续）。
 
 ---
 
@@ -847,7 +847,7 @@ git -C vault add -A && git -C vault commit -m "test(7): M1–M7 主线全量回�
 
 ## 配套项 / 非目标 延期清单（防越界，spec §2.2 / §2.3）
 
-> **索引**：本清单收「已设计但延期的健壮性项」；**新功能规格 + Phase III 模块编排（M1–M5）**见 [`2026-07-13-phase-iii-backlog.md`](../superpowers/specs/2026-07-13-phase-iii-backlog.md) §模块编排总览。spec 已升 **v1.4**：§5.5 topic 三区 / §5.2 type 单复数映射 / §10 step4→step5 阶段过渡 bootstrap 显式化（与本计划 T5e「L4 manifest bootstrap」一致）。
+> **索引**：本清单收「已设计但延期的健壮性项」；**新功能规格 + Phase III 模块编排（M1–M5）**见 [`2026-07-13-phase-iii-backlog.md`](../specs/2026-07-13-phase-iii-backlog.md) §模块编排总览。spec 已升 **v1.4**：§5.5 topic 三区 / §5.2 type 单复数映射 / §10 step4→step5 阶段过渡 bootstrap 显式化（与本计划 T5e「L4 manifest bootstrap」一致）。
 >
 > **2026-07-13 复盘决议**：① **LLM 响应缓存剔除**（Path A 下 compile.py 不调 LLM，缓存场景被 `--plan` sha256+adapter skip 完全覆盖，无价值）；② **4 adapter 充实转 Phase IV · adapter 专项**（单独 Phase 好好设计）；③ 其余延期项按 Phase III 模块 M1–M5 编排（依赖 + 顺序 + 整合见 backlog §模块编排总览）。
 

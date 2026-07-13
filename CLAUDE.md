@@ -15,21 +15,25 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 **my-llm-wiki** 是一个「编译时 RAG / compile-time RAG」知识库系统的开发项目：用 LLM 当"编译器"，把原始文档一次性编译成结构化、双向链接的 Markdown 知识卡片，查询时只读 wiki、不重新检索。
 
 本仓库含两部分：
-- **产品代码**（`src/`、`tests/`）—— 编译器 / lint / CLI / 适配器实现。
+- **产品 repo 骨架**（`src/`、`tests/`）—— Path A 下**保持空**（预留给 Path B 产品化）；当前编译器 / lint 实现是 vault 内薄脚本（`vault/.scripts/`），不在产品 repo。
 - **知识库实例 vault**（`vault/`）—— 自包含、可被 Obsidian 直接打开的知识库；**独立 git 仓库**，本 repo 用 `/vault/` 忽略之。
 
 ## 当前状态
 
-设计阶段（确定性设计 v1.0 已收束，待实施）。仓库含 `docs/design-draft.md`（调研稿·历史）与 [`docs/superpowers/specs/2026-07-12-llm-wiki-design.md`](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)（**确定性设计契约·权威蓝本**）及本文件；`src/` 与 `vault/` 内容**均未实施**。**动手前先读 [设计 spec](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)**。
+Phase I（T0–T4 · 手工可用）+ Phase II（T5–T7 · `compile.py`/`lint.py` 自动化 + Obsidian + M1–M7 终验）**已完成**（vault 分支 `phase-ii` 验收 PASS）；design spec 已演进到 **v1.4**。Phase III（5 模块 M1–M5）**规划中**——backlog 已编排、M1 plan 已写，待实施。
+
+- `vault/` **已完整实施**：`.scripts/compile.py`（plan/commit/sync）+ `.scripts/lint.py`（11 rule）+ `wiki/`（SCHEMA.md + 9 张卡）+ AGENTS.md + `.compile-manifest.json`。
+- `src/` / `tests/` 仍空（Path A，预留 Path B）。
+- **动手前先读**：[设计 spec v1.4](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)；做 Phase III 加读 [Phase III backlog](docs/superpowers/specs/2026-07-13-phase-iii-backlog.md) + [开发流程手册](docs/prompts/2026-07-13-phase-iii-development-flow.md)；任何实施前读 [LEARNINGS.md](docs/LEARNINGS.md)（踩坑预警）。
 
 ## 仓库结构（双仓）
 
 ```
 my-llm-wiki/            # 产品 repo（本仓库）
 ├── CLAUDE.md           # 本文件 = 项目开发宪法
-├── docs/                # design-draft.md（调研稿）+ superpowers/specs/（设计契约）
+├── docs/                # 契约/计划/复盘/手册（详见「关键指针」）
 ├── src/                # Path A 下保持空（预留给 Path B 产品化）
-├── tests/
+├── tests/              # Path A 下保持空（测试落 vault/.scripts/）
 └── vault/              # 独立 git repo（被 /vault/ 忽略）
 ```
 
@@ -39,7 +43,7 @@ my-llm-wiki/            # 产品 repo（本仓库）
 ## 开发约定
 
 - **技术栈已锁定（Path A）**：编译器即 Claude Code（读 `vault/AGENTS.md`，无独立工具）；薄脚本用 **Python**（stdlib 优先、零依赖），落点 `vault/.scripts/`（`compile.py` / `lint.py`）；`src/` 在 Path A 下**保持空**（预留给 Path B 产品化）。详见 [设计 spec §4.3](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)。
-- **两个 CLAUDE.md、两个语境**：在 `src/` 改代码读本文件；进入 `vault/` 编知识时读 [`vault/CLAUDE.md`](vault/CLAUDE.md)（Claude Code 进子目录自动叠加）。vault 的编译 / 分类 / 卡片规则不在本文件。
+- **两个 CLAUDE.md、两个语境**：产品 repo 骨架（`src/`，Path A 下空）改代码读本文件；进入 `vault/`（含 `.scripts/` 脚本 + `wiki/` 卡）读 [`vault/CLAUDE.md`](vault/CLAUDE.md)（Claude Code 进子目录自动叠加）。vault 的编译 / 分类 / 卡片规则不在本文件。
 - 协议可移植：vault 的编译器协议真相源是 `vault/AGENTS.md`（agent 无关，跨 Codex / openclaw），见 [设计 spec §9](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)。
 
 ## 工作规范（原文引入 · 未翻译）
@@ -112,6 +116,11 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 
 ## 关键指针
 
-- 设计蓝本（确定性契约）：[`docs/superpowers/specs/2026-07-12-llm-wiki-design.md`](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)
+- 设计蓝本（确定性契约，v1.4）：[`docs/superpowers/specs/2026-07-12-llm-wiki-design.md`](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)
+- Phase III 待开发功能积压（M1–M5 模块编排）：[`docs/superpowers/specs/2026-07-13-phase-iii-backlog.md`](docs/superpowers/specs/2026-07-13-phase-iii-backlog.md)
+- 实施计划：[`docs/superpowers/plans/`](docs/superpowers/plans/)（Phase II `2026-07-12-implementation-plan.md` + Phase III 各模块 plan）
+- 开发流程手册：[`docs/prompts/`](docs/prompts/)（Phase II kickoff + Phase III 流程 + minor 积压）
+- 踩坑预警（实施前必读）：[`docs/LEARNINGS.md`](docs/LEARNINGS.md)
+- 源数据准备手册：[`docs/guides/source-preparation.md`](docs/guides/source-preparation.md)
 - 调研稿（历史）：[`docs/design-draft.md`](docs/design-draft.md)
-- 知识库管理规范：[`vault/CLAUDE.md`](vault/CLAUDE.md)
+- 知识库管理规范（vault 语境）：[`vault/CLAUDE.md`](vault/CLAUDE.md)

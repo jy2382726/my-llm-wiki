@@ -95,7 +95,7 @@
 ## 三、复盘范围与方法
 
 - **覆盖阶段**：Phase I（T0 双仓 git / T1 SCHEMA / T2 AGENTS / T3 骨架 / T4 手工 ingest + domain 词表）+ Phase II（T5a–5f compile.py+lint.py / T6 Obsidian / T7 终验）。Phase III（backlog F1+）尚未实施；其敲定的「topic 三区结构」已落 spec v1.4 §5.5，模板与 lint 规则待 F1 实施跟进。
-- **证据来源**：① vault repo git log（21 commits，`b808055` 初始化 → `0dff36e` 清理 21 minor）；② 产品 repo git log（8 commits，docs/plan/spec 演进）；③ `docs/plans/2026-07-12-implementation-plan.md` 修订记录（两轮对抗审查 + 阶段视图）；④ `docs/superpowers/specs/2026-07-13-phase-iii-backlog.md`（F1 规格）；⑤ `docs/prompts/phase-ii-kickoff.md`（启动第一步）；⑥ design spec v1.4 + SCHEMA.md 章节核对。
+- **证据来源**：① vault repo git log（21 commits，`b808055` 初始化 → `0dff36e` 清理 21 minor）；② 产品 repo git log（8 commits，docs/plan/spec 演进）；③ `docs/superpowers/plans/2026-07-12-implementation-plan.md` 修订记录（两轮对抗审查 + 阶段视图）；④ `docs/superpowers/specs/2026-07-13-phase-iii-backlog.md`（F1 规格）；⑤ `docs/prompts/phase-ii-kickoff.md`（启动第一步）；⑥ design spec v1.4 + SCHEMA.md 章节核对。
 - **结论时效**：本文结论反映 spec v1.4 + Phase II 验收 PASS（`产品:61df336` / `产品:7b6728b`）时的状态。spec v1.4 已收口 L1/L2 相关的对齐缺口（§10 阶段过渡、§5.2 单复数映射）；Phase III F1 实施后，L1/L4 应回头复核「三区结构 lint 规则」是否引入新坑。
 
 ---

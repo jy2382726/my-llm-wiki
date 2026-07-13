@@ -3,7 +3,7 @@
 > **状态**：积压（待凑齐批次后统一开发）。本文件**只记录规格，不实施**。
 > **创建**：2026-07-13。
 > **用法**：新增功能作为 F<n> 追加到本文件**末尾**；每条含完整可执行规格（背景 / 决策 / 改动 / 步骤 / 验收）。凑齐一批后，按 `superpowers:subagent-driven-development` 或 `executing-plans` 统一开发。
-> **纪律**：实施时遵守项目铁律——契约变更「先 spec 后 SCHEMA/AGENTS」（[`../CLAUDE.md`](../../../CLAUDE.md)）；wiki 卡改动走 staging→journal→commit（[`vault/AGENTS.md`](../../../vault/AGENTS.md) §3）；TDD（[`implementation-plan.md`](../../plans/2026-07-12-implementation-plan.md) T5 约定）。
+> **纪律**：实施时遵守项目铁律——契约变更「先 spec 后 SCHEMA/AGENTS」（[`../CLAUDE.md`](../../../CLAUDE.md)）；wiki 卡改动走 staging→journal→commit（[`vault/AGENTS.md`](../../../vault/AGENTS.md) §3）；TDD（[`implementation-plan.md`](../plans/2026-07-12-implementation-plan.md) T5 约定）。
 
 ---
 
