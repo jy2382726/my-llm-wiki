@@ -701,9 +701,11 @@ def test_lint_tier1_warn_index_size(vault_big_index):
 
 - [ ] **Step 4：跑测试通过** → PASS。
 
-- [ ] **Step 5：对 T4 的 3–5 张卡实跑 lint**
+- [ ] **Step 5：L4 过渡（manifest bootstrap）→ 对 T4 的 8 卡实跑 lint（F3 端到端）**
 
-`python vault/.scripts/lint.py` → 对首轮 ingest 的卡应 0 finding（或仅预期项）。
+**前置（L4，启动第一步强制）**：实跑 `python .scripts/compile.py --sync`（cwd = vault）把 T4 的 8 张卡注册进 manifest（`origin=manual, raw_hashes={}`，衍生/手写卡 frontmatter `hash:""`）。否则 lint 对 8 卡报 `manifest_missing_entry` 误报。`--sync` 后二次 `--plan` 对未变 raw 输出跳过（验证 L4 生效）。
+
+然后 `python .scripts/lint.py` → 对 T4 的 8 卡 + **真实 manifest** 跑通端到端：应 0 finding（或仅预期项）。**F3（落实启动第一步）**：manifest↔lint 闭环在 T4 被手工绕过，此处补验——hash 双向同步 / 孤儿 / 断链 / manifest_missing_entry / manifest_dangling_entry 全可判，否则该闭环永不验证。
 
 - [ ] **Step 6：主线回归 G-M7 + G-M2 + G-M3 + G-M4**
 
@@ -715,7 +717,7 @@ def test_lint_tier1_warn_index_size(vault_big_index):
 git -C vault add .scripts/lint.py .scripts/test_lint.py && git -C vault commit -m "feat(5e): lint.py 结构层（M7 + M2/M3/M4 机械复验）"
 ```
 
-**Gate T5e（G-M7 ∧ G-M2 ∧ G-M3 ∧ G-M4 机械复验，pass/fail）：** pass = 五测试 PASS + T4 卡 lint 0 finding；fail = 漏报缺陷类型 / T4 卡误报。
+**Gate T5e（G-M7 ∧ G-M2 ∧ G-M3 ∧ G-M4 机械复验 + F3 端到端，pass/fail）：** pass = 五测试 PASS + **F3 端到端**：lint.py 对 T4 的 8 卡 + **真实 manifest**（经 L4 `--sync` 注册）跑通 0 finding，且 hash 双向同步 / 孤儿 / 断链 / manifest_missing_entry / manifest_dangling_entry 全可判（manifest↔lint 闭环在 T4 被手工绕过，T5 补验，否则该闭环永不验证）；fail = 漏报缺陷类型 / T4 卡误报 / manifest↔lint 闭环未验 / L4 未执行（8 卡未入 manifest）。
 **主线回归：** M7 首验；M2/M3/M4 从手工核升级为机械复验。
 **风险：** R1（lint 复用 `parse_card`）。
 **配套（延期）：** `--refresh-topics`（§5.5）/ `--rename`（§5.4）—— 标 T5 配套，首交付不做。
