@@ -703,7 +703,7 @@ def test_lint_tier1_warn_index_size(vault_big_index):
 
 - [ ] **Step 5：L4 过渡（manifest bootstrap）→ 对 T4 的 8 卡实跑 lint（F3 端到端）**
 
-**前置（L4，启动第一步强制）**：实跑 `python .scripts/compile.py --sync`（cwd = vault）把 T4 的 8 张卡注册进 manifest（`origin=manual, raw_hashes={}`，衍生/手写卡 frontmatter `hash:""`）。否则 lint 对 8 卡报 `manifest_missing_entry` 误报。`--sync` 后二次 `--plan` 对未变 raw 输出跳过（验证 L4 生效）。
+**前置（L4，启动第一步强制）**：实跑 `python .scripts/compile.py --sync`（cwd = vault）把 T4 的 8 张卡注册进 manifest（`origin=manual, raw_hashes={}`，衍生/手写卡 frontmatter `hash:""`）。否则 lint 对 8 卡报 `manifest_missing_entry` 误报。**L4 核心生效判据**：`--sync` 后 lint 对 8 卡不再报 `manifest_missing_entry`。**注**：manual 卡 `raw_hashes={}` 不建立 raw 关联，故 `--plan` 对 T4 的 4 raw 仍标 `to_compile`（预期，非 bug——Phase II 后经真实 `--commit` 才建 `origin=raw` 关联；M5 跳过判定由 T5b helper 测试覆盖，不依赖 T4 真实卡）。
 
 然后 `python .scripts/lint.py` → 对 T4 的 8 卡 + **真实 manifest** 跑通端到端：应 0 finding（或仅预期项）。**F3（落实启动第一步）**：manifest↔lint 闭环在 T4 被手工绕过，此处补验——hash 双向同步 / 孤儿 / 断链 / manifest_missing_entry / manifest_dangling_entry 全可判，否则该闭环永不验证。
 
@@ -884,3 +884,18 @@ git -C vault add -A && git -C vault commit -m "test(7): M1–M7 主线全量回�
 ---
 
 *计划结束。下一步：用户复审本文档 → 确认后等用户对实施时机发话（本次止于计划，不动 §10 step0 等任何实施动作）。*
+
+---
+
+## Phase II 验收记录（2026-07-13 · T7 终验 PASS）
+
+**Phase II 退出门全部满足**（启动第一步判据）：
+
+- **T5a–T5f 各 Gate 全过**：39/39 pytest 全绿 + 接口签名锁定一致 + TDD RED→GREEN 证据。compile.py（parse_card + plan/sync/regen/commit/main）+ lint.py（run_lint 11 rule + main）全实现，runtime 零依赖。
+- **F3 端到端**：lint.py 对 T4 的 8 卡 + 真实 manifest（经 L4 `--sync` 注册）跑通，仅 1 finding = `confidence_collapse`（6/7 stable=86% high，SCHEMA §7.4 预期项非卡缺陷），manifest↔lint 闭环 0 missing/dangling（T4 手工绕过处补验成立）。
+- **L4 过渡生效**：`--sync` 后 8 卡入 manifest（count==8，全 origin=manual/type 一致）。
+- **final whole-branch review（opus）Critical 已修**：`commit_session` 的 `adapter_version` 改用 raw_type（从 raw 路径派生，与 plan_compile.rtype 一致）——修前用 card_type 致 M5 跳过在 --commit 路径失效；新增 commit→plan 往返测试（修前 fail 修后 pass）。
+- **T6**：Obsidian 打开 vault + Dataview 装载（用户人工签字）；无 topic 卡 → 双写验证降级（格式约定已落 SCHEMA §5.5/§6.4）。
+- **T7 终验**：M1–M7 全量回归 PASS（M1 source 卡 hash==raw sha256 机械核；M2/M3/M4 lint 0；M5 plan+commit+manifest+往返测试；M6 regen 机械+Agent 黄金集；M7 11 rule F3）+ Agent 黄金集 3 查询命中、路径可达、无需向量 + Tier 1 未触发（INDEX 43 行 <300）+ 配套项无越界（compile.py 11 处 + lint.py 9 处"配套延期"友好提示，未偷实现；非目标 video/向量/src/ 未越界）。
+
+**交付物**：vault 分支 `phase-ii`（11 commits，`4592362`..`21d64de`）。配套延期项（--recover/--rename/--refresh-topics/--commit 重算校验/log 轮转/LLM 缓存/adapter 充实/topic 自动重生）均标"待触发"未实现，留 final review defer 清单待后续触发。
