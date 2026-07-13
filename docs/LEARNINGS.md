@@ -28,6 +28,24 @@
 - **证据**：本会话 T7 后 T8 brief 误写 `vault/.superpowers/sdd/`（已 `rm -rf` 修复 + cwd 回产品 repo 后重提）；M1 全程 T2–T11 的 vault review package 均手动 `git -C vault` 生成。
 - **普适教训**：**跨调用持久的 shell 状态（cwd / env）是隐性 bug 源**——多仓项目里，每条 bash 命令显式锚定 cwd（开头 `cd` 绝对路径）比依赖「上次留下的 cwd」稳（同 L6「优先 `git -C` / 绝对路径替代 `cd`」精神的延伸，但 `cd` 不可避免时须每调用重锚）。引入外部 skill / 脚本时，**先核对其对「仓库根」的假设**（git toplevel / 相对路径落点），双仓场景预先想好适配（`-C` flag / 手动生成等价产物），不要等误写才发现。
 
+### L11. CRLF + manifest content_hash 跨平台漂移（M3·T8）
+
+- **阶段 / 功能**：Phase III · M3 · T8（F9 全量 reformat）。
+- **现象**：reformat 前发现 8/9 卡 manifest `content_hash` ≠ 磁盘卡字节 hash（drift）；lint 未报（`manifest_missing`/`manifest_dangling` 基于存在性，不查 hash 相等）。F9 reformat 顺带 heal（drift=0）。
+- **根因**：M1 retro-fit 脚本用 `hashlib.sha256(new_text.encode("utf-8"))`（**LF 字节**）算 journal `new_content_hash`，但 Windows `Path.write_text`（newline=None）落盘 **CRLF** + git autocrlf → 磁盘字节 CRLF ≠ manifest LF hash。M3 T3 重算校验改用 `read_bytes`（CRLF）但 M1 后未再 commit 直到 T8，漂移潜伏（lint 不查 hash 相等故放过）。
+- **对策**：T8 temp script 改 `hashlib.sha256(stg.read_bytes())`（**落盘字节**，跨平台）+ F9 reformat 重写所有卡 `content_hash` → heal。**AGENTS §3 须指导 agent 用 `read_bytes` 算 `new_content_hash`**（Phase IV）+ `manifest_hash_stale` lint rule（卡存在 + manifest 有条目但 hash ≠ 磁盘）兜底。
+- **证据**：vault `6a5e33d`（T8 heal drift=0）；M1 retro-fit 用 `encode`（LF）是漂移源头。
+- **普适教训**：**跨平台 hash 口径须用落盘字节（`read_bytes`）而非内存字符串 `encode`**——`write_text` 的 newline 转换（Windows CRLF / Unix LF）使「内存字符串 hash」≠「磁盘字节 hash」。manifest 这类「记录磁盘态 hash」的字段，计算口径必须与磁盘字节一致。lint 的 manifest 校验若只查存在性不查 hash 相等，会放过漂移（潜伏债）——配 `manifest_hash_stale` rule 兜底。
+
+### L12. _serialize_frontmatter round-trip 不保 frontmatter 后空行（M3·T7/T8）
+
+- **阶段 / 功能**：Phase III · M3 · T7（F9 序列化器）+ T8（reformat）。
+- **现象**：T8 reformat 后 9 卡 frontmatter 后空行被移除（5 卡唯一字节变化），轻微违反 brief「body 不变」。
+- **根因**：`parse_card` 的 `body = "\n".join(lines[end+1:]).lstrip()`（compile.py:73）剥离 body 前导换行；`_serialize_frontmatter` 重写 `---\n{fm}\n---\n{body}` 不含 frontmatter 后空行 → round-trip 不保该空行。是 parse/serialize 的**固有性质**（lstrip + 重写），非 bug。
+- **对策**：accept（cosmetic 空行，不影响 fm/body 内容）；保空行须改 parse_card（不 lstrip）或 serialize（加空行），破坏 round-trip 简洁 + canonical 化目标。入 backlog 标注无需修。
+- **证据**：vault `6a5e33d`（T8 5 卡 -1 空行）。
+- **普适教训**：**round-trip 序列化器的「不变集」须显式定义**——fm 字段值 round-trip（T7 测），但格式细节（frontmatter 后空行 / 缩进 / 引号风格）不在不变集（canonical 化刻意统一）。设计 serialize 时明确「保什么（值）、不保什么（格式）」，避免 reformat 意外移除被当 bug。
+
 ---
 
 ## 一、Phase II · 自动化（T5–T7）
