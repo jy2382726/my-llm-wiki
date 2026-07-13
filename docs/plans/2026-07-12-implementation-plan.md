@@ -847,10 +847,12 @@ git -C vault add -A && git -C vault commit -m "test(7): M1–M7 主线全量回�
 
 ## 配套项 / 非目标 延期清单（防越界，spec §2.2 / §2.3）
 
-> **索引**：本清单收「已设计但延期的健壮性项」；**新功能规格**（F1 topic 三区结构、…）见 [`phase-iii-backlog.md`](phase-iii-backlog.md)。spec 已升 **v1.4**：§5.5 topic 三区 / §5.2 type 单复数映射 / §10 step4→step5 阶段过渡 bootstrap 显式化（与本计划 T5e「L4 manifest bootstrap」一致）。
+> **索引**：本清单收「已设计但延期的健壮性项」；**新功能规格 + Phase III 模块编排（M1–M5）**见 [`2026-07-13-phase-iii-backlog.md`](../superpowers/specs/2026-07-13-phase-iii-backlog.md) §模块编排总览。spec 已升 **v1.4**：§5.5 topic 三区 / §5.2 type 单复数映射 / §10 step4→step5 阶段过渡 bootstrap 显式化（与本计划 T5e「L4 manifest bootstrap」一致）。
+>
+> **2026-07-13 复盘决议**：① **LLM 响应缓存剔除**（Path A 下 compile.py 不调 LLM，缓存场景被 `--plan` sha256+adapter skip 完全覆盖，无价值）；② **4 adapter 充实转 Phase IV · adapter 专项**（单独 Phase 好好设计）；③ 其余延期项按 Phase III 模块 M1–M5 编排（依赖 + 顺序 + 整合见 backlog §模块编排总览）。
 
 **范围内但非主线（首交付不做，待触发）：**
-- 4 个 adapter（web/paper/code/chat）契约充实 → 触发：手工 ingest 后按需补（§10 step4→5）
+- ~~4 个 adapter（web/paper/code/chat）契约充实~~ → **转 Phase IV · adapter 专项**（2026-07-13：单独 Phase 设计，移出 Phase III）
 - topic 静态列表自动重生成（`regen_topics` / compile 期双写）→ 触发：首次有 topic 卡需 Agent 可读静态列表（§5.5）
 - Obsidian + Dataview topic 枢纽页全量铺开 → 触发：双写格式约定验过后分阶段（§5.5）
 - `compile.py --recover`（崩溃恢复，C2）→ 触发：出现 staging 残留 / journal 中断
@@ -858,7 +860,7 @@ git -C vault add -A && git -C vault commit -m "test(7): M1–M7 主线全量回�
 - `compile.py --rename <old> <new>`（slug 变更，§5.4）→ 触发：首次需要给卡改名
 - `lint.py --refresh-topics`（tag 漂移刷新，§5.5）→ 触发：compile 间手动改 tag
 - `log.md` >1000 行轮转（C1）→ 触发：log 首次超 1000 行
-- LLM 响应缓存读写自动化（C7）→ 触发：首次批量成本告警
+- ~~LLM 响应缓存读写自动化（C7）~~ → **剔除**（2026-07-13：Path A 下 compile.py 不调 LLM，缓存场景被 `--plan` sha256+adapter skip 完全覆盖，无价值）
 - YAML frontmatter 风格统一（序列化配置 + 全量 reformat）→ 触发：首次需统一卡 frontmatter 格式（inline/block 混用引发 parse/lint 困惑，或手工改格式反复拉锯）；落点：`compile.py` 加 YAML 序列化配置（统一 block style 或 flow style，二选一）或独立工具脚本，一次性全量 reformat 作独立 "style normalization" commit——格式决策集中脚本（不靠手工）、一次性完成（不拉锯）、与内容变更 commit 历史分离
 
 **非目标（做了 = 越界，须用户显式批准）：**
