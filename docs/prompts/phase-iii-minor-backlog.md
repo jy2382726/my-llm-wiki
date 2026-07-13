@@ -16,9 +16,10 @@
 
 | # | 模块 | Task | 位置 (file:line) | 描述 | 发现日 | 状态 |
 |---|------|------|------------------|------|--------|------|
-| _（示例）_ | M1 | T4 | `lint.py:XXX` | 函数命名可更精确（`_check_summary` → …） | 2026-07-XX | ⬜ 待修 |
-
-（开发推进中追加实际条目；示例行删掉）
+| 1 | M1 | T4 | `lint.py` docstring 检查清单 | `summary` 条目位置在 `missing_frontmatter` 之后（非 brief 字面「清单末尾」），report 自审表描述「清单末尾追加」与实际不符 | 2026-07-13 | ✅ 无需修（reviewer 认可现状更内聚；report 描述偏差属 scratch 文件） |
+| 2 | M1 | T4 | `test_lint.py` | `_check_summary` 的 `isinstance(summary, str)` False 分支（None 缺字段 / list 异常 frontmatter）无直接单测 | 2026-07-13 | ⬜ 可选补强（brief 未要求；守卫已防 TypeError，M1 收尾 triage） |
+| 3 | M1 | T5 | `test_compile.py` | regen_index 多卡混合 summary 拼接覆盖度（现仅单卡 includes/omits 测试，未测多卡同组不同 summary） | 2026-07-13 | ⬜ 可选补强（M1 收尾 triage） |
+（M1 T1 审查的 3M 经 reviewer 判定**无需修**——F3 修订记录前缀体例取舍 / F4·F5 是 task-1-report.md scratch 文件——故不入本表。）
 
 ---
 
