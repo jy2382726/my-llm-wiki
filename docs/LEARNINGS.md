@@ -3,12 +3,34 @@
 > **来源**：Phase I（T0–T4 · 手工可用）+ Phase II（T5–T7 · 自动化）开发测试过程复盘。
 > **用途**：日后开发的踩坑预警。每条 = 一个可复用教训。
 > **证据基准**：两仓 git log（产品 repo / vault 独立 repo）+ 实施计划修订记录 + Phase II 验收记录。commit hash 标仓库名以避两仓混淆（`产品:` / `vault:`）。
-> **结构**：按开发阶段划分、**倒序**——Phase II（最新）在上 = 优先关注；Phase I（较早）在下。每条六字段：阶段/功能 · 现象 · 根因 · 对策 · 证据 · 普适教训。
+> **结构**：按开发阶段划分、**倒序**——Phase III（进行中）最新在上；Phase II、Phase I（较早）在下。每条六字段：阶段/功能 · 现象 · 根因 · 对策 · 证据 · 普适教训。
 > **维护**：新增踩坑按 L<n> 追加到对应阶段段。spec/plan 文档对齐缺口已于 v1.4 收口（见各条「对策」里「spec 已显式化」标注），本文不再单列对齐清单。
 
 ---
 
-## 一、Phase II · 自动化（T5–T7）【最新 · 优先关注】
+## 〇、Phase III · 模块化开发（M1–M5）【最新 · 进行中】
+
+### L9. haiku 在「整段替换/契约文档」Task 越界 + verbatim 字符级失误（M1·T8）
+
+- **阶段 / 功能**：Phase III · M1 · T8（SCHEMA §6.4 重写 topic 三区模板）。
+- **现象**：haiku implementer 重写 §6.4 时：① **越界**改了 §13 config 表格分隔符（加宽第三列，违反「只改 §6.4」surgical changes）；② §6.4 summary 值 `domain/ai/rag`（斜杠）误写成 `domain/ai-rag`（连字符），与 tag / tag-of 矛盾（**verbatim 字符级失误**）。task-reviewer 抓到（1 Critical + 1 Important），fix subagent 两处恢复。
+- **根因**：haiku 在「整段替换 / 跨章节编辑」类 Task 的上下文跟踪弱（误触相邻章节）+ verbatim 字符级精度不足（斜杠 `/` / 连字符 `-` / en dash `–` / em dash `—` 视觉相似易混）。对比同模块 T9（AGENTS §2.6 加段）用 **sonnet**，逐字节比对 brief 完全相等（codepoint 验证 en dash U+2013 / 叹号 U+0021 / em dash U+2014 精确），一次过。
+- **对策**：**契约 / 协议文档 Task**（SCHEMA / AGENTS 等 verbatim 敏感）implementer 用 **sonnet**（非 haiku）；dispatch 强调 verbatim + 加 grep / codepoint 验证关键字符。**机械代码 Task**（plan 含完整代码的 TDD，如 T4/T5/T10 lint TDD）haiku 仍可用（均一次过）。
+- **证据**：vault `c93e9ef`（T8 原始，越界+失误）→ `6612034`（T8 fix 两处恢复，re-review 0/0/0）；T9 `e7533c4`（sonnet verbatim 精确，一次过）。
+- **普适教训**：**模型分层不只看任务「大小」，看「verbatim 精度要求」**——契约 / 协议文档字符级精确（dash / slash / quote）用更强模型；纯机械代码转录（TDD plan 含完整代码）可用便宜模型。reviewer 的 **codepoint 级核对**比 grep 命中更可靠（grep 不区分 en dash / em dash / 连字符的视觉相似性，T6 reviewer 曾把 `domain/ai/rag` 的 diff 渲染误读为连字符，后读盘证伪）。
+
+### L10. bash cwd 跨调用持久 + SDD review-package 双仓适配（M1·T7→T8）
+
+- **阶段 / 功能**：Phase III · M1 · SDD 流程（subagent-driven-development）在双仓（产品 repo + 独立 vault repo）的适配。
+- **现象**：T7 验收用 `cd vault && pytest` 改了 bash cwd，**cwd 跨工具调用持久**（harness 特性）→ 下一次 `task-brief` 脚本（内部用 `git rev-parse --show-toplevel`）误把 T8 brief 写到 `vault/.superpowers/sdd/` 而非产品 repo。另外 SDD 的 `review-package` 脚本内部硬编码 `git log/diff`（无 `-C` flag），对 vault Task 无法直接用。
+- **根因**：① Claude Code bash 的 cwd **跨调用持久**（非每调用重置），`cd` 副作用泄漏到后续命令；② SDD skill 脚本假设单仓（git toplevel = 工作区），双仓场景未预留适配点。
+- **对策**：① **所有 bash 命令开头固定 `cd /e/AIProject/my-llm-wiki &&`** 确保 cwd = 产品 repo 根（vault 操作一律 `git -C vault`，**不 `cd vault`**）；② vault Task 的 review package **手动用 `git -C vault log/diff` 生成等价 diff 文件**喂 reviewer（不改 skill 脚本）；③ ledger 记双仓 commit range（产品 repo 无前缀 / vault 加 `vault` 前缀），compaction 后可分别 `git log` / `git -C vault log` 恢复。
+- **证据**：本会话 T7 后 T8 brief 误写 `vault/.superpowers/sdd/`（已 `rm -rf` 修复 + cwd 回产品 repo 后重提）；M1 全程 T2–T11 的 vault review package 均手动 `git -C vault` 生成。
+- **普适教训**：**跨调用持久的 shell 状态（cwd / env）是隐性 bug 源**——多仓项目里，每条 bash 命令显式锚定 cwd（开头 `cd` 绝对路径）比依赖「上次留下的 cwd」稳（同 L6「优先 `git -C` / 绝对路径替代 `cd`」精神的延伸，但 `cd` 不可避免时须每调用重锚）。引入外部 skill / 脚本时，**先核对其对「仓库根」的假设**（git toplevel / 相对路径落点），双仓场景预先想好适配（`-C` flag / 手动生成等价产物），不要等误写才发现。
+
+---
+
+## 一、Phase II · 自动化（T5–T7）
 
 ### L1. 跨阶段产物交接的「闭环盲区」（manifest bootstrap）
 

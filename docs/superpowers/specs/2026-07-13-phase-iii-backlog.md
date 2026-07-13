@@ -38,8 +38,8 @@ F5 / F3,F6,F7 / F9：功能独立（M3/M4 都碰 manifest 代码——F3 加 arc
 
 | F | 功能 | 模块 | 来源 | 状态 |
 |---|------|:---:|------|------|
-| F1 | topic 三区 | M1 | 新功能 | 规格就绪 |
-| F2 | INDEX summary | M1 | 新功能 | 规格就绪（**F2 先**） |
+| F1 | topic 三区 | M1 | 新功能 | **已实施**（M1·T8–T11，2026-07-14） |
+| F2 | INDEX summary | M1 | 新功能 | **已实施**（M1·T1–T7，**F2 先**，2026-07-14） |
 | F3 | 删 raw→归档 | M4 | 新功能 | 规格就绪 |
 | F4 | topic 自动重生（refresh + regen 归并） | M2 | Phase II 延期 | 骨架 |
 | F5 | commit 路径增强（重算校验 + updated bump + log 轮转） | M3 | Phase II 延期 | 骨架 |
