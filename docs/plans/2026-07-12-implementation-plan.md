@@ -8,7 +8,7 @@
 >
 > **阶段视图修订（推进策略讨论后）：** 不改 Task / Gate / 依赖链，新增「阶段视图」section——把 T0–T7 重组成 Phase I（手工可用，T0–T4）/ Phase II（自动化，T5–T7）两个自闭环阶段；点透 spec §10 已隐含的「T4 后系统手工可用、T5 是自动化升级」；T4 Gate 标注为 Phase I 退出决策门。T6 遵 spec §10 顺序留 Phase II（用户授权确认不偏离锁定决策）。
 
-**目标：** 把 spec v1.3 §10 的 7 步路线图落成「有依赖顺序 / 有验证门 / 有风险标注」的可执行序列，交付一个 M1–M7 主线全部通过、≤5 篇源规模的可工作知识库雏形。
+**目标：** 把 spec（v1.4）§10 的 7 步路线图落成「有依赖顺序 / 有验证门 / 有风险标注」的可执行序列，交付一个 M1–M7 主线全部通过、≤5 篇源规模的可工作知识库雏形。
 
 **架构：** 引用 spec §4。Path A —— Claude Code 即编译器（读 `vault/AGENTS.md`，无独立工具）+ Python 薄脚本（`vault/.scripts/`，stdlib 优先）；双仓（产品 repo + 独立 vault repo）；编译时 RAG · 三轴分类 · 纯双链 Tier 0 起步。本计划**不重开**任何 §3 已锁决策。
 
@@ -21,13 +21,14 @@
 下列为 spec 的项目级硬约束，每个 Task 的要求都**隐含包含**本节（引用时只标 §X，不复述）：
 
 - **语言中文**（根 `CLAUDE.md` 铁律）；代码 / 标识符 / 专有名词（RAG、Token、AGENTS.md、slug 等）保留英文。
-- **spec v1.3 是唯一真相源**：架构决策（§3）、执行契约（§4.3）、卡片契约（§5–§6）、工作流（§7）均为输入，**不重开**；想"顺便优化设计" → 拉回。
+- **spec 是唯一真相源（当前 v1.4）**：架构决策（§3）、执行契约（§4.3）、卡片契约（§5–§6）、工作流（§7）均为输入，**不重开**；想"顺便优化设计" → 拉回。
 - **越界守则生效**（§2.3）：每行改动须可追溯到明确需求；"顺手做个 X" → 默认否决，记待办。
 - **路径约定**（§4.1）：spec §5–§10 中 `raw/` `wiki/` `.scripts/` `.search/` 均**相对 vault 根**（即 `vault/raw/...`）；frontmatter `sources:` 同理。
 - **8 type 锁定**（§5.2）：`concept entity source topic comparison howto decision query`，1:1 映射 `wiki/<复数>/` 子目录。
 - **slug 规则锁定**（§5.4）：`[a-z0-9-]`、纯 ASCII、禁 Windows 保留字、全局唯一；中文走 `aliases` / `title`。
 - **manifest 主键**（§6）：`.compile-manifest.json` 以 **card slug 为主键**，覆盖全库卡（含手写卡 `origin=manual`）。
 - **平台 / cwd**：Windows 11 + Git Bash；脚本用 `pathlib`，`os.replace` 不跨卷。**所有命令假设 cwd = 产品 repo 根**（即 `my-llm-wiki/`）；vault 是其子目录，用 `git -C vault` 操作。（spec §4.4 原文 `cd my-llm-wiki && git init` 假设从父目录起；本计划按实际 cwd 语境改写。）
+- **跨文档引用规约（v1.4 对齐）**：design spec（[`docs/superpowers/specs/2026-07-12-llm-wiki-design.md`](../superpowers/specs/2026-07-12-llm-wiki-design.md)，§0–§10 + 附录）与 `vault/wiki/SCHEMA.md`（§0–§16）是两份独立编号文档。跨文档引用一律**双标**「spec §X / SCHEMA §Y」（如孤儿规则 = spec §7 / SCHEMA §10.2），避免读者心算对照；SCHEMA §0 待补「↔ spec 章节」对照列（vault 仓，留待后续）。
 
 ---
 
@@ -845,6 +846,8 @@ git -C vault add -A && git -C vault commit -m "test(7): M1–M7 主线全量回�
 ---
 
 ## 配套项 / 非目标 延期清单（防越界，spec §2.2 / §2.3）
+
+> **索引**：本清单收「已设计但延期的健壮性项」；**新功能规格**（F1 topic 三区结构、…）见 [`phase-iii-backlog.md`](phase-iii-backlog.md)。spec 已升 **v1.4**：§5.5 topic 三区 / §5.2 type 单复数映射 / §10 step4→step5 阶段过渡 bootstrap 显式化（与本计划 T5e「L4 manifest bootstrap」一致）。
 
 **范围内但非主线（首交付不做，待触发）：**
 - 4 个 adapter（web/paper/code/chat）契约充实 → 触发：手工 ingest 后按需补（§10 step4→5）

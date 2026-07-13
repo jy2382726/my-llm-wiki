@@ -1,7 +1,7 @@
 # Phase II 启动提示词
 
 > **用途**：启动 my-llm-wiki Phase II（T5→T6→T7）开发。复制本文「## 提示词正文」为会话首条指令，或新会话说"按 Phase II 启动提示词执行"。
-> **关联**：[实施计划](../plans/2026-07-12-implementation-plan.md) Task 5/6/7 · [spec v1.3](../superpowers/specs/2026-07-12-llm-wiki-design.md) · [源数据准备手册](../guides/source-preparation.md)。
+> **关联**：[实施计划](../plans/2026-07-12-implementation-plan.md) Task 5/6/7 · [spec v1.4](../superpowers/specs/2026-07-12-llm-wiki-design.md) · [源数据准备手册](../guides/source-preparation.md)。
 > **维护**：随 Phase II 推进，更新各批次完成状态（批 1 T5a–5f / 批 2 T6 / 批 3 T7）。
 
 ---
@@ -16,7 +16,7 @@
 
 ### 必读（真相源，按序）
 
-1. `docs/superpowers/specs/2026-07-12-llm-wiki-design.md`（spec v1.3，**只读，不重开决策**）—— §4.3 执行模型 / §6 卡片契约 / §7 lint 清单 / 附录 C。
+1. `docs/superpowers/specs/2026-07-12-llm-wiki-design.md`（spec v1.4，**只读，不重开决策**）—— §4.3 执行模型 / §6 卡片契约 / §7 lint 清单 / 附录 C。
 2. `docs/plans/2026-07-12-implementation-plan.md`（实施计划）—— **Task 5 / 6 / 7 各节**（接口签名锁定 + 测试基础设施约定 + Gate）；「全局约束」「共享接口」「测试基础设施约定」三块是 T5 的硬契约。
 3. `vault/AGENTS.md` + `vault/wiki/SCHEMA.md`（协议 + 卡片契约真相源，T5 脚本必须忠实实现它们）。
 4. 现有 8 张卡（`vault/wiki/<type>/*.md`）+ 现有桩（`vault/.scripts/{compile,lint}.py` + `config.example` + 4 adapter）——T5 在桩上实现、用 8 卡做真实测试夹具。
