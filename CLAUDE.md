@@ -1,0 +1,117 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## 语言（铁律）
+
+**本项目语言为中文。** 除以下情况可用英文外，一律使用中文：
+
+- 代码、命令、标识符；
+- 专有技术名词（如 RAG、Token、Embedding、AGENTS.md）；
+- 为保持原义、避免歧义必须保留的英文描述（如本文件「工作规范」章节原文引入的提示词）。
+
+## 项目概述
+
+**my-llm-wiki** 是一个「编译时 RAG / compile-time RAG」知识库系统的开发项目：用 LLM 当"编译器"，把原始文档一次性编译成结构化、双向链接的 Markdown 知识卡片，查询时只读 wiki、不重新检索。
+
+本仓库含两部分：
+- **产品代码**（`src/`、`tests/`）—— 编译器 / lint / CLI / 适配器实现。
+- **知识库实例 vault**（`vault/`）—— 自包含、可被 Obsidian 直接打开的知识库；**独立 git 仓库**，本 repo 用 `/vault/` 忽略之。
+
+## 当前状态
+
+设计阶段（确定性设计 v1.0 已收束，待实施）。仓库含 `docs/design-draft.md`（调研稿·历史）与 [`docs/superpowers/specs/2026-07-12-llm-wiki-design.md`](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)（**确定性设计契约·权威蓝本**）及本文件；`src/` 与 `vault/` 内容**均未实施**。**动手前先读 [设计 spec](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)**。
+
+## 仓库结构（双仓）
+
+```
+my-llm-wiki/            # 产品 repo（本仓库）
+├── CLAUDE.md           # 本文件 = 项目开发宪法
+├── docs/                # design-draft.md（调研稿）+ superpowers/specs/（设计契约）
+├── src/                # Path A 下保持空（预留给 Path B 产品化）
+├── tests/
+└── vault/              # 独立 git repo（被 /vault/ 忽略）
+```
+
+- 产品 repo 根 `.gitignore` 必含 `/vault/`；vault 有自己的 `.git` 与 `.gitignore`（忽略 `.search/`）。
+- 新机器需**两步 clone**（产品 repo + vault repo 分别 clone），见 [设计 spec §4.4](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)。
+
+## 开发约定
+
+- **技术栈已锁定（Path A）**：编译器即 Claude Code（读 `vault/AGENTS.md`，无独立工具）；薄脚本用 **Python**（stdlib 优先、零依赖），落点 `vault/.scripts/`（`compile.py` / `lint.py`）；`src/` 在 Path A 下**保持空**（预留给 Path B 产品化）。详见 [设计 spec §4.3](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)。
+- **两个 CLAUDE.md、两个语境**：在 `src/` 改代码读本文件；进入 `vault/` 编知识时读 [`vault/CLAUDE.md`](vault/CLAUDE.md)（Claude Code 进子目录自动叠加）。vault 的编译 / 分类 / 卡片规则不在本文件。
+- 协议可移植：vault 的编译器协议真相源是 `vault/AGENTS.md`（agent 无关，跨 Codex / openclaw），见 [设计 spec §9](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)。
+
+## 工作规范（原文引入 · 未翻译）
+
+> 以下编码行为准则引自 [andrej-karpathy-skills](https://github.com/multica-ai/andrej-karpathy-skills/blob/main/CLAUDE.md) 仓库，保持英文原文以避免翻译歧义。
+
+Behavioral guidelines to reduce common LLM coding mistakes. Merge with project-specific instructions as needed.
+
+**Tradeoff:** These guidelines bias toward caution over speed. For trivial tasks, use judgment.
+
+### 1. Think Before Coding
+
+**Don't assume. Don't hide confusion. Surface tradeoffs.**
+
+Before implementing:
+- State your assumptions explicitly. If uncertain, ask.
+- If multiple interpretations exist, present them - don't pick silently.
+- If a simpler approach exists, say so. Push back when warranted.
+- If something is unclear, stop. Name what's confusing. Ask.
+
+### 2. Simplicity First
+
+**Minimum code that solves the problem. Nothing speculative.**
+
+- No features beyond what was asked.
+- No abstractions for single-use code.
+- No "flexibility" or "configurability" that wasn't requested.
+- No error handling for impossible scenarios.
+- If you write 200 lines and it could be 50, rewrite it.
+
+Ask yourself: "Would a senior engineer say this is overcomplicated?" If yes, simplify.
+
+### 3. Surgical Changes
+
+**Touch only what you must. Clean up only your own mess.**
+
+When editing existing code:
+- Don't "improve" adjacent code, comments, or formatting.
+- Don't refactor things that aren't broken.
+- Match existing style, even if you'd do it differently.
+- If you notice unrelated dead code, mention it - don't delete it.
+
+When your changes create orphans:
+- Remove imports/variables/functions that YOUR changes made unused.
+- Don't remove pre-existing dead code unless asked.
+
+The test: Every changed line should trace directly to the user's request.
+
+### 4. Goal-Driven Execution
+
+**Define success criteria. Loop until verified.**
+
+Transform tasks into verifiable goals:
+- "Add validation" → "Write tests for invalid inputs, then make them pass"
+- "Fix the bug" → "Write a test that reproduces it, then make it pass"
+- "Refactor X" → "Ensure tests pass before and after"
+
+For multi-step tasks, state a brief plan:
+```
+1. [Step] → verify: [check]
+2. [Step] → verify: [check]
+3. [Step] → verify: [check]
+```
+
+Strong success criteria let you loop independently. Weak criteria ("make it work") require constant clarification.
+
+---
+
+**These guidelines are working if:** fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and clarifying questions come before implementation rather than after mistakes.
+
+## 关键指针
+
+- 设计蓝本（确定性契约）：[`docs/superpowers/specs/2026-07-12-llm-wiki-design.md`](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)
+- 调研稿（历史）：[`docs/design-draft.md`](docs/design-draft.md)
+- 知识库管理规范：[`vault/CLAUDE.md`](vault/CLAUDE.md)
