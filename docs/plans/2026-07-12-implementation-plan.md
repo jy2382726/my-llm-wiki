@@ -856,6 +856,7 @@ git -C vault add -A && git -C vault commit -m "test(7): M1–M7 主线全量回�
 - `lint.py --refresh-topics`（tag 漂移刷新，§5.5）→ 触发：compile 间手动改 tag
 - `log.md` >1000 行轮转（C1）→ 触发：log 首次超 1000 行
 - LLM 响应缓存读写自动化（C7）→ 触发：首次批量成本告警
+- YAML frontmatter 风格统一（序列化配置 + 全量 reformat）→ 触发：首次需统一卡 frontmatter 格式（inline/block 混用引发 parse/lint 困惑，或手工改格式反复拉锯）；落点：`compile.py` 加 YAML 序列化配置（统一 block style 或 flow style，二选一）或独立工具脚本，一次性全量 reformat 作独立 "style normalization" commit——格式决策集中脚本（不靠手工）、一次性完成（不拉锯）、与内容变更 commit 历史分离
 
 **非目标（做了 = 越界，须用户显式批准）：**
 - video adapter 实现（仅 stub，§8.1）
