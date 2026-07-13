@@ -1,0 +1,103 @@
+# LEARNINGS — my-llm-wiki 开发经验教训
+
+> **来源**：Phase I（T0–T4 · 手工可用）+ Phase II（T5–T7 · 自动化）开发测试过程复盘。
+> **用途**：日后开发的踩坑预警。每条 = 一个可复用教训。
+> **证据基准**：两仓 git log（产品 repo / vault 独立 repo）+ 实施计划修订记录 + Phase II 验收记录。commit hash 标仓库名以避两仓混淆（`产品:` / `vault:`）。
+> **结构**：按开发阶段划分、**倒序**——Phase II（最新）在上 = 优先关注；Phase I（较早）在下。每条六字段：阶段/功能 · 现象 · 根因 · 对策 · 证据 · 普适教训。
+> **维护**：新增踩坑按 L<n> 追加到对应阶段段。spec/plan 文档对齐缺口已于 v1.4 收口（见各条「对策」里「spec 已显式化」标注），本文不再单列对齐清单。
+
+---
+
+## 一、Phase II · 自动化（T5–T7）【最新 · 优先关注】
+
+### L1. 跨阶段产物交接的「闭环盲区」（manifest bootstrap）
+
+- **阶段 / 功能**：Phase II · T5e（`lint.py` 结构层）↔ Phase I · T4（手工 ingest 验证门）。
+- **现象**：Phase II 启动 `lint.py` 时，对 Phase I 手工产出的 8 张卡**全部报 `manifest_missing_entry`**；`compile.py --plan` 把 T4 的 4 篇 raw **全标 `to_compile`**（重复编译）→ M7 Gate 直接 fail。
+- **根因**：Phase I 的 T4 用**手工流程绕过了 manifest**——manifest 要到 Phase II T5b 才生成，T4 的卡从未登记。design spec §10 路线图 step4→step5「验证顺手后」隐含了这个过渡，但**没写成显式步骤**：手工阶段产物如何接入自动化阶段的工具链，是空白。
+- **对策**：① Phase II 启动第一步强制 `compile.py --sync` 把 8 卡注册进 manifest（`origin=manual, raw_hashes={}`）；② 在 T5e Gate 补 **F3 端到端**验收——`lint.py` 对 8 卡 + **真实 manifest** 跑通，manifest↔lint 闭环（hash 双向同步 / orphan / broken_link / missing/dangling entry）全可判。**spec §10 step4→step5 已显式化此过渡（v1.4）**。
+- **证据**：`vault:c970dbc`（feat 5e + L4 manifest bootstrap + F3 端到端）、`产品:362fa82`（plan T5e Gate 落实 F3 + L4）、`docs/prompts/phase-ii-kickoff.md`「启动第一步」。
+- **普适教训**：**当一个阶段用「绕过工具链的手工流程」产出物，下一阶段工具链接管时，必须显式补一个 bootstrap / 导入步骤把旧产物纳入**，否则工具链的完整性校验会误报，且最容易在最关键的验收 Gate 上爆雷。spec/plan 应把「阶段过渡」写成显式步骤，不能藏在隐含语义里。
+  - *观测类 Gate 方法论*：L1 爆雷的 M7 是观测类 Gate——验收 LLM 产物、无法脚本回归，必须固定「黄金查询集 + 可机械核旁证」（hash 清单 / 路径可达 / git diff），否则「通过」流于主观、不可复现。
+
+### L2. 「单数概念名 ↔ 复数目录名」映射陷阱（`_TYPE_DIRS`）
+
+- **阶段 / 功能**：Phase II · T5b（`compile.py` plan/sync）→ T5c（`regen_index`）。
+- **现象**：`compile.py` 初版扫 wiki 卡时**返回 0 张**，真实 vault 里的卡全失效，测试对真实数据全挂。
+- **根因**：design spec §5.2 的 type 表里，type 名是**单数**（`concept` / `entity` / …），落盘目录是**复数**（`concepts/` / `entities/` / …）。初版代码想当然用单数 type 当目录名去找卡，自然扫不到。spec 表格「两列」都是真相，但代码只读了一列。
+- **对策**：引入显式 `_TYPE_DIRS` 单复数映射表作唯一真相，扫卡/落盘都查它。**spec §5.2 已显式化「须维护单复数映射表」要求（v1.4）**。
+- **证据**：`vault:d8fcdec`（fix 5b：`_TYPE_DIRS` 单数→复数目录，SCHEMA §2，修真实 vault 0 卡失效）、`vault:bfb4d8f`（连带修 5c 过时 NOTE：`_iter_wiki_cards` 已改复数）。
+- **普适教训**：**设计文档里同一对象若有两个不同名字（概念名 `type` ↔ 物理名 目录），代码里必须用一张显式映射表作唯一真相，不能想当然推导**。读 spec 表格要同时看「两列」并把映射关系落到代码常量。这类 bug 的特征：单测全绿（用例 fixture 常自洽）、真实数据全挂——**真实数据必须进测试夹具**。
+
+### L3. 变量语义混淆：`adapter_version` 用 `card_type` 而非 `raw_type`
+
+- **阶段 / 功能**：Phase II · T5d（`commit_session` 原子提交）→ final whole-branch review（opus）发现 Critical。
+- **现象**：M5 增量跳过在 `--commit` 路径**失灵**——已 commit 的卡下次 `--plan` 仍被标 `to_compile`。
+- **根因**：`adapter_version` = `adapters/<type>.md` 内容 sha256，这里的 `<type>` 是 **raw type**（adapter 按 raw 维度组织，design §4.3 数据流 `raw/<type>/<id>.md` → adapter）。`commit_session` 记 manifest 时却用 **card type**（卡目录名）派生，去 `adapters/<card_type>.md` 找 adapter（找不到或找错）。于是 manifest 记的 `adapter_version` 与 `plan_compile` 算的永远对不上 → 跳过判定恒为假 → 无限重编。
+- **对策**：`commit_session` 统一用 `raw_type`（从 raw 路径派生，与 `plan_compile.rtype` 一致）；新增 **commit→plan 往返测试**（commit 后再 plan，断言被跳过；修前 fail / 修后 pass）。
+- **证据**：`vault:21d64de`（fix T5 final review：commit `adapter_version` 用 `raw_type` + manifest 最后写 + broken_link 围栏块 + 死代码清理）、plan Phase II 验收记录（`产品:61df336` 内嵌）。
+- **普适教训**：**一个系统里同一对象在不同层有不同 type（raw 层 vs 卡片层），跨层引用（adapter → type）必须显式选定正确的层并注释说明**；两个变量都含 `type` 字样就易混。增量编译这类「跨函数 / 跨阶段一致性」逻辑，光靠单点单测不够，**必须有「往返测试」兜底**（A 操作后 B 操作，断言 A 的产物被 B 正确识别）。
+
+### L4. 正则未区分「围栏块内外」（Dataview 链接假象）
+
+- **阶段 / 功能**：Phase II · T5e（`lint.py` 的 `orphan` 与 `broken_link` 规则）。
+- **现象**：① `orphan` 规则把 Dataview 查询块里的链接当成真实入链，让本该报孤儿的卡「假达标」；② `broken_link` 反向踩坑——围栏块内的链接被当断链误报。**同一类问题在两个 rule 上踩了两次**。
+- **根因**：基于正则的链接提取没有先排除 ` ```dataview ``` ` 围栏块，把代码块字面量当语义链接。SCHEMA §10.2 早已把「Dataview 块不计入入链」写成规则，但**规则停在文档、没在代码强制**。
+- **对策**：`lint.py` 引入 `_FENCED_RE` 先剥围栏块再提取链接。
+- **证据**：`vault:87e09e6`（fix 5e：orphan 入链计数排除 Dataview 围栏块，SCHEMA §10.2）、`vault:21d64de`（fix：`broken_link` 围栏块，第二次踩同类）。
+- **普适教训**：**解析结构化 Markdown 时，「围栏代码块内的内容是字面量、不是语义」是高频坑**。任何基于正则的链接 / 标签 / frontmatter 提取，都必须先排除围栏块。更一般地：**文档里写定的规则（如「X 不计入 Y」）必须在代码里强制实现，否则 lint 自己就会违反自己引用的规则**——同类问题重复踩，说明第一次修完没回头扫「同根因的其他 rule」。
+
+### L5. 基础设施产物未提前 gitignore
+
+- **阶段 / 功能**：Phase II · T5（pytest 测试基础设施）+ T6（Obsidian 挂载）。
+- **现象**：working tree 反复被工具产物污染（`__pycache__/`、`.pytest_cache/`、`.obsidian/`），被迫分多次补 `.gitignore` commit，制造噪音历史。
+- **根因**：引入新工具链（pytest / Obsidian）时，**没在第一时间把它的产物目录加进 `.gitignore`**，而是等污染了 working tree 再补。T0 骨架阶段写 `.gitignore` 时，T5 的 pytest、T6 的 Obsidian 都已在路线图上，本可预判。
+- **对策**：分三次补 gitignore；教训沉淀为「引入工具链第一步即写 gitignore」。
+- **证据**：`vault:09dbd0b`（忽略 `__pycache__` + `.pytest_cache`）、`vault:6d571ff`（忽略 `.obsidian/`）。
+- **普适教训**：**引入新工具链的第一步就该把它的产物目录写进 `.gitignore`**，而非等污染再补——尤其当该工具链已在路线图上时，骨架阶段的 `.gitignore` 就该预判。小而高频，但每次都是一条本可避免的噪音 commit。
+
+---
+
+## 二、Phase I · 手工可用（T0–T4）+ 规划期
+
+> Phase I 实施期（vault `b808055`→`c5c2eda`）无 `fix` commit，整体较顺；本阶段踩坑主要集中在**规划期**（实施计划对抗审查发现），已在动手前修正，未进 vault 历史。
+
+### L6. cwd 语境不一致（spec §4.4 vs 实际 repo 根）
+
+- **阶段 / 功能**：Phase I · T0（双仓 git init）+ 规划期（实施计划对抗审查）。
+- **现象**：design spec §4.4 原文 `cd my-llm-wiki && git init` 假设命令「从父目录起」执行；但 Claude Code 实际 cwd 就是产品 repo 根（`my-llm-wiki/`）。照 spec 原文跑会 init 错位置或找不到目录。
+- **根因**：设计稿写 init 命令时默认「从父目录起」，但实际执行 cwd 是 repo 根。两套 cwd 假设未对齐，且 spec 未显式标注命令的 cwd 前提。
+- **对策**：实施计划全局约束统一「所有命令假设 cwd = 产品 repo 根」，vault 操作一律用 `git -C vault`（不 `cd`）；spec §4.4 原文保留但在 plan 标注实际 cwd 语境。
+- **证据**：plan 全局约束「平台 / cwd」+ 修订记录「`git -C` cwd 语境修正」（对抗审查 4🔴阻塞之一）。
+- **普适教训**：**设计文档里的 shell 命令示例必须显式标注 cwd 假设**，且跨文档（spec / plan / README）的 cwd 语境要统一。优先用 `git -C <path>` / 绝对路径替代 `cd`，从根上消除「当前在哪个目录」的歧义——`cd` 的副作用在多步命令 / subagent 场景下是隐性 bug 源。
+
+### L7. TDD 子任务「先用后定义」（regen_index 顺序）
+
+- **阶段 / 功能**：Phase II · T5 规划期（子任务拆分）—— 对抗审查发现，动手前修正。
+- **现象**：原计划 T5 子任务序里，`commit_session`（5d）调用 `regen_index`，但 `regen_index` 要到 5c 才定义——若按原序实施，5d 会引用尚未存在的函数。
+- **根因**：拆 TDD 子任务时只看「功能边界」，没画函数依赖图，被调函数的定义排在了调用者之后。
+- **对策**：子任务序调整为 5a→5b→5c→5d→5e→5f——`regen_index` 在 5c 创建供 5d 调用；`build_link_index` / `sync_manifest` 在 5b 创建供 5e lint 复用；`main()` 在 5f 调 5a–5e 已测函数。共享接口块显式标注「X 在子任务 i 创建、供子任务 j 复用」。
+- **证据**：plan 修订记录「T5 子任务序调为 5a→5b→5c→5d→5e→5f（regen_index 前移避免先用后定义）」（对抗审查 4🔴阻塞之一）。
+- **普适教训**：**TDD / 依赖序任务拆分时，被调函数的定义必须先于调用者**。拆分时画一张函数依赖图排子任务序，防「先用后定义」。共享接口契约要标明每个函数的「创建子任务」与「复用子任务」，让执行者一眼看到依赖方向。
+
+### L8. 测试基础设施缺硬约定（pytest dev 依赖 / 落点 / import）
+
+- **阶段 / 功能**：Phase II · T5 规划期 —— 对抗审查发现，动手前修正。
+- **现象**：原计划 T5 只说「TDD pytest」，但没写清：pytest 是 runtime 还是 dev 依赖？测试文件落哪（产品 repo `tests/` 还是 `vault/.scripts/`）？怎么 import 被测模块？留模糊的话，多个 subagent 实施时会各自为政。
+- **根因**：TDD 计划只锁了「测什么」，没锁「测试怎么跑」——后者是硬契约，模糊会导致落点 / 依赖性质 / import 方式的碎片化。
+- **对策**：plan 补「测试基础设施约定」块——pytest = **dev 依赖**（与 runtime 零依赖不冲突）；测试落 `vault/.scripts/test_<mod>.py`（与被测同目录，**不建**根 `tests/`）；`from compile import ...` 同目录直 import；fixture 用 pytest 内建 `tmp_path`。
+- **证据**：plan T5「测试基础设施约定」块 + 修订记录「测试基础设施约定补齐（pytest=dev 依赖 + fixture 落点）」（对抗审查 4🔴阻塞之一）。
+- **普适教训**：**TDD 计划要先写「测试怎么跑」（runner / 依赖性质 / 落点 / import 方式 / fixture 约定）为硬契约，再写「测什么」**。「零依赖 runtime + dev-only pytest」这类组合尤其要显式声明，否则「零依赖」与「要 pytest」看似矛盾。
+  - *对抗审查方法论*：本阶段 L6–L8 全部由对抗审查发现。**审查 / 评审产出的 finding 也要逐条对照真相源（spec / 任务规范）核查、有理有据地驳回，而非照单全收**——本计划二次核对驳回 18 条中的 8 条（含 G3 `--commit` 重算校验：plan 已分「成功路径原子 vs 损坏检测延期」两语义），盲目实现被驳回项 = 越界 + 浪费。记录「驳回理由」与「接受理由」同等重要。
+
+---
+
+## 三、复盘范围与方法
+
+- **覆盖阶段**：Phase I（T0 双仓 git / T1 SCHEMA / T2 AGENTS / T3 骨架 / T4 手工 ingest + domain 词表）+ Phase II（T5a–5f compile.py+lint.py / T6 Obsidian / T7 终验）。Phase III（backlog F1+）尚未实施；其敲定的「topic 三区结构」已落 spec v1.4 §5.5，模板与 lint 规则待 F1 实施跟进。
+- **证据来源**：① vault repo git log（21 commits，`b808055` 初始化 → `0dff36e` 清理 21 minor）；② 产品 repo git log（8 commits，docs/plan/spec 演进）；③ `docs/plans/2026-07-12-implementation-plan.md` 修订记录（两轮对抗审查 + 阶段视图）；④ `docs/plans/phase-iii-backlog.md`（F1 规格）；⑤ `docs/prompts/phase-ii-kickoff.md`（启动第一步）；⑥ design spec v1.4 + SCHEMA.md 章节核对。
+- **结论时效**：本文结论反映 spec v1.4 + Phase II 验收 PASS（`产品:61df336` / `产品:7b6728b`）时的状态。spec v1.4 已收口 L1/L2 相关的对齐缺口（§10 阶段过渡、§5.2 单复数映射）；Phase III F1 实施后，L1/L4 应回头复核「三区结构 lint 规则」是否引入新坑。
+
+---
+
+*文档结束。新增踩坑按 L<n> 追加到对应阶段段（Phase II 在上 / Phase I 在下）；每条保持六字段结构。*
