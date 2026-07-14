@@ -220,7 +220,7 @@ raw/（**来源元数据 frontmatter**，照真实 `vault/raw/paper/lewis-rag-20
      → **预期**：`to_compile` 含 `raw/web/chunking-strategies.md`（新 raw，未登记）。
   3. 我按 SCHEMA 编卡：写 `vault-test/.scripts/.staging/chunking-strategies.md`（**重 fm** + 正文 + 双链到 `[[anthropic-contextual-retrieval]]`），算其 `sha256`（`read_bytes`），append 一行到 `vault-test/.scripts/.session/s1.jsonl`（`action: created, new_content_hash: <hash>, raw: raw/web/chunking-strategies.md, tokens/model`）。
   4. `python vault/.scripts/compile.py --commit s1 vault-test`
-     → **预期**：`committed: [chunking-strategies]`；staging 落盘到 `wiki/sources/`。
+     → **预期**：`committed: [chunking-strategies]`；staging 落盘到 `wiki/concepts/`（concept 卡，见 `_evidence.txt`；web adapter「默认 source」可被 agent 语义决定覆盖）。
   5. 再 `--plan` → **预期**：该 raw 进 `skipped`（增量成立，sha256+adapter_version 未变）。
 - **证据**：`git -C vault-test diff --stat` + 关键文件 diff（新增 raw、新增 wiki/sources/chunking-strategies.md、INDEX 多一条、log.md 多一段、manifest 多一项）。
 - **教学**：① 清洗 + ③ 编卡是 agent 干的（LLM 即编译器）；②④ 是自动的。重活一次性前置，之后查询只读 wiki。**全自动 adapter（无 agent）= BL-3 未做**（§7）。
