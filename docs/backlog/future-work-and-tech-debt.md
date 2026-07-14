@@ -28,7 +28,7 @@
 |----|:--:|------|------|------------|:--:|:--:|
 | BL-1 | 🟠 | `manifest_hash_stale` lint rule：卡存在 + manifest 有条目但 `content_hash` ≠ 磁盘 → 报 | LEARNINGS L11/L13 · backlog #7 | **堵 CRLF hash 漂移复发**（M1 起潜伏 8/9 卡的根因）；现 lint 只查 manifest 存在性、不查 hash 相等，是已知的潜伏债 | 高 | ⬜ |
 | BL-2 | 🟠 | AGENTS §3 / §1③ 指导 the agent 用 `read_bytes()`（落盘字节）算 journal 的 `new_content_hash` / `baseline_content_hash` | LEARNINGS L11/L13 · backlog #7 | 与 BL-1 配套：lint 兜底已落磁盘漂移，但正常编译路径（agent 手算 hash 写 journal）口径未钉到协议级，有复发风险 | 高 | ⬜ |
-| BL-3 | 🟢 | adapter 层充实（4 个），让 `raw/` 真吃异构来源（非 Markdown） | handbook Part 3.3 · spec §4.3 · vault CLAUDE.md 地基① | Phase IV 主体；现 `raw/ 只吃 Markdown`，异构来源全靠人手转 | 高 | ⬜ |
+| BL-3 | 🟢 | adapter 层充实（4 个）+ **URL/页面自动抓取清洗 → 标准 raw**（低人工） | handbook Part 3.3 · spec §4.3 · vault CLAUDE.md 地基① · 2026-07-14 用户诉求 | Phase IV 主体。现 `raw/ 只吃 Markdown`、清洗靠 agent（LLM，by design，编译时 RAG）；用户诉求=给 URL/贴文档直接出干净 raw，减少手工。`adapters/*.md` 是**契约桩**（非程序），确定性 HTML→md 清洗 + 自动抓取属 `web.md` TODO(T4-充实) **未做**。已实现的「agent 驱动 ingest」见 [E2E 手册 S1](../guides/phase-iii-e2e-test-manual.md)。 | 高 | ⬜ |
 | BL-4 | 🔬 | 规模实测：从 9 卡验证到 100–400 卡天花板 | vault CLAUDE.md 规模天花板 | 机械 regen / alias 冲突检测 / lint 性能 / INDEX 体量在百卡级是否仍顺——**未实测** | 中 | ⬜ |
 | BL-5 | ⚪ | 语义 lint 的触发周期与阈值（术语归一 / tag 合并拆分 / 语义去重 / stale 复查） | AGENTS §6 | 现语义 lint 是 the agent 周期手动跑，周期与阈值「随用随定，不写死」——是流程不是系统；须 BL-4 实测后定 | 中 | ⬜ |
 | BL-6 | 🟢 | 检索 / 派生层 `.search/`（只读） | vault CLAUDE.md 地基②/③ · design spec | 甜点区内「读 INDEX + 沿双链」够用；超规模或要语义检索时才需要。**可能像 M5 评估后剔除**（Path A 不适用） | 低 | ⬜ |
@@ -70,6 +70,7 @@
 ## 4. 维护日志
 
 - **2026-07-14 建册**：Phase III 收口后，把向前看的待办 + 遗留债从各处（minor-backlog defer 项、LEARNINGS、handbook Part 3.3）汇总成单一登记处。初始 14 条（BL-1…BL-14），全部 ⬜ 未开工。
+- **2026-07-14 锐化 BL-3**：规划 Phase III E2E 测试时（见 [`docs/guides/phase-iii-e2e-test-manual.md`](../guides/phase-iii-e2e-test-manual.md)），用户提出「给 URL/页面、自动清洗成标准 raw」诉求。核查后确认：adapter 契约桩在、自动清洗程序未做（`web.md` TODO T4-充实）；清洗目前由 agent（LLM）做（by design）。据此锐化 BL-3 描述（条目 + 影响），不改状态。
 
 ---
 

@@ -1,0 +1,118 @@
+########## ① topic 枢纽页 diff（F4 自动纳入新成员 · 最有教学价值）##########
+diff --git a/wiki/topics/domain-ai-rag.md b/wiki/topics/domain-ai-rag.md
+index 9893ad3..a7e0b28 100644
+--- a/wiki/topics/domain-ai-rag.md
++++ b/wiki/topics/domain-ai-rag.md
+@@ -21,6 +21,7 @@ hash: ""
+ - [[anthropic-contextual-retrieval]] — Anthropic 方法：给每个 chunk 前置上下文以大幅降检索失败率
+ - [[build-rag-pipeline]] — 搭 RAG 管线的步骤指南：切片/嵌入/检索/重排/生成
+ - [[choose-rag-over-finetuning]] — 决策记录：知识频繁更新场景优先 RAG
++- [[chunking-strategies]] — 把文档切成多大、怎么切，决定 RAG 检索能否命中相关片段
+ - [[is-rag-the-future]] — FAQ：RAG 相对微调/长上下文的定位与局限
+ - [[lewis-rag-2020]] — RAG 奠基论文，提出检索+生成的联合微调框架
+ - [[lewis-rag-2020-paper]] — Lewis 2020 RAG 论文 entity 卡（元数据面，摘要唯一放 source 卡）
+
+########## ② 关联卡双链维护 diff（各追加一行 ## 相关）##########
+warning: in the working copy of 'wiki/concepts/retrieval-augmented-generation.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'wiki/howtos/build-rag-pipeline.md', LF will be replaced by CRLF the next time Git touches it
+diff --git a/wiki/concepts/retrieval-augmented-generation.md b/wiki/concepts/retrieval-augmented-generation.md
+index 5c19e7c..3fc9920 100644
+--- a/wiki/concepts/retrieval-augmented-generation.md
++++ b/wiki/concepts/retrieval-augmented-generation.md
+@@ -22,3 +22,4 @@ RAG 把检索与生成耦合：生成前先用检索器从知识库取相关片
+ - [[lewis-rag-2020]]
+ - [[anthropic-contextual-retrieval]]
+ - [[rag-vs-finetuning]]
++- [[chunking-strategies]]
+diff --git a/wiki/howtos/build-rag-pipeline.md b/wiki/howtos/build-rag-pipeline.md
+index 25ea7f6..861c121 100644
+--- a/wiki/howtos/build-rag-pipeline.md
++++ b/wiki/howtos/build-rag-pipeline.md
+@@ -23,3 +23,4 @@ hash: ""
+ ## 相关
+ - [[retrieval-augmented-generation]]
+ - [[anthropic-contextual-retrieval]]
++- [[chunking-strategies]]
+
+########## ③ INDEX.md diff（机械重组 · 省 token）##########
+diff --git a/wiki/INDEX.md b/wiki/INDEX.md
+index 10a351f..9333714 100644
+--- a/wiki/INDEX.md
++++ b/wiki/INDEX.md
+@@ -4,6 +4,7 @@
+ 
+ ## concept
+ 
++- chunking-strategies — 切片策略（Chunking） (stable) — 把文档切成多大、怎么切，决定 RAG 检索能否命中相关片段
+ - fine-tuning — 微调（Fine-tuning） (stable) — 在预训练模型上用领域数据继续训练以适配特定任务
+ - reranking — 重排序（Reranking） (stable) — 初检 top-K 后用 reranker 精排，提检索质量、降延迟成本
+ - retrieval-augmented-generation — 检索增强生成（RAG） (stable) — 把检索与生成耦合，先用检索器取相关片段再喂给生成器的范式
+
+########## ④ log.md diff（session 记录）##########
+diff --git a/wiki/log.md b/wiki/log.md
+index 5bded56..c9e30cc 100644
+--- a/wiki/log.md
++++ b/wiki/log.md
+@@ -1 +1,12 @@
+ # log
++
++
++### session: 20260714-s1
++
++- date: 2026-07-14
++- sid: 20260714-s1
++- raw: raw/web/chunking-strategies.md
++- sha256: e5939412e961b02336ed844d9ddcfb0104cf121b94fceb4c908e1b93ceb35744
++- card_ids: [chunking-strategies, retrieval-augmented-generation, build-rag-pipeline]
++- tokens: 940
++- model: glm-5.2
+
+########## ⑤ manifest 新条目（增量编译真相源）##########
+{
+  "type": "concept",
+  "origin": "raw/web/chunking-strategies.md",
+  "raw_hashes": {
+    "raw/web/chunking-strategies.md": "e5939412e961b02336ed844d9ddcfb0104cf121b94fceb4c908e1b93ceb35744"
+  },
+  "content_hash": "a90caa7eadc790d4b13e803c51bbd7435e75ada2be6220b91421c31475fb84df",
+  "adapter_version": "eb947945077baa3139fcf0353411d8372925bcf2d39d43995fd6e3a49b240cf0",
+  "last_session": "20260714-s1",
+  "updated": "2026-07-14"
+}
+
+########## ⑥ 新卡落盘全文 ##########
+---
+id: chunking-strategies
+type: concept
+title: 切片策略（Chunking）
+summary: 把文档切成多大、怎么切，决定 RAG 检索能否命中相关片段
+aliases: [chunking, 切片, Chunking Strategies]
+tags: [domain/ai/rag, domain/ai/retrieval, domain/method]
+status: stable
+confidence: medium
+created: 2026-07-14
+updated: 2026-07-14
+hash: e5939412e961b02336ed844d9ddcfb0104cf121b94fceb4c908e1b93ceb35744
+---
+# 切片策略（Chunking）
+
+切片（chunking）把文档切成多大、怎么切，直接决定检索能否命中相关片段——是 RAG 管线的第一道关键工序。
+
+## 三种主要策略
+
+- **固定大小切片**：按固定 token 数（如 512）滑动窗口，带重叠防切断句子。简单但可能切碎论点。
+- **语义切片**：按段落/标题/语义边界切，保 chunk 语义完整。质量高，需解析文档结构。
+- **递归切片**：先按大结构切，超长再按段落、再按句子，层层下钻，兼顾结构与上限。
+
+## 与 Contextual Retrieval 配合
+
+给每个 chunk 前置针对该 chunk 的上下文，检索准确率显著提升（见 [[anthropic-contextual-retrieval]]）。
+
+## 取舍
+
+无银弹：短 chunk 精确但缺上下文，长 chunk 上下文足但噪声多。实践上**语义切片 + 适当重叠 + context 前置**是当前较稳的组合。
+
+## 相关
+- [[retrieval-augmented-generation]]
+- [[build-rag-pipeline]]
+- [[anthropic-contextual-retrieval]]
