@@ -357,6 +357,7 @@
   **活跃集定义**：`wiki/` 内 + manifest `archived != true` 的卡。以下机制以此界定：
   - `regen_index` 只扫 `wiki/`（`_iter_wiki_cards` 不扫 `archive/`）→ INDEX 自动排除归档卡，零额外适配。
   - lint 链接图（orphan 入链计数 / broken_link）只扫 `wiki/` 卡 → 归档卡不参与 orphan 判定、入链不计。
+  - lint manifest 反向同步检查（`manifest_dangling_entry`）跳过 `archived=true` 条目：归档卡在 `archive/` 不在 `wiki/`，manifest 保留 `archived=true` 条目作软删除标记，非 dangling。
   - 引用归档卡的活跃卡（`[[archived-slug]]`）由 lint `references_archived` 报告（非 `broken_link`）：`broken_link` 先查 manifest，target 是 `archived=true` 的 slug → 报 `references_archived`。
 
   **manifest 字段**：`archived: bool`（默认 `false`，归档时 `--archive` 写 `true`）；`archived_at: <date>`（归档时写、`--restore` 时清为 `null`）。既有卡条目不含此字段（默认 `false` = 活跃）。
@@ -671,9 +672,19 @@
                                "msg": f"断链 [[{target}]] 未命中现存卡 / alias"})
   ```
 
-- [ ] **Step 3：新增 `_check_raw_lost` + `_check_references_archived`**
+- [ ] **Step 3：`_check_manifest_dangling` 跳过 archived + 新增 `_check_raw_lost`**
 
-  在 `_check_manifest_dangling` 之后（约 line 377 之后）加：
+  先改既有 `_check_manifest_dangling`（约 line 361-377）——归档卡在 `archive/` 不在 `wiki/`，manifest 保留 `archived=true` 条目作软删除标记，不应报 dangling（T5 `test_lint_archived_card_not_orphan` 第 574 行断言归档卡不触发 `manifest_dangling_entry`）。在 `for slug, entry in manifest.items():` 循环开头加 archived 跳过：
+  ```python
+      for slug, entry in manifest.items():
+          if isinstance(entry, dict) and entry.get("archived"):
+              continue                    # F3：归档卡在 archive/ 不在 wiki/，非 dangling
+          if slug not in cards_by_slug:
+              ...
+  ```
+  docstring 末尾补一句：`F3：archived=true 条目跳过（归档卡在 archive/，非 dangling）。`
+
+  然后在 `_check_manifest_dangling` 之后（约 line 377 之后）加 `_check_raw_lost`：
 
   ```python
   def _check_raw_lost(manifest, vault_root, findings):
@@ -796,7 +807,7 @@
 - [ ] **Step 8：验证闭环（按手册 §1.9）**
 
   1. 自验：Step 6 pytest PASS + Step 7 lint 0 新缺陷。
-  2. `/code-review`（effort=medium）：重点核：`broken_link` archived 分流正确（archived target → references_archived，非 archived → broken_link）；`raw_lost` 全源/部分失联判定（`len(lost) == len(raw_hashes)`）；归档卡跳过 raw_lost；manifest 前移无重复加载；archived_slugs 构建在逐卡循环前。
+  2. `/code-review`（effort=medium）：重点核：`broken_link` archived 分流正确（archived target → references_archived，非 archived → broken_link）；`raw_lost` 全源/部分失联判定（`len(lost) == len(raw_hashes)`）；归档卡跳过 raw_lost + manifest_dangling（archived=true 条目）；manifest 前移无重复加载；archived_slugs 构建在逐卡循环前。
   3. 🔴🟡 → 本 Task 内修复 → 重跑确认清零。
   4. 🔵 minor → 入 backlog。
   5. 闭环判据：pytest PASS + lint 0 新缺陷 + /code-review 🔴🟡 清零。

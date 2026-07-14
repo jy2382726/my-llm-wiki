@@ -1,7 +1,7 @@
 # my-llm-wiki 设计文档
 
 > **编译时 RAG / 双链 Wiki 本地知识库 — 确定性设计文档**
-> 版本：v1.5 ｜ 日期：2026-07-13 ｜ 状态：**确定性设计（已收束，待实施）**
+> 版本：v1.6 ｜ 日期：2026-07-14 ｜ 状态：**确定性设计（已收束，待实施）**
 > 取代关系：本文档是 `docs/design-draft.md`（v0.2 调研稿）收束后的**确定性契约**；调研表、概念溯源、选型推导留在 design-draft.md 作历史记录，本文档不重复。
 >
 > **v1.1 变更**：经 3 路独立 subagent 对抗审查收口——修 7 处 bug（§5.2 漏 confidence、§10 step 7 阈值矛盾等），并锁定执行层决策：执行模型与 adapter 形态（§4.3）、slug/alias 规则含 alias 冲突（§5.4）、topic 双写（§5.5）、hash 契约与矛盾标注（§6）、lint 两层与孤儿 type 豁免（§7）；细节约束入附录 C。
@@ -13,6 +13,8 @@
 > **v1.4 变更**：Phase III backlog F1 敲定 + 实施期对齐收口——① topic 枢纽页展现细化（§5.5 补「三区结构」定性：①静态成员列表 ②Dataview `TABLE` ③核心导读 `![[slug]]` 嵌入），不重开 topic 定位决策、仅展现层增订，模板落 SCHEMA §6.4 / lint `topic_structure` 规则（Phase III F1 实施跟进）；② §5.2 显式化 type 单复数映射（防代码回归）；③ §10 step4→step5 显式化「阶段过渡 bootstrap」（手工产物须 `--sync` 接入 manifest）。
 >
 > **v1.5 变更**：frontmatter 加 `summary`（必填、纯文本、≤60 字、唯一源）+ INDEX 每条内联 summary（Phase III · M1 · F2）。
+
+> **v1.6 变更**：Phase III · M4 · F3 归档机制定性（§7 加「反向操作：归档 / 恢复」——raw 失联的单源卡可归档至 `archive/`，manifest 标 `archived`，可恢复；归档卡移出活跃集）+ 附录 C2 `--recover` 语义精确化（"回滚 manifest 到上一致态" → "按磁盘实际状态 + journal 意图收敛 manifest 到与磁盘一致态"；窗口 B 旧卡被 os.replace 覆盖永久丢失使纯回滚不可达）。
 
 本文档是 `my-llm-wiki` 项目的**确定性设计蓝本**：所有架构决策已锁定，开放问题已逐条收束（附录 A）。实施以此为准；凡越出 §2 实现边界者须用户显式批准。
 
@@ -346,6 +348,7 @@ hash: <sha256-of-raw>                   # 增量编译用
   - **Agent 语义 lint（Claude Code 按 AGENTS.md，周期性）**：术语归一、tag 合并/拆分建议、语义近重复、stale 复查——语义判断超出 Python 字符串能力，必须由 Agent 跑。
   - **孤儿规则（type-aware，锁定）**：`topic` / `source` 两型**豁免**"0 入链 = 孤儿"（topic 靠 tag 覆盖度、source 靠被 concept/entity 反链衡量）；孤儿规则适用于 concept/entity/comparison/howto/decision/query。入链**只计静态 `[[wikilink]]`**——`INDEX.md` 用纯文本罗列（不用双链，免得每卡被计 1 入链使孤儿失效）；Dataview 块不计为静态入链。
 - **Query**：Agent 读 `INDEX.md` → 沿 `[[wikilinks]]` 精读（甜点区规模内无需向量）。人类经 Obsidian 多路径查找：按 type（`INDEX.md`）/ 主题（标签面板、`topics/` 枢纽页）/ 关系（图谱 + 反链）/ 关键词（全文搜）/ 标签筛（`tag:#x`）/ 曾用名（aliases 命中）/ Agent 路由。
+- **反向操作：归档 / 恢复（v1.6）**：删 raw 后，相关单源卡（`raw_hashes` 所有源失联）由 lint `raw_lost` 报告；人工确认后 `compile.py --archive`（默认 dry-run，`--apply` 执行）归档至 `vault/archive/<type>/<slug>.md`（与 `wiki/` 平级），manifest 标 `archived`/`archived_at`。归档卡移出活跃集（INDEX 排除；lint 链接图与 manifest 反向同步检查均跳过归档卡——归档卡在 `archive/` 不在 `wiki/`，manifest 仍保留 `archived=true` 条目作软删除标记，非 dangling），引用归档卡的活跃卡由 lint `references_archived` 报告。`compile.py --restore <slug>` 可恢复（移回 `wiki/` + 清 `archived`/`archived_at`）。多源卡（部分源失联）只警告、不归档；manual 卡（`raw_hashes={}`）不涉及。
 
 ---
 
@@ -471,7 +474,7 @@ vault/CLAUDE.md     # 顶部 @AGENTS.md 导入协议 + 知识库管理规范
 
 - **选卡启发式**：候选 = 共享 ≥1 tag / alias 重叠 / 已有反链 / 标题术语重叠；Agent 选 5–15 最相关；更新**仅限**：追加 `## 相关` 链接行 / 用矛盾标注（§6）修正直接冲突事实。硬上限 15（超出记"更多关系见 INDEX"）。
 - **编译事务 / FS 原子性**：卡先写暂存 `.scripts/.staging/<slug>.md`，校验通过后逐个 `os.replace` 到目标位，最后写 manifest 正本（manifest 单文件走 write-temp + rename 原子替换）；`hash`/manifest **最后写**。**提交校验（v1.3）**：`--commit` 逐条重算磁盘卡 content_hash，须 == journal 的 `new_content_hash` 且文件存在；不一致（部分写入 / 中途被改 / 缺失）→ 该条标 suspect、跳过提交、报告，**不提交损坏卡**。
-- **崩溃恢复**：`compile.py --recover` —— 检测 staging 残留 / 非空 session journal，清理未提交卡、回滚 manifest 到上一致态；`lint.py` 亦报"卡存在但 manifest 无条目"（仅对真·未登记卡触发，见 §6）。
+- **崩溃恢复**：`compile.py --recover` —— 检测 staging 残留 / 非空 session journal，**按磁盘实际状态 + journal 意图收敛 manifest 到与磁盘一致态**（已落盘卡前进、未落盘卡回退），清理 staging 残留、清空 journal；`lint.py` 亦报"卡存在但 manifest 无条目"（仅对真·未登记卡触发，见 §6）。（v1.6 精确化：窗口 B 旧卡被 `os.replace` 覆盖永久丢失，纯"回滚到上一致态"不可达；"一致态"客观标准 = manifest content_hash == 磁盘卡字节 hash。）
 - **并发写（Obsidian ↔ Agent，乐观锁）**：Agent 写卡前比对 baseline `content_hash`（写前重读，变化则**放弃该卡**、journal 标 `skipped:conflict`、本次 commit 不含它、向用户列冲突清单待裁定；不重试、不阻塞整批）。
 
 ### C3. 状态机与判据（B9）—— AGENTS.md / SCHEMA.md 落地
