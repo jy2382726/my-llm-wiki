@@ -45,7 +45,7 @@ F5 / F3,F6,F7 / F9：功能独立（M3/M4 都碰 manifest 代码——F3 加 arc
 | F5 | commit 路径增强（重算校验 + updated bump + log 轮转） | M3 | Phase II 延期 | **已实施**（M3·T3–T6，2026-07-14） |
 | F6 | `--rename` slug 改名 | M4 | Phase II 延期 | **已实施**（M4·T9，2026-07-14） |
 | F7 | `--recover` 崩溃恢复 | M4 | Phase II 延期 | **已实施**（M4·T10，2026-07-14 · 方案三 journal 反演） |
-| F8 | `--fix` lint 自动修 | M5 | Phase II 延期 | 骨架（**前置「可修范围评估」**） |
+| F8 | `--fix` lint 自动修 | M5 | Phase II 延期 | **剔除**（step 0 评估 2026-07-14：可机械修的 3 rule—manifest_missing/topic_structure/raw_lost—已有独立命令 sync/refresh-topics/archive，--fix 增量价值小；lint「报告为主」是既定设计） |
 | F9 | YAML frontmatter 风格统一 | M3 | Phase II 延期 | **已实施**（M3·T7–T8，2026-07-14） |
 
 > **说明**：F1/F2/F3 经 brainstorm，规格完整（见下）。F4–F9 为骨架（模块归属 + 整合点 + 核心改动 + 风险已定），**详细规格待各模块 writing-plans 时细化**。F8 动手前必做「--fix 可修范围评估」小步（评估哪些 lint rule 可机械自动修，可能缩水甚至剔除，类 C3）。
