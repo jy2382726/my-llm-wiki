@@ -117,7 +117,8 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 ## 关键指针
 
 - 设计蓝本（确定性契约，v1.4）：[`docs/superpowers/specs/2026-07-12-llm-wiki-design.md`](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)
-- Phase III 待开发功能积压（M1–M5 模块编排）：[`docs/superpowers/specs/2026-07-13-phase-iii-backlog.md`](docs/superpowers/specs/2026-07-13-phase-iii-backlog.md)
+- Phase III 功能积压（M1–M5 模块编排，已完成·M5 剔除）：[`docs/superpowers/specs/2026-07-13-phase-iii-backlog.md`](docs/superpowers/specs/2026-07-13-phase-iii-backlog.md)
+- Phase IV 待办 + 遗留技术债登记册（向前看的未完成事项真相源）：[`docs/backlog/future-work-and-tech-debt.md`](docs/backlog/future-work-and-tech-debt.md)
 - 实施计划：[`docs/superpowers/plans/`](docs/superpowers/plans/)（Phase II `2026-07-12-implementation-plan.md` + Phase III 各模块 plan）
 - 开发流程手册：[`docs/prompts/`](docs/prompts/)（Phase II kickoff + Phase III 流程 + minor 积压）
 - 踩坑预警（实施前必读）：[`docs/LEARNINGS.md`](docs/LEARNINGS.md)
