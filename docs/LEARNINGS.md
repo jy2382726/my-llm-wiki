@@ -55,6 +55,18 @@
 - **证据**：M2 T4 commit `31ccaee`（brief bug 修复）+ T5 commit `229ebe1`（CRLF read_bytes fix）；T4 首跑 FAIL 是发现 brief bug 的关键（静态审 + Self-Review 未抓）。
 - **普适教训**：① **跨 Task 踩坑教训须主动扩散到新写代码**——不要等 reviewer 抓复发，L11 这类「hash 口径」教训应沉淀为编码规范（新写 hash 函数默认 read_bytes），而非逐次事后修；② **brief（plan agent 产出）非绝对真理**——判据/边界可能有 bug，TDD RED→GREEN **首跑 FAIL** 是验证 brief 的机制（T4 首跑定位 `_strip` bug，是 TDD 价值的真体现，非假绿）；reviewer（独立核 diff）+ TDD（首跑验证 brief）双重兜底 brief bug。
 
+### L14. plan 内部不一致 + 规格枚举缺口由 TDD/模块级 review 双重抓（M4）
+
+- **阶段 / 功能**：Phase III · M4（F3 archive / F6 rename / F7 recover）。
+- **现象**：M4 实施中 pytest 自验 + 模块级 review 抓到 3 类 plan 缺陷：
+  ① **plan 测试 ↔ 实现返回结构不一致**——T8 `archive_cards` dry-run plan 实现返回 `{"candidates":[...]}`，但 T7 测试断言 `result["archived"]==[]`（KeyError）。TDD RED→GREEN 首跑抓。
+  ② **plan 测试 fixture 默认值掩盖设计**——T9 `test_rename_updates_index` fixture `_fm("old-slug")` 让 title==slug；rename 不改 title（设计正确：title 人为、slug 是 id）→ INDEX 含 "old-slug"，与断言冲突。TDD 首跑抓。
+  ③ **plan 规格枚举不全**——T9 rename plan 只评估修复 `[[old|display]]`，漏 `[[old#heading]]`（块引用双链，lint `_link_target` 用 `split("#")` 认可此语法）。模块级 review 抓（Y1）。
+- **根因**：① plan agent 写测试与实现时返回结构未对齐；② fixture 默认（`_fm` slug 作 title）与设计假设（title≠slug）冲突，掩盖 rename 不改 title 的设计；③ 规格的「双链形态」枚举不完整（只想到 `[[x]]`/`[[x|d]]`，漏 `[[x#h]]`），未对照解析层穷举。
+- **对策**：① plan 内部测试断言 ↔ 实现返回结构须对齐（plan agent 自检）；② 测试 fixture 关键字段（title≠slug 等）显式设不同值，避免默认掩盖设计；③ 规格枚举语法形态集合时，对照解析层（lint `_link_target` 的 `split("#"|"|")`）穷举，防遗漏。
+- **证据**：T8 `9d13fd7`（dry-run 返回加 `archived:[]`）；T9 `55595af`（fixture `title≠slug`）；Y1 `0640953`（rename `#heading` 正则 `[#|]`）。
+- **普适教训**：**plan 不是绝对真理**（L13 延续）——TDD 首跑（RED→GREEN）验证 plan 内部一致性（测试↔实现），模块级 review 验证规格枚举完整性（语法形态穷举）。规格涉及「语法形态集合」（双链 / 路径 / 字段）须对照解析层穷举。**模块级 review**（用户 2026-07-14 反馈：模块完成后统一 review 非 task 级，省 token）既能发现跨 task 一致性 + 规格缺口，又避免 task 级 review 的重复开销——已沉淀为工作流 memory。
+
 ---
 
 ## 一、Phase II · 自动化（T5–T7）
