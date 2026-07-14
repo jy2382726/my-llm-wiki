@@ -20,9 +20,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 当前状态
 
-Phase I（T0–T4 · 手工可用）+ Phase II（T5–T7 · `compile.py`/`lint.py` 自动化 + Obsidian + M1–M7 终验）**已完成**（vault 分支 `phase-ii` 验收 PASS）；design spec 已演进到 **v1.4**。Phase III（5 模块 M1–M5）**规划中**——backlog 已编排、M1 plan 已写，待实施。
+Phase I（T0–T4 · 手工可用）+ Phase II（T5–T7 · `compile.py`/`lint.py` 自动化 + Obsidian + M1–M7 终验）**已完成**（vault 分支 `phase-ii` 验收 PASS）。Phase III（5 模块 M1–M5）**已完成**——M1 内容展现 + M2 topic 自动化 + M3 commit/格式层 + M4 库管理命令（F3 归档/恢复 + F6 改名 + F7 崩溃恢复）全实施，M5 lint 自动修经 step 0 评估**剔除**（可修 rule 已有独立命令 sync/refresh-topics/archive）；design spec 演进到 **v1.6**。
 
-- `vault/` **已完整实施**：`.scripts/compile.py`（plan/commit/sync）+ `.scripts/lint.py`（11 rule）+ `wiki/`（SCHEMA.md + 9 张卡）+ AGENTS.md + `.compile-manifest.json`。
+- `vault/` **已完整实施**：`.scripts/compile.py`（plan/commit/sync + archive/restore/rename/recover）+ `.scripts/lint.py`（15 rule）+ `wiki/`（SCHEMA.md + 9 张卡）+ AGENTS.md + `.compile-manifest.json`。
 - `src/` / `tests/` 仍空（Path A，预留 Path B）。
 - **动手前先读**：[设计 spec v1.4](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)；做 Phase III 加读 [Phase III backlog](docs/superpowers/specs/2026-07-13-phase-iii-backlog.md) + [开发流程手册](docs/prompts/2026-07-13-phase-iii-development-flow.md)；任何实施前读 [LEARNINGS.md](docs/LEARNINGS.md)（踩坑预警）。
 
