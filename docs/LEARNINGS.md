@@ -67,6 +67,15 @@
 - **证据**：T8 `9d13fd7`（dry-run 返回加 `archived:[]`）；T9 `55595af`（fixture `title≠slug`）；Y1 `0640953`（rename `#heading` 正则 `[#|]`）。
 - **普适教训**：**plan 不是绝对真理**（L13 延续）——TDD 首跑（RED→GREEN）验证 plan 内部一致性（测试↔实现），模块级 review 验证规格枚举完整性（语法形态穷举）。规格涉及「语法形态集合」（双链 / 路径 / 字段）须对照解析层穷举。**模块级 review**（用户 2026-07-14 反馈：模块完成后统一 review 非 task 级，省 token）既能发现跨 task 一致性 + 规格缺口，又避免 task 级 review 的重复开销——已沉淀为工作流 memory。
 
+### L15. serialize↔parse 转义不对称 round-trip bug（Phase III 收尾 · minor 批量 #5 · F9 延伸）
+
+- **阶段 / 功能**：Phase III 收尾 · minor 批量修复 #5（compile.py `_parse_scalar`，F9 序列化器延伸）。
+- **现象**：triage 发现 `_serialize_frontmatter`（`_scalar_str`）把标量内部 `"` 转义为 `""`，但 `_parse_scalar` 只剥外层引号、**不还原 `""`→`"`** → 以引号开头的标量值（如 `title: '"quoted"'`）round-trip 损坏（`"quoted"` ↔ 序列化 `"""quoted"""` ↔ 解析回 `""quoted""`）。违反 `_serialize_frontmatter` docstring 自声明的 round-trip == fm 不变量。9 真卡 0 行含裸双引号故未触发，是潜伏 bug。
+- **根因**：F9（M3）实现序列化器时只写了转义端（`_scalar_str` 的 `"`→`""`），parse 端的逆运算（`""`→`"`）漏了——**serialize/parse 这类互逆对的转义须双向对称**，单边实现 = 半个不变量。L12 已记录 round-trip「不变集」须显式定义，但当时只核「值保不保」未核「转义还原」。
+- **对策**：`_parse_scalar` 双引号分支补 `inner.replace('""','"')`（与 `_scalar_str` 严格对称；单引号串 serialize 从不产生故不还原）。TDD RED（钉死 round-trip 不变量的失败测试）→ GREEN。
+- **证据**：本次 minor 批量收尾；测试 `test_frontmatter_roundtrip_value_with_internal_quotes`，pytest 126 全绿。
+- **普适教训**：**互逆对（serialize↔parse / encode↔decode / escape↔unescape）的转义规则必须双向对称实现**——写了 escape 端必须核对 unescape 端，否则 round-trip 不变量只剩一半。triage 潜伏 bug 时**对照函数自身 docstring 声明的不变量找缺口**（docstring 说「round-trip == fm」就钉个 round-trip 测试验证）。延续 L12「round-trip 不变集须显式定义」——不变量不只写在 docstring，**须有测试钉死**。
+
 ---
 
 ## 一、Phase II · 自动化（T5–T7）
