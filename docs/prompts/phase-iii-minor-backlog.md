@@ -19,6 +19,13 @@
 | 1 | M1 | T4 | `lint.py` docstring 检查清单 | `summary` 条目位置在 `missing_frontmatter` 之后（非 brief 字面「清单末尾」），report 自审表描述「清单末尾追加」与实际不符 | 2026-07-13 | ✅ 无需修（reviewer 认可现状更内聚；report 描述偏差属 scratch 文件） |
 | 2 | M1 | T4 | `test_lint.py` | `_check_summary` 的 `isinstance(summary, str)` False 分支（None 缺字段 / list 异常 frontmatter）无直接单测 | 2026-07-13 | ⬜ 可选补强（brief 未要求；守卫已防 TypeError，M1 收尾 triage） |
 | 3 | M1 | T5 | `test_compile.py` | regen_index 多卡混合 summary 拼接覆盖度（现仅单卡 includes/omits 测试，未测多卡同组不同 summary） | 2026-07-13 | ⬜ 可选补强（M1 收尾 triage） |
+| 4 | M3 | T3 | `test_compile.py` | `test_commit_suspect_on_staging_missing` 可选补 manifest 断言（staging 缺失→suspect 时 manifest 不更新该卡） | 2026-07-14 | ⬜ 可选补强（覆盖已由 mismatch 测试兜底，M3 收尾 triage） |
+| 5 | M3 | T7 | `compile.py` `_parse_scalar` | 含裸双引号 `"` 的标量值 round-trip 不对称（`_serialize_frontmatter` 转义 `""`，但 `_parse_scalar` 只剥单层引号不还原转义；parse 既有限制，F9 未改 parse 端） | 2026-07-14 | ⬜ 可选补强（现有 9 卡 0 行含裸双引号不触发；M3/Phase 收尾 triage：补 parse 转义还原 或 SCHEMA 标注禁裸双引号） |
+| 6 | M3 | T8 | 9 卡 wiki frontmatter | reformat 移除 frontmatter 后空行（`parse_card` lstrip body + `_serialize_frontmatter` 不保空行的 round-trip 固有性质；5 张卡这是唯一字节变化） | 2026-07-14 | ✅ 无需修（cosmetic 空行 + round-trip 固有，非 bug；保空行须改 parse/serialize 破坏简洁） |
+| 7 | M3 | T8 | `AGENTS.md` §3 / `compile.py` hash 口径 | **CRLF 根因**：retro-fit/reformat 脚本用 `encode("utf-8")`(LF) 算 hash，但 Windows 磁盘 CRLF → manifest 漂移（M1 起潜伏 8/9 卡，T8 暴露 + heal）；`compile.py:commit_session` 已用 `read_bytes`(CRLF) 正确，但 **AGENTS §3 指导 agent 写 journal 的 hash 口径未明确 `read_bytes`**，未来正常编译路径有复发风险 | 2026-07-14 | ⬜ **Phase IV**（AGENTS §3 指导 agent 用 `read_bytes` 算 new_hash，或 compile.py 提供 staging-hash helper + `manifest_hash_stale` lint rule 兜底）。**M3 收尾记 LEARNINGS**。 |
+| 8 | M2 | T5 | `test_compile.py` | `test_regen_topics_two_zones_skips_non_topic_and_no_dir` 测的是 topics 目录空，非「非 topic 卡混入 topics/」分支（`type != topic` continue 无直接用例） | 2026-07-14 | ⬜ 可选补强（M2 收尾 triage：补非 topic 卡混入 topics/ 的 continue 用例） |
+| 9 | M2 | T6 | `commit_session` 异常窗口 | `_regen_topics_two_zones` 在 `_append_session_log` 后、`_write_manifest` 前抛异常（如 Windows 文件锁）→ commit 中途崩溃窗口（staging 已清 / journal 未清 / INDEX+log 已写 / manifest 未写）；与既有 INDEX-write（@1034）同类窗口；T6 内 try/except regen 会引入「topic 已落盘重生 / manifest 停旧 hash」更隐蔽 desync | 2026-07-14 | ⬜ **M4 `--recover`**（统一为所有 commit 中途崩溃提供 manifest 重建/回滚，覆盖 INDEX-write + topic-regen 同类窗口） |
+| 10 | M4 | T3/T4 | `SCHEMA.md` / `AGENTS.md` header+footer | header/footer 仍标"照 spec v1.3…落盘"（SCHEMA L5/L727 + AGENTS L5/L160），但内容已含 v1.4–v1.6 增订；v1.4 起每轮只改 body 不改 header/footer（pre-existing，非 M4 引入） | 2026-07-14 | ⬜ M4 收尾刷为 spec v1.6（cosmetic 版本标，不影响内容正确性） |
 （M1 T1 审查的 3M 经 reviewer 判定**无需修**——F3 修订记录前缀体例取舍 / F4·F5 是 task-1-report.md scratch 文件——故不入本表。）
 
 ---

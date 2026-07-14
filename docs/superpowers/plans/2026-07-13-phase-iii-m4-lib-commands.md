@@ -1017,7 +1017,7 @@
 
   def archive_cards(vault_root, apply=False) -> dict:
       """F3：扫 raw_hashes 全源失联的单源卡，归档至 archive/<type>/<slug>.md（SCHEMA §8.5）。
-      apply=False → dry-run（列候选 + 断链后果，不移文件）；apply=True → 移文件 + manifest 标
+      apply=False → dry-run（列候选，不移文件；archive 后 lint references_archived 自然报引用影响）；apply=True → 移文件 + manifest 标
       archived/archived_at + regen INDEX + _write_manifest 最后写。
       多源卡部分失联不归档；manual 卡（raw_hashes={}）不涉及；已归档卡跳过。
       原子：逐个 os.replace(wiki→archive)，任一失败 → 已移的 os.replace 回 wiki + manifest 不写。
