@@ -26,6 +26,11 @@
 | 8 | M2 | T5 | `test_compile.py` | `test_regen_topics_two_zones_skips_non_topic_and_no_dir` 测的是 topics 目录空，非「非 topic 卡混入 topics/」分支（`type != topic` continue 无直接用例） | 2026-07-14 | ⬜ 可选补强（M2 收尾 triage：补非 topic 卡混入 topics/ 的 continue 用例） |
 | 9 | M2 | T6 | `commit_session` 异常窗口 | `_regen_topics_two_zones` 在 `_append_session_log` 后、`_write_manifest` 前抛异常（如 Windows 文件锁）→ commit 中途崩溃窗口（staging 已清 / journal 未清 / INDEX+log 已写 / manifest 未写）；与既有 INDEX-write（@1034）同类窗口；T6 内 try/except regen 会引入「topic 已落盘重生 / manifest 停旧 hash」更隐蔽 desync | 2026-07-14 | ⬜ **M4 `--recover`**（统一为所有 commit 中途崩溃提供 manifest 重建/回滚，覆盖 INDEX-write + topic-regen 同类窗口） |
 | 10 | M4 | T3/T4 | `SCHEMA.md` / `AGENTS.md` header+footer | header/footer 仍标"照 spec v1.3…落盘"（SCHEMA L5/L727 + AGENTS L5/L160），但内容已含 v1.4–v1.6 增订；v1.4 起每轮只改 body 不改 header/footer（pre-existing，非 M4 引入） | 2026-07-14 | ⬜ M4 收尾刷为 spec v1.6（cosmetic 版本标，不影响内容正确性） |
+| 11 | M4 | T6 | `lint.py` `_check_broken_link` | 归档卡按 alias（非 slug）引用（如 `[[RAG]]` 是某归档卡别名）→ `target in archived_slugs` False（archived_slugs 是 slug 集不含 alias）→ 误报 broken_link（应 references_archived）；归档卡按惯例用 slug 引用 + `build_link_index` 不扫 `archive/` 故归档 alias 解析本已失效，YAGNI | 2026-07-14 | ⬜ 可选增强（archived_slugs 扩展含归档卡 alias） |
+| 12 | M4 | T10 | `compile.py` recover 注册块 | recover 注册 created/DEGRADE 卡（manifest 无条目）时 `raw_hashes` 恒 `{}`，即使 journal 记 `raw` 且文件存在；正常 `commit_session` 建 `raw_hashes={origin:hash}`。影响小：origin 保留 + plan 反查 + 下次 commit 重建 | 2026-07-14 | ⬜ 可选（注册块复用 commit_session raw_hashes 推导，Y2） |
+| 13 | M4 | T10 | `compile.py` recover RECOVER 分支 | `man_entry` 非 dict 时只 os.replace 落盘不建 manifest 条目（journal updated 但 manifest 无条目双重异常），仍 `recovered.append`（语义略不准）；lint `manifest_missing_entry` 兜底 | 2026-07-14 | ⬜ 可选（非 dict 注册新条目，参照 FORWARD/DEGRADE，B1） |
+| 14 | M4 | T9 | `compile.py` rename_card | ③ 全库替换扫描含未删旧卡 old.md（④ 才删），若含 `[[old]]` 多一次写-删往返；功能正确仅微损性能 | 2026-07-14 | ⬜ 可选（③ 循环 `if slug==old: continue`，B3） |
+| 15 | M4 | T8 | `compile.py` archive_cards docstring | docstring 称返回 `{"archived":[]}` 或 `{"candidates":[]}`（互斥），实际 dry-run 返回两者并存；仅措辞 | 2026-07-14 | ⬜ 可选（docstring 改并存描述，B4） |
 （M1 T1 审查的 3M 经 reviewer 判定**无需修**——F3 修订记录前缀体例取舍 / F4·F5 是 task-1-report.md scratch 文件——故不入本表。）
 
 ---
