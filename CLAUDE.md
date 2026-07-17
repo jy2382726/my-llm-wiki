@@ -22,7 +22,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Phase I（T0–T4 · 手工可用）+ Phase II（T5–T7 · `compile.py`/`lint.py` 自动化 + Obsidian + M1–M7 终验）**已完成**（vault 分支 `phase-ii` 验收 PASS）。Phase III（5 模块 M1–M5）**已完成**——M1 内容展现 + M2 topic 自动化 + M3 commit/格式层 + M4 库管理命令（F3 归档/恢复 + F6 改名 + F7 崩溃恢复）全实施，M5 lint 自动修经 step 0 评估**剔除**（可修 rule 已有独立命令 sync/refresh-topics/archive）。
 
-- `vault/` **已完整实施**：`.scripts/compile.py`（plan/commit/sync + archive/restore/rename/recover）+ `.scripts/lint.py`（15 rule）+ `wiki/`（SCHEMA.md + 9 张卡）+ AGENTS.md + `.compile-manifest.json`。
+Phase IV 技术债批次（2026-07-18）**收口**：精选 4 条债——BL-1（`manifest_hash_stale` lint rule，warning，堵 CRLF hash 漂移）+ BL-2（AGENTS §3 钉 `content_hash` 落盘字节口径 + §1③ 交叉引用）+ BL-11（`_derive_raw_hashes` helper，commit/recover 共用）+ BL-13（rename ③ skip old）。pytest 130 passed、真 vault lint 0 stale。lint rule 15→16。详见 [登记册](docs/backlog/future-work-and-tech-debt.md) + [plan](docs/superpowers/plans/2026-07-18-tech-debt-batch.md)。
+
+- `vault/` **已完整实施**：`.scripts/compile.py`（plan/commit/sync + archive/restore/rename/recover）+ `.scripts/lint.py`（16 rule）+ `wiki/`（SCHEMA.md + 9 张卡）+ AGENTS.md + `.compile-manifest.json`。
 - `src/` / `tests/` 仍空（Path A，预留 Path B）。
 - **动手前先读**：[设计 spec](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)（版本号由文档内管理）；做 Phase III 加读 [Phase III backlog](docs/superpowers/specs/2026-07-13-phase-iii-backlog.md) + [开发流程手册](docs/prompts/2026-07-13-phase-iii-development-flow.md)；任何实施前读 [LEARNINGS.md](docs/LEARNINGS.md)（踩坑预警）。
 
@@ -119,7 +121,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 - 设计蓝本（确定性契约）：[`docs/superpowers/specs/2026-07-12-llm-wiki-design.md`](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)
 - Phase III 功能积压（M1–M5 模块编排，已完成·M5 剔除）：[`docs/superpowers/specs/2026-07-13-phase-iii-backlog.md`](docs/superpowers/specs/2026-07-13-phase-iii-backlog.md)
 - Phase IV 待办 + 遗留技术债登记册（向前看的未完成事项真相源）：[`docs/backlog/future-work-and-tech-debt.md`](docs/backlog/future-work-and-tech-debt.md)
-- 实施计划：[`docs/superpowers/plans/`](docs/superpowers/plans/)（Phase II `2026-07-12-implementation-plan.md` + Phase III 各模块 plan）
+- 实施计划：[`docs/superpowers/plans/`](docs/superpowers/plans/)（Phase II `2026-07-12-implementation-plan.md` + Phase III 各模块 plan + Phase IV 技术债批次 `2026-07-18-tech-debt-batch.md`）
 - 开发流程手册：[`docs/prompts/`](docs/prompts/)（Phase II kickoff + Phase III 流程 + minor 积压）
 - 踩坑预警（实施前必读）：[`docs/LEARNINGS.md`](docs/LEARNINGS.md)
 - 源数据准备手册：[`docs/guides/source-preparation.md`](docs/guides/source-preparation.md)
