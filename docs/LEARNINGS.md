@@ -8,7 +8,20 @@
 
 ---
 
-## 〇、Phase III · 模块化开发（M1–M5）【最新 · 进行中】
+## Phase IV · 技术债批次（BL-1/2/11/13）【最新】
+
+### L16. brief 的文档引用（章节号/路径/标识符）须交叉核对真相源——verbatim implementer 照抄不纠
+
+- **阶段/功能**：Phase IV · 技术债批次 · T3（BL-1 lint rule）+ T4（BL-2 AGENTS 口径）。
+- **现象**：plan brief 写 manifest lint rule 的 SCHEMA 落点为「§7」，实际 **§8.5**（§7 是 status/confidence 双轴，SCHEMA.md:426/525）。T3 implementer 据 brief 更具体的「与 `manifest_dangling_entry` 相邻」约束**放对位置**（§8.5），但 T4 AGENTS 引用 verbatim 抄 brief 的「§7」→ task-reviewer 据 controller 给的「实际落点 §8.5」事实 binding 抓到 → fix（commit `e8049cd`，§7→§8.5）。
+- **根因**：controller（plan/brief 作者）写文档引用（章节号/路径/标识符）时凭记忆，未交叉核对真相源（SCHEMA 实际章节结构）；verbatim implementer 忠实转录 brief，不主动校验引用正确性（其职责是照抄，非纠错）。
+- **对策**：controller 写 plan/brief 时，所有**文档引用**（章节号/文件路径/标识符名）当场交叉核对真相源（grep/Read 确认落点）；或在 task-reviewer prompt 给事实 binding（本次「实际落点 §8.5」让 reviewer 兜底抓到）。
+- **证据**：T4 commit `40e0781`（AGENTS §3 引用「SCHEMA §7」笔误）→ `e8049cd`（fix→§8.5）；T3 implementer 据「相邻」约束放对，故仅 T4 抄错。
+- **普适教训**：**plan/brief 作者（controller）对其中引用的准确性负责**——verbatim implementer 忠实转录，不纠正 brief 的引用错误。延续 L13/L14「plan 非绝对真理」：plan 不仅判据/枚举/测试可能错，**文档引用（章节号/路径/标识符）也可能错**；引用类错误要么 controller 写时核对真相源，要么在 reviewer 给事实 binding 让其兜底。
+
+---
+
+## 〇、Phase III · 模块化开发（M1–M5）【已完成】
 
 ### L9. haiku 在「整段替换/契约文档」Task 越界 + verbatim 字符级失误（M1·T8）
 
