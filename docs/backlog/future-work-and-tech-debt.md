@@ -26,8 +26,8 @@
 
 | ID | 类型 | 条目 | 来源 | 影响 / 理由 | 优先级 | 状态 |
 |----|:--:|------|------|------------|:--:|:--:|
-| BL-1 | 🟠 | `manifest_hash_stale` lint rule：卡存在 + manifest 有条目但 `content_hash` ≠ 磁盘 → 报 | LEARNINGS L11/L13 · backlog #7 | **堵 CRLF hash 漂移复发**（M1 起潜伏 8/9 卡的根因）；现 lint 只查 manifest 存在性、不查 hash 相等，是已知的潜伏债 | 高 | ⬜ |
-| BL-2 | 🟠 | AGENTS §3 / §1③ 指导 the agent 用 `read_bytes()`（落盘字节）算 journal 的 `new_content_hash` / `baseline_content_hash` | LEARNINGS L11/L13 · backlog #7 | 与 BL-1 配套：lint 兜底已落磁盘漂移，但正常编译路径（agent 手算 hash 写 journal）口径未钉到协议级，有复发风险 | 高 | ⬜ |
+| BL-1 | 🟠 | `manifest_hash_stale` lint rule：卡存在 + manifest 有条目但 `content_hash` ≠ 磁盘 → 报 | LEARNINGS L11/L13 · backlog #7 | **堵 CRLF hash 漂移复发**（M1 起潜伏 8/9 卡的根因）；现 lint 只查 manifest 存在性、不查 hash 相等，是已知的潜伏债 | 高 | ✅ |
+| BL-2 | 🟠 | AGENTS §3 / §1③ 指导 the agent 用 `read_bytes()`（落盘字节）算 journal 的 `new_content_hash` / `baseline_content_hash` | LEARNINGS L11/L13 · backlog #7 | 与 BL-1 配套：lint 兜底已落磁盘漂移，但正常编译路径（agent 手算 hash 写 journal）口径未钉到协议级，有复发风险 | 高 | ✅ |
 | BL-3 | 🟢 | adapter 层充实（4 个）+ **URL/页面自动抓取清洗 → 标准 raw**（低人工） | handbook Part 3.3 · spec §4.3 · vault CLAUDE.md 地基① · 2026-07-14 用户诉求 | Phase IV 主体。现 `raw/ 只吃 Markdown`、清洗靠 agent（LLM，by design，编译时 RAG）；用户诉求=给 URL/贴文档直接出干净 raw，减少手工。`adapters/*.md` 是**契约桩**（非程序），确定性 HTML→md 清洗 + 自动抓取属 `web.md` TODO(T4-充实) **未做**。已实现的「agent 驱动 ingest」见 [E2E 手册 S1](../guides/phase-iii-e2e-test-manual.md)。 | 高 | ⬜ |
 | BL-4 | 🔬 | 规模实测：从 9 卡验证到 100–400 卡天花板 | vault CLAUDE.md 规模天花板 | 机械 regen / alias 冲突检测 / lint 性能 / INDEX 体量在百卡级是否仍顺——**未实测** | 中 | ⬜ |
 | BL-5 | ⚪ | 语义 lint 的触发周期与阈值（术语归一 / tag 合并拆分 / 语义去重 / stale 复查） | AGENTS §6 | 现语义 lint 是 the agent 周期手动跑，周期与阈值「随用随定，不写死」——是流程不是系统；须 BL-4 实测后定 | 中 | ⬜ |
@@ -36,10 +36,12 @@
 | BL-8 | ⚪ | CI（pytest / lint 自动跑） | 现状（手动跑） | 个人项目可能 YAGNI；多人 / 防回归时再上 | 低 | ⬜ |
 | BL-9 | ⚪ | 周期性 lint 调度（cron / Obsidian 插件触发） | AGENTS §6 | 现靠人记着跑；规模上来后需自动化触发 | 低 | ⬜ |
 | BL-10 | 🟢 | 产品化 Path B（`src/` 充实成独立工具，不依赖 Claude Code 当编译器） | CLAUDE.md（src/ Path A 空，预留 Path B） | 长期；取决于是否要分发给非 Claude Code 用户 | 长期 | ⬜ |
-| BL-11 | 🟠 | recover 注册块（created/DEGRADE）`raw_hashes` 恒 `{}`，不复用 `commit_session` 的 `{origin:hash}` 推导 | backlog #12 | 影响小：origin 保留 + plan 反查 + 下次 commit 重建；三处注册块一致用 `{}` | 低 | ⬜ |
+| BL-11 | 🟠 | recover 注册块（created/DEGRADE）`raw_hashes` 恒 `{}`，不复用 `commit_session` 的 `{origin:hash}` 推导 | backlog #12 | 影响小：origin 保留 + plan 反查 + 下次 commit 重建；三处注册块一致用 `{}` | 低 | ✅ |
 | BL-12 | 🟠 | `_check_broken_link`：归档卡按 alias 引用 → 误报 broken_link（应 references_archived） | backlog #11 | YAGNI：`build_link_index` 不扫 `archive/`，归档 alias 解析本已失效；归档卡按惯例用 slug 引用 | 低 | ⬜ |
-| BL-13 | 🟠 | `rename_card` ③ 全库替换扫描含未删旧卡 old.md（④ 才删），多一次写-删往返 | backlog #14 | 纯微性能，功能正确；③ 循环加 `if slug==old: continue` 即可 | 微 | ⬜ |
+| BL-13 | 🟠 | `rename_card` ③ 全库替换扫描含未删旧卡 old.md（④ 才删），多一次写-删往返 | backlog #14 | 纯微性能，功能正确；③ 循环加 `if slug==old: continue` 即可 | 微 | ✅ |
 | BL-14 | 🟠 | recover RECOVER 分支 `man_entry` 非 dict 时只 os.replace 不建 manifest 条目 | backlog #13 | **经分析基本不可达**（`wiki_card_dirs` 不含不在磁盘的卡 → 走 suspect 分支）；属 CLAUDE.md §2「不为不可能场景加处理」，defense-in-depth 可选 | 微 | ⬜ |
+| BL-15 | 🟠 | `compute_raw_hash` 命名误导（lint 算**卡文件** hash 也复用，非 raw 专用） | Phase IV final review | 功能正确（即 `sha256(read_bytes)`），仅命名层误导；未来 rename `compute_file_hash` 类通用名 | 低 | ⬜ |
+| BL-16 | 🟠 | recover 注册块 `origin` 不规范化（Windows 反斜杠）vs `raw_hashes` key 规范化不一致 | Phase IV final review（BL-11 相邻） | BL-11 surgical 未动 origin；未来统一 origin 规范化口径（与 raw_hashes key 对齐） | 低 | ⬜ |
 
 > **不入表（已决议）**：lint `--fix` 自动修——M5 step 0 评估**剔除**（可修 rule 已有 sync/refresh-topics/archive 独立命令，`--fix` 增量价值小）。除非未来重评，不再列为待开发。
 
@@ -71,6 +73,7 @@
 
 - **2026-07-14 建册**：Phase III 收口后，把向前看的待办 + 遗留债从各处（minor-backlog defer 项、LEARNINGS、handbook Part 3.3）汇总成单一登记处。初始 14 条（BL-1…BL-14），全部 ⬜ 未开工。
 - **2026-07-14 锐化 BL-3**：规划 Phase III E2E 测试时（见 [`docs/guides/phase-iii-e2e-test-manual.md`](../guides/phase-iii-e2e-test-manual.md)），用户提出「给 URL/页面、自动清洗成标准 raw」诉求。核查后确认：adapter 契约桩在、自动清洗程序未做（`web.md` TODO T4-充实）；清洗目前由 agent（LLM）做（by design）。据此锐化 BL-3 描述（条目 + 影响），不改状态。
+- **2026-07-18 技术债批次收口（BL-1/2/11/13 全 ✅）**：精选 4 条技术债批次实施完成。BL-1（`manifest_hash_stale` lint rule，warning，复用 `compute_raw_hash` 即 `read_bytes` 口径）+ BL-2（AGENTS §3 钉 `content_hash` 落盘字节口径 + §1③ 交叉引用）配套堵 CRLF hash 漂移复发（lint 兜底 + 协议口径双保险，LEARNINGS L11/L13 根因）；BL-11（抽 `_derive_raw_hashes` helper，`commit_session`/recover 共用，raw_hashes 口径一致）；BL-13（`rename_card` ③ 加 `if slug==old: continue` 消除写-删往返）。pytest 130 passed（compile 102 + lint 28），真 vault lint 0 stale（9 卡 drift=0，仅既有 confidence_collapse）。实施见计划 [`docs/superpowers/plans/2026-07-18-tech-debt-batch.md`](../superpowers/plans/2026-07-18-tech-debt-batch.md)；vault commits：BL-13 `b1b7bc4` / BL-11 `41bfe28` / BL-1 `8598296`+`1142ee4`（review 后去未用 `vault_root` 参数）/ BL-2 `40e0781`+`e8049cd`（review 后 SCHEMA 引用 §7→§8.5 修正，rule 实际落点）。**final whole-branch review：0C/0I/3M**（2 条 pre-existing 债 `compute_raw_hash` 命名 / recover `origin` 规范化 → 入册 BL-15/BL-16；BL-13 skip 无可观测行为为固有局限）；批次可合并 master。
 
 ---
 
