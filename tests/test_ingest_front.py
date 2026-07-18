@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import pytest
 
 # engine sys.path 由 tests/conftest.py 统一处理（不在此重复 insert）。
 
@@ -163,6 +164,7 @@ def test_convert_mineru_returns_md(tmp_path, monkeypatch):
     POST 申请→PUT 上传→轮询 GET done→下载 GET md。
     Step1-3 urllib（mock urlopen 3 次按序返），Step4 CDN GET curl_cffi（mock get 返含中文 md）。
     钉 '中' UTF-8 解码（防 decode 改 ascii 仍过）。"""
+    pytest.importorskip("curl_cffi")  # curl_cffi 装则跑（.venv 有），未装 clean skip（非 ImportError）
     import ingest_front
     import curl_cffi.requests  # Step4 CDN 分支依赖（dev 已装；隔离 urllib OpenSSL 被该 CDN 拒）
     monkeypatch.setattr(ingest_front.time, "sleep", lambda s: None)  # 跳过轮询等待
