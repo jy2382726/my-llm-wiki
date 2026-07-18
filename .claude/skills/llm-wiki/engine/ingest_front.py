@@ -175,7 +175,8 @@ def convert_mineru(file: Path):
         task_id = d["data"]["task_id"]; file_url = d["data"]["file_url"]
         # Step 2：PUT 上传文件原始字节到 OSS 签名 URL（不设 Content-Type）
         with open(file, "rb") as fh: data = fh.read()
-        up = urllib.request.Request(file_url, data=data, method="PUT")
+        # 空 Content-type 阻止 urllib 默认 form-urlencoded——OSS 签名假设 PUT 无 CT（API 文档 requests.put(data=f) 行为）；urllib 自动加 form-urlencoded 会致 403 SignatureDoesNotMatch（二次 spike 实测，见 mineru-spike.md「二次 spike 补充」）
+        up = urllib.request.Request(file_url, data=data, method="PUT", headers={"Content-type": ""})
         urllib.request.urlopen(up, timeout=120).read()
         # Step 3：轮询任务状态（state ∈ {done, failed} 退出，否则 sleep 继续轮询）
         deadline = time.monotonic() + _MINERU_POLL_DEADLINE
