@@ -6,7 +6,7 @@
 未识别 unsupported）→ 产 .ingest-in/<id>.md + _index.json。止步于此；
 type 识别 + 去 chrome + 落 raw/<type>/ 由 agent 编排（语义）。spec v3。
 """
-import sys, os, json, shutil, datetime
+import sys, os, json, shutil, subprocess, datetime
 from pathlib import Path
 
 INGEST_DIR = ".ingest-in"  # vault 下瞬态暂存（gitignored）
@@ -65,6 +65,33 @@ def _entry(file: Path, status: str, converter: str = "", stem: str = None) -> di
     }
 
 
+def check_markitdown() -> bool:
+    """shutil.which 跨平台检测 markitdown（不用 POSIX which，Windows 无）。"""
+    return shutil.which("markitdown") is not None
+
+
+def convert_markitdown(file: Path):
+    """subprocess 调 markitdown CLI → md。返回 (md|None, status, error|None)。
+    status ∈ {ok, failed}（与 convert_mineru 3-tuple 同构，main 统一 if status != "ok"）。
+    UTF-8 编码契约（中文 Windows 默认 GBK 解码会崩，CPython #105312）。"""
+    try:
+        result = subprocess.run(
+            ["markitdown", str(file)],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            env={**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
+            timeout=300,
+        )
+    except subprocess.TimeoutExpired:
+        return None, "failed", "markitdown 超时"
+    except FileNotFoundError:
+        return None, "failed", "markitdown 未安装"
+    if result.returncode != 0:
+        return None, "failed", result.stderr or f"markitdown rc={result.returncode}"
+    return result.stdout, "ok", None
+
+
 def main(argv) -> int:
     if sys.version_info < (3, 10):
         sys.stderr.write("ingest_front 需 Python ≥3.10（对齐 markitdown）\n")
@@ -85,8 +112,23 @@ def main(argv) -> int:
             stem = _unique_stem(ingest_dir, f.stem)
             (ingest_dir / f"{stem}.md").write_text(f.read_text(encoding="utf-8"), encoding="utf-8")
             entries.append(_entry(f, "ok", "copy", stem=stem))
-        elif ext in _EXT_MARKITDOWN or ext in _EXT_MINERU:
-            # Task 5/6 接入；骨架阶段标 unsupported 占位（不落盘，id 用 file.stem）
+        elif ext in _EXT_MARKITDOWN:
+            if not check_markitdown():
+                e = _entry(f, "failed", "markitdown-local")
+                e["quality_note"] = "markitdown 未安装"
+                entries.append(e)
+                continue
+            md, status, err = convert_markitdown(f)
+            if status != "ok":
+                e = _entry(f, status, "markitdown-local")
+                e["quality_note"] = err or ""
+                entries.append(e)
+                continue
+            stem = _unique_stem(ingest_dir, f.stem)
+            (ingest_dir / f"{stem}.md").write_text(md, encoding="utf-8")
+            entries.append(_entry(f, "ok", "markitdown-local", stem=stem))
+        elif ext in _EXT_MINERU:
+            # Task 6 接入；骨架标 unsupported 占位
             entries.append(_entry(f, "unsupported", converter="todo"))
         else:
             entries.append(_entry(f, "unsupported"))
