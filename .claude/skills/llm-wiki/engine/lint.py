@@ -32,7 +32,7 @@ load_manifest / _iter_wiki_cards。stdlib 优先（pathlib/re/datetime/fnmatch�
     - references_archived（活跃卡 [[slug]] 指向归档卡；broken_link 改查 manifest 分流）
     - protocol_stale（卡 protocol_version ≠ 当前协议指纹；候选重编清单；warning；§9.4）
 
-真相源：vault/wiki/SCHEMA.md（各 lint 规则落点）+ spec §7 + 附录 C6。
+真相源：protocol/SCHEMA.md（各 lint 规则落点）+ spec §7 + 附录 C6。
 """
 
 from pathlib import Path

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """compile.py — vault 编译器胶水脚本（T5 实现：薄胶水函数 + CLI 路由）。
 
-由 the agent（Claude Code / Codex / openclaw 等）按 vault/AGENTS.md 四段工作流调用；
+由 the agent（Claude Code / Codex / openclaw 等）按 protocol/AGENTS.md 四段工作流调用；
 负责 sha256 增量、待编译清单生成、alias 预检、原子提交（manifest / INDEX / log）。
 
 **实现进度**：`parse_card`（T5a，frontmatter 解析，stdlib 极简 YAML）+ `--plan`/`--sync` 双比对
@@ -21,7 +21,7 @@ CLI（spec 附录 C7 / SCHEMA §8）：
 退出码：0=成功/无事；1=用法错误/未知/配套延期；2=batch 超限；3=journal 残留。
 
 约定：相对产品 repo 根执行（`python .claude/skills/llm-wiki/engine/compile.py ... <vault>`，cwd = repo 根，`<vault>` 是位置参数）。
-真相源：vault/AGENTS.md（协议）+ vault/wiki/SCHEMA.md（卡片契约）+ spec v1.3。
+真相源：protocol/AGENTS.md（协议）+ protocol/SCHEMA.md（卡片契约）+ spec v1.3。
 """
 
 from pathlib import Path
