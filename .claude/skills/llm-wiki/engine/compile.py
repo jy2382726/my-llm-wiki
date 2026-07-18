@@ -20,7 +20,7 @@ CLI（spec 附录 C7 / SCHEMA §8）：
 
 退出码：0=成功/无事；1=用法错误/未知/配套延期；2=batch 超限；3=journal 残留。
 
-约定：相对 vault 根执行（`python .scripts/compile.py ...`）。
+约定：相对产品 repo 根执行（`python .claude/skills/llm-wiki/engine/compile.py ... <vault>`，cwd = repo 根，`<vault>` 是位置参数）。
 真相源：vault/AGENTS.md（协议）+ vault/wiki/SCHEMA.md（卡片契约）+ spec v1.3。
 """
 
@@ -948,7 +948,7 @@ def regen_index(vault_root, old_index_text) -> str:
 
 
 def commit_session(sid, vault_root) -> dict:
-    """读 .scripts/.session/<sid>.jsonl 作变更集（AGENTS §1④，不靠 git diff）；
+    """读 `<vault>/.session/<sid>.jsonl` 作变更集（AGENTS §1④，不靠 git diff）；
     同 card 多条 journal 取最后一条（I5，new_content_hash 最新）；staging 卡逐个
     os.replace 到 wiki/<复数目录>/<slug>.md；regen_index 重组 INDEX.md 并写盘；append
     log.md（tokens/model 取自 journal）；write-temp+rename 原子写 manifest（manifest/hash

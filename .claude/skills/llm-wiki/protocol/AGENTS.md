@@ -6,7 +6,7 @@
 >
 > **指针引用**：卡片字段 / 模板 / 枚举 / slug 规则 / manifest 结构 / INDEX 与 log 格式见 [`wiki/SCHEMA.md`](wiki/SCHEMA.md)（T1 已落盘）；本文档**不复制**其内容，按章节引用。
 >
-> **语言**：中文叙述；代码 / 标识符 / 专有名词（slug、frontmatter 字段名 `type`/`confidence`/`hash`/`conflicts`、`.scripts/compile.py` 等）保留英文。
+> **语言**：中文叙述；代码 / 标识符 / 专有名词（slug、frontmatter 字段名 `type`/`confidence`/`hash`/`conflicts`、`.claude/skills/llm-wiki/engine/compile.py` 等）保留英文。
 
 ## 0. 去 Claude 化三原则（§9）
 
@@ -15,7 +15,7 @@
 | 原则 | 不要写 | 要写 |
 |------|--------|------|
 | 主语中性 | "Claude Code 会…" | "**the agent** 会…" |
-| 操作通用 | 依赖某 agent 专有工具 / skill | 通用文件读写 + `.scripts/*.py` |
+| 操作通用 | 依赖某 agent 专有工具 / skill | 通用文件读写 + `.claude/skills/llm-wiki/engine/*.py` |
 | 能力分层 | 把 MCP 当必需 | 标为**可选增强**（不依赖） |
 
 ## 1. 编译工作流（四段，§4.3）
@@ -25,9 +25,9 @@ the agent 在 `vault/` 内接到"编译"指令后，按下列四段顺序执行�
 ### ① 读 SCHEMA.md + 接 raw + 出清单
 
 - 读 [`wiki/SCHEMA.md`](wiki/SCHEMA.md) 全文（卡片契约 / 模板 / 字段以此为准）。
-- 接 raw 输入：`raw/<type>/<id>.md`（异构来源先按 `.scripts/adapters/<type>.md` 契约转 Markdown，spec §4.3）。
-- 运行 `python .scripts/compile.py --plan`：
-  - 算每 raw 的 `sha256 + adapter_version`（= `adapters/<type>.md` 内容 sha256），与 `.compile-manifest.json` 比对，输出**待编译清单**（SCHEMA §8.3）；
+- 接 raw 输入：`raw/<type>/<id>.md`（异构来源先按 [`protocol/adapters/<type>.md`](protocol/adapters/) 契约转 Markdown，spec §4.3）。
+- 运行 `python .claude/skills/llm-wiki/engine/compile.py --plan <vault>`（cwd = 产品 repo 根，`<vault>` 是位置参数）：
+  - 算每 raw 的 `sha256 + adapter_version`（= `adapters/<type>.md` 内容 sha256），与 `.compile-manifest.json`（含 `protocol_version` 字段——记录本卡编译时的协议版本，与当前协议版本不一致触发 `protocol_stale` 重编译）比对，输出**待编译清单**（SCHEMA §8.3）；
   - alias 唯一性预检（SCHEMA §4.4）：冲突卡剔除出本次清单、其余照常；
   - 顺手 `--sync` 把新出现的 wiki 卡注册进 manifest（`origin=manual`）。
 - 清单空 → 无事可做，停止。
@@ -36,12 +36,12 @@ the agent 在 `vault/` 内接到"编译"指令后，按下列四段顺序执行�
 
 - **主卡**：照 SCHEMA §6 对应 type 模板写一张（slug 字符集 / 唯一性见 SCHEMA §4）。
 - **关联卡**：按本文 §2 选卡启发式选 5–15 张，仅做两类更新（追加 `## 相关` 链接行 / 用 `conflicts` 标注直接冲突，SCHEMA §9 / §14）。
-- 写卡目标：`.scripts/.staging/<slug>.md`（**不直接写 `wiki/`**，见 §3）。
+- 写卡目标：`<vault>/.staging/<slug>.md`（**不直接写 `wiki/`**，见 §3）。
 - compile 时按本文 §4 给 `confidence` 赋值。
 
 ### ③ 每写 / 改一张卡 append session journal
 
-- 每写 / 改一张卡（含 staging 写入、含 skipped），即向 `.scripts/.session/<sid>.jsonl` append **一行** JSON（spec §4.3 step③）：
+- 每写 / 改一张卡（含 staging 写入、含 skipped），即向 `<vault>/.session/<sid>.jsonl` append **一行** JSON（spec §4.3 step③）：
 
   ```json
   {"card": "<slug>", "action": "created|updated|skipped:conflict",
@@ -56,7 +56,7 @@ the agent 在 `vault/` 内接到"编译"指令后，按下列四段顺序执行�
 
 ### ④ 调 compile.py --commit
 
-- 运行 `python .scripts/compile.py --commit <sid>`：
+- 运行 `python .claude/skills/llm-wiki/engine/compile.py --commit <sid> <vault>`（cwd = 产品 repo 根）：
   - 读 session journal 作变更集；
   - **提交校验（附录 C2 v1.3）**：逐条重算磁盘卡 content_hash，须 == journal 的 `new_content_hash` **且**文件存在；不一致 → 标 suspect、跳过提交、报告，**不提交损坏卡**；
   - 校验通过后：staging 卡逐个 `os.replace` 到 `wiki/<type>/<slug>.md`、原子更新 manifest（write-temp + rename）、重组 `INDEX.md`（SCHEMA §11）、追加 `log.md`（SCHEMA §12）、清空 journal；manifest / hash 正本**最后写**。
@@ -96,7 +96,7 @@ topic 卡是手工/派生卡（无 raw，`origin=manual`），不走 §1 raw→c
 
 ## 3. staging 写卡 + 写前乐观锁（附录 C2）
 
-- **写卡目标**：`.scripts/.staging/<slug>.md`，**不直接写 `wiki/`**；由 `--commit` 校验后 `os.replace` 落盘。
+- **写卡目标**：`<vault>/.staging/<slug>.md`，**不直接写 `wiki/`**；由 `--commit` 校验后 `os.replace` 落盘。
 - **写前乐观锁**：写卡前重读目标卡（若已存在），算当前 content_hash；若 ≠ manifest 记录的 baseline `content_hash` → 视为被人 / Obsidian 改过：
   - **放弃该卡**（不重试、不阻塞整批）；
   - journal 标 `action: skipped:conflict`，`baseline_content_hash` 记当前值、`new_content_hash: null`；
@@ -150,7 +150,7 @@ the agent 在 ② 编译主卡时按证据判据赋 `confidence`（SCHEMA §7.2�
 | 约束 | spec 来源 | AGENTS.md 落点 | 机器判别要素 |
 |------|-----------|----------------|--------------|
 | **C2-a** 选卡启发式 | 附录 C2 | §2 | 候选=共享 tag / alias / 反链 / 标题术语；选 5–15、硬上限 15 |
-| **C2-b** staging 写卡 | 附录 C2 | §3 | 写 `.scripts/.staging/<slug>.md`，不直接写 `wiki/` |
+| **C2-b** staging 写卡 | 附录 C2 | §3 | 写 `<vault>/.staging/<slug>.md`，不直接写 `wiki/` |
 | **C2-c** 写前乐观锁 | 附录 C2 | §3 | 写前比对 baseline content_hash，变化→`skipped:conflict`、不重试不阻塞 |
 | **C2-d** 提交校验 | 附录 C2 | §1④ | `--commit` 重算 content_hash == journal、文件存在，不一致跳过 |
 | **C3-a** confidence 赋值 | 附录 C3 | §4 | 证据→high/medium/low 判据表；recompile 重评 |

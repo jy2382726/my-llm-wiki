@@ -14,7 +14,7 @@
 - **审核读者**：重点看「§4 覆盖矩阵」确认全部功能点（F1/F2/F4/F5/F9/F3/F6/F7）无遗漏 + §5 各场景设计合理。
 
 **前置条件**：
-- Python 3（stdlib 即可，runtime 零依赖）+ pytest（dev 依赖，已在 `vault/.scripts/requirements-dev.txt`）。
+- Python 3（stdlib 即可，runtime 零依赖）+ pytest（dev 依赖，已在 `tests/requirements-dev.txt`）。
 - git（vault-test 用其自己的 git 仓库产出 diff 证据）。
 - Obsidian + **Dataview 社区插件**（仅 §5 幕 2 的 2 张截图需要；无插件则跳过截图，结构证据仍成立）。
 
@@ -68,7 +68,7 @@ wiki/<type>/<slug>.md  ──（查询：读 INDEX → 沿双链精读）──�
 
 - **`wiki/SCHEMA.md`** = 卡片契约真相源（字段/模板/枚举/规则）。
 - **`vault/AGENTS.md`** = 编译器协议真相源（agent 无关，跨 Claude Code/Codex/openclaw）。
-- **`.scripts/compile.py` + `lint.py`** = 薄胶水脚本（Python stdlib，runtime 零依赖），只做确定性机械工作，**不调 LLM**。
+- **`.claude/skills/llm-wiki/engine/compile.py` + `lint.py`** = 薄胶水脚本（Python stdlib，runtime 零依赖），只做确定性机械工作，**不调 LLM**。
 - 三层契约：spec（上位）→ SCHEMA（落盘）→ AGENTS（执行）。改规则**先 spec 后 SCHEMA/AGENTS**。
 
 ### 1.5 Phase III 做了什么
@@ -98,7 +98,7 @@ my-llm-wiki/                      # 产品 repo（cwd 根）
 │   ├── wiki/{concepts,sources,entities,comparisons,howtos,decisions,queries,topics}/
 │   ├── raw/{web,paper}/
 │   ├── archive/                  # （归档场景产生）
-│   ├── .scripts/{.session,.staging,adapters}/   # 写目标 + adapter 契约；不含 .py
+│   ├── {.session,.staging}/         # engine 瞬态写目标（根级，非 committed）；adapter 契约共用 protocol/adapters（不在 vault-test 内）
 │   ├── .compile-manifest.json  wiki/INDEX.md  wiki/log.md
 │   └── .git                      # 自己的 git 仓库 → git diff 作证据
 └── docs/guides/phase-iii-test/
@@ -107,11 +107,11 @@ my-llm-wiki/                      # 产品 repo（cwd 根）
     └── fixtures/messy-webpage.md # S1 的脏输入（模拟剪藏网页，含导航/广告/页脚 junk）
 ```
 
-**核心设计**：测试 vault 是**纯数据**，**不含 `.py`**；命令用**真实**脚本（master 上的 `vault/.scripts/*.py`）+ 显式 `vault_path`（CLI 最后一个位置参数）跑：
+**核心设计**：测试 vault 是**纯数据**，**不含 `.py`**；命令用**真实**引擎脚本（master 上的 `.claude/skills/llm-wiki/engine/*.py`）+ 显式 `vault_path`（CLI 最后一个位置参数）跑：
 
 ```bash
-python vault/.scripts/compile.py --plan vault-test        # 测的就是真实脚本
-python vault/.scripts/lint.py vault-test
+python .claude/skills/llm-wiki/engine/compile.py --plan vault-test        # 测的就是真实引擎
+python .claude/skills/llm-wiki/engine/lint.py vault-test
 ```
 
 → 零漂移（测真实 master 脚本）+ 零风险（绝不碰真实 vault）+ 可复现（setup_seed.py 确定性重建）。
@@ -125,7 +125,7 @@ python docs/guides/phase-iii-test/setup_seed.py
 #    → 建 vault-test/（11 卡 + 3 raw + manifest + INDEX + log + adapters + config.example）
 #    → git -C vault-test init && add -A && commit -m "seed"
 # 3) 验证 seed 干净
-python vault/.scripts/lint.py vault-test     # 期望：0 缺陷（或仅可接受警告）
+python .claude/skills/llm-wiki/engine/lint.py vault-test     # 期望：0 缺陷（或仅可接受警告）
 ```
 
 ### 2.3 每场景重置
@@ -204,8 +204,8 @@ raw/（**来源元数据 frontmatter**，照真实 `vault/raw/paper/lewis-rag-20
 - **前置**：seed 已建（§2.2）。
 - **步骤**：
   ```bash
-  python -m pytest vault/.scripts/ -q          # 期望 126 passed
-  python vault/.scripts/lint.py vault-test     # 期望 0 缺陷
+  python -m pytest tests/ -q          # 期望 126 passed
+  python .claude/skills/llm-wiki/engine/lint.py vault-test     # 期望 0 缺陷
   ```
 - **预期**：pytest `126 passed`；lint `汇总: 无 finding`（或仅设计内可接受项）。
 - **教学**：unit 测试是回归地基（函数级正确）；E2E 在其上演示真实流程。两者都要绿。
@@ -216,10 +216,10 @@ raw/（**来源元数据 frontmatter**，照真实 `vault/raw/paper/lewis-rag-20
 - **前置**：reset；脏输入 `docs/guides/phase-iii-test/fixtures/messy-webpage.md`（模拟剪藏网页，含导航/广告/页脚 junk）。
 - **步骤**（**① 清洗由我 agent 现场做**，演示编译时 RAG 的精髓）：
   1. 我读脏文档 → 去 junk、抽正文 → 写 `vault-test/raw/web/chunking-strategies.md`（**来源元数据 fm**：title/source_url/source_type/retrieved_on + 清洗后正文）。
-  2. `python vault/.scripts/compile.py --plan vault-test`
+  2. `python .claude/skills/llm-wiki/engine/compile.py --plan vault-test`
      → **预期**：`to_compile` 含 `raw/web/chunking-strategies.md`（新 raw，未登记）。
-  3. 我按 SCHEMA 编卡：写 `vault-test/.scripts/.staging/chunking-strategies.md`（**重 fm** + 正文 + 双链到 `[[anthropic-contextual-retrieval]]`），算其 `sha256`（`read_bytes`），append 一行到 `vault-test/.scripts/.session/s1.jsonl`（`action: created, new_content_hash: <hash>, raw: raw/web/chunking-strategies.md, tokens/model`）。
-  4. `python vault/.scripts/compile.py --commit s1 vault-test`
+  3. 我按 SCHEMA 编卡：写 `vault-test/.staging/chunking-strategies.md`（**重 fm** + 正文 + 双链到 `[[anthropic-contextual-retrieval]]`），算其 `sha256`（`read_bytes`），append 一行到 `vault-test/.session/s1.jsonl`（`action: created, new_content_hash: <hash>, raw: raw/web/chunking-strategies.md, tokens/model`）。
+  4. `python .claude/skills/llm-wiki/engine/compile.py --commit s1 vault-test`
      → **预期**：`committed: [chunking-strategies]`；staging 落盘到 `wiki/concepts/`（concept 卡，见 `_evidence.txt`；web adapter「默认 source」可被 agent 语义决定覆盖）。
   5. 再 `--plan` → **预期**：该 raw 进 `skipped`（增量成立，sha256+adapter_version 未变）。
 - **证据**：`git -C vault-test diff --stat` + 关键文件 diff（新增 raw、新增 wiki/sources/chunking-strategies.md、INDEX 多一条、log.md 多一段、manifest 多一项）。
@@ -232,7 +232,7 @@ raw/（**来源元数据 frontmatter**，照真实 `vault/raw/paper/lewis-rag-20
 - **步骤**：
   1. 看 `vault-test/wiki/INDEX.md`：每条 `- slug — title (status) — summary`（**F2**）。
   2. 看 `vault-test/wiki/topics/domain-ai-rag.md`：三区齐全——①静态成员列表 ②Dataview TABLE ③`![[嵌入]]`（**F1**）。
-  3. `python vault/.scripts/lint.py vault-test` → topic 卡**不报** `topic_structure`。
+  3. `python .claude/skills/llm-wiki/engine/lint.py vault-test` → topic 卡**不报** `topic_structure`。
   4. **Obsidian**：打开 `vault-test/`（需 Dataview 插件）→ **截图①** topic 页（Dataview 表渲染成表 + 嵌入导读渲染出正文）；**截图②** INDEX（summary 列可读）。
 - **证据**：INDEX/topic 文件内容 + 2 张截图。
 - **教学**：summary 是 Agent 检索入口的自包含摘要（F2）；topic 三区分别服务 Agent（静态列表·可读链接）/ 人类扫全貌（Dataview 表）/ 人类精读（嵌入）。`![[slug]]` 对 Agent 是字符串不展开，不计检索 token。
@@ -257,7 +257,7 @@ raw/（**来源元数据 frontmatter**，照真实 `vault/raw/paper/lewis-rag-20
 #### S5 · F4 手动 refresh-topics + 幂等
 - **前置**：reset；手改某成员卡的 summary（模拟 compile 间手改）。
 - **步骤**：
-  1. `python vault/.scripts/lint.py --refresh-topics vault-test` → **预期**：topic zone① 定位句更新为新 summary；zone③ 不动。
+  1. `python .claude/skills/llm-wiki/engine/lint.py --refresh-topics vault-test` → **预期**：topic zone① 定位句更新为新 summary；zone③ 不动。
   2. 再跑一次 → **预期**：`重生 0 张`，`git diff` 空（幂等）。
 - **证据**：第一次 diff（topic 静态列表变）+ 第二次无 diff。
 - **教学**：`--refresh-topics` 是 F4 的手动入口（compile 间手改 tag/summary 时刷前两区）；两入口复用同一 `_regen_topics_two_zones`（DRY）。
@@ -296,7 +296,7 @@ raw/（**来源元数据 frontmatter**，照真实 `vault/raw/paper/lewis-rag-20
 - **前置**：无（纯函数测）。
 - **步骤**：
   ```bash
-  python -c "import sys; sys.path.insert(0,'vault/.scripts'); from compile import _serialize_frontmatter, _parse_card_text; \
+  python -c "import sys; sys.path.insert(0,'.claude/skills/llm-wiki/engine'); from compile import _serialize_frontmatter, _parse_card_text; \
     fm={'id':'x','type':'concept','title':'Lewis et al. 2020: RAG','aliases':['[[x]]'],'tags':['domain/ai/rag'],'hash':''}; \
     t='---\n'+_serialize_frontmatter(fm)+'\n---\nbody'; print(t); print('round-trip ok:', _parse_card_text(t)[0]==fm)"
   ```
@@ -429,16 +429,16 @@ raw/（**来源元数据 frontmatter**，照真实 `vault/raw/paper/lewis-rag-20
 # 路径约定：cwd = 产品 repo 根；vault-test 用 git -C
 python docs/guides/phase-iii-test/setup_seed.py        # 建 seed
 bash   docs/guides/phase-iii-test/reset.sh             # 重置到 seed
-python -m pytest vault/.scripts/ -q                    # unit 回归（126）
-python vault/.scripts/lint.py vault-test               # lint 测试 vault
-python vault/.scripts/lint.py --refresh-topics vault-test   # F4 手动刷 topic
-python vault/.scripts/compile.py --plan vault-test
-python vault/.scripts/compile.py --commit <sid> vault-test
-python vault/.scripts/compile.py --sync vault-test
-python vault/.scripts/compile.py --archive [--apply] vault-test   # F3
-python vault/.scripts/compile.py --restore <slug> vault-test      # F3
-python vault/.scripts/compile.py --rename <old> <new> vault-test  # F6
-python vault/.scripts/compile.py --recover vault-test             # F7
+python -m pytest tests/ -q                    # unit 回归（126）
+python .claude/skills/llm-wiki/engine/lint.py vault-test               # lint 测试 vault
+python .claude/skills/llm-wiki/engine/lint.py --refresh-topics vault-test   # F4 手动刷 topic
+python .claude/skills/llm-wiki/engine/compile.py --plan vault-test
+python .claude/skills/llm-wiki/engine/compile.py --commit <sid> vault-test
+python .claude/skills/llm-wiki/engine/compile.py --sync vault-test
+python .claude/skills/llm-wiki/engine/compile.py --archive [--apply] vault-test   # F3
+python .claude/skills/llm-wiki/engine/compile.py --restore <slug> vault-test      # F3
+python .claude/skills/llm-wiki/engine/compile.py --rename <old> <new> vault-test  # F6
+python .claude/skills/llm-wiki/engine/compile.py --recover vault-test             # F7
 git -C vault-test diff [--stat]                          # 拍证据
 git -C vault-test status
 ```

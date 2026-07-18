@@ -8,7 +8,20 @@
 
 ---
 
-## Phase IV · 技术债批次（BL-1/2/11/13）【最新】
+## Phase V · Skill/vault 解耦（engine + 协议搬入产品 repo `.claude/skills/llm-wiki/`）【最新】
+
+### L17. engine 搬出 vault 后路径解析分三类 + 测试 fixture / setup_seed.py 全面依赖 vault/.scripts
+
+- **阶段/功能**：Phase V · T1–T9 · engine + AGENTS + SCHEMA 从 `vault/.scripts/` 搬到产品 repo `.claude/skills/llm-wiki/`。
+- **现象**：① 搬迁首跑 pytest 大面积红——`setup_seed.py` 与 fixture 全面依赖 `vault/.scripts/`（`adapters/` 目录、`compile.py` 路径、`.session/.staging` 位置），engine 一搬路径全断；② Windows 下删 vault-test 旧 `.git` 目录时，`shutil.rmtree` 因 `.git/objects/*.pack` 只读属性报 `PermissionError`，须 `bash rm -rf` 兜底（future tech debt）。
+- **根因**：① engine 搬出后，路径解析必须分三类——**compile.py 自身靠 cwd（repo 根）**；**protocol 靠 `Path(__file__)` 自定位（cwd 无关）**；**vault 内容靠位置参数 `<vault>`**。混用则 Windows 下 cwd 漂移即崩；② 测试 fixture 里写死的 `.scripts/` 路径（`_staging_hash` 等）与 setup_seed.py 拷贝逻辑要同步改，否则 130 测试因路径找不到而误红；③ `shutil.rmtree` 在 Windows 对只读文件不递归改 writable，是 Python stdlib 老问题。
+- **对策**：① 三类路径解析显式化——`_ENGINE_DIR = Path(__file__).resolve().parent`（cwd 无关）+ vault 内容全部经位置参数；② T9 扩展 `setup_seed.py`：不再拷 `adapters/` 到 vault-test（共用 `protocol/adapters`）+ `config` 从 `templates/` 拷到 vault-test 根 + 瞬态写根 `.session/.staging`；fixture 里所有 `vault/.scripts/` 路径同步改；③ Windows 删 `.git` 用 `bash rm -rf`（Cygwin/MSYS 绕过只读位），记为 future tech debt（自动化 CI 须显式处理）。
+- **证据**：产品 repo T9 `3ac6475`（setup_seed.py 适配 engine 新位置 + backfill protocol_version）；pytest 140 全绿（含 protocol_stale 新分支测试）；T1–T9 commit 链见 [重构 spec](superpowers/specs/2026-07-18-skill-vault-decouple-design.md)。
+- **普适教训**：**搬迁工程里路径解析须按「相对什么定位」分类**——本仓库三类（cwd / `__file__` / 位置参数）混用是设计取舍（不同模块需求不同），但每一处的「靠什么定位」必须显式写注释，否则 Windows cwd 漂移即崩。**测试 fixture + seed 脚本对源码路径的依赖是搬迁的隐形债**——源码路径一改，fixture 全红（path-not-found ≠ 真功能坏，是误红），搬迁 plan 必须把 fixture 同步改列成显式 task。延续 L10「跨调用持久的 shell 状态是隐性 bug 源」——cwd 漂移在新架构下被放大（engine 靠 cwd 定位自己，而非像 vault 时代靠相对 vault 根）。
+
+---
+
+## Phase IV · 技术债批次（BL-1/2/11/13）
 
 ### L16. brief 的文档引用（章节号/路径/标识符）须交叉核对真相源——verbatim implementer 照抄不纠
 

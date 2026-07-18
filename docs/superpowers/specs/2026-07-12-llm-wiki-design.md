@@ -1,5 +1,7 @@
 # my-llm-wiki 设计文档
 
+> **⚠ 架构变更**：本文 §3#9 / §4.1 / §4.3 / §4.4 / §6（manifest 加 `protocol_version`）/ §7（lint 16→17）/ §9 / 附录 C7 已被 [Skill/vault 解耦重构 spec v1.1](2026-07-18-skill-vault-decouple-design.md) 取代——引擎与协议搬入 `.claude/skills/llm-wiki/`，vault 退化纯内容。领域设计章节不变。
+
 > **编译时 RAG / 双链 Wiki 本地知识库 — 确定性设计文档**
 > 版本：v1.6 ｜ 日期：2026-07-14 ｜ 状态：**确定性设计（已收束，待实施）**
 > 取代关系：本文档是 `docs/design-draft.md`（v0.2 调研稿）收束后的**确定性契约**；调研表、概念溯源、选型推导留在 design-draft.md 作历史记录，本文档不重复。

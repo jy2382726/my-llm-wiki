@@ -24,6 +24,8 @@ Phase I（T0–T4 · 手工可用）+ Phase II（T5–T7 · `compile.py`/`lint.p
 
 Phase IV 技术债批次（2026-07-18）**收口**：精选 4 条债——BL-1（`manifest_hash_stale` lint rule，warning，堵 CRLF hash 漂移）+ BL-2（AGENTS §3 钉 `content_hash` 落盘字节口径 + §1③ 交叉引用）+ BL-11（`_derive_raw_hashes` helper，commit/recover 共用）+ BL-13（rename ③ skip old）。pytest 130 passed、真 vault lint 0 stale。lint rule 15→16。详见 [登记册](docs/backlog/future-work-and-tech-debt.md) + [plan](docs/superpowers/plans/2026-07-18-tech-debt-batch.md)。
 
+**Skill / vault 解耦（Phase V · 2026-07-18）已完成**：KB 管理能力（engine + 协议）从 `vault/.scripts/` 搬入产品 repo `.claude/skills/llm-wiki/`（单一 Skill，5 动词入口）；vault 退化为纯内容（raw/wiki/manifest/config），无治理 md（`AGENTS.md` / `CLAUDE.md` / `.scripts/` 全移除）。lint rule 16→17（加 `protocol_stale`）；pytest 140 passed。详见 [重构 spec](docs/superpowers/specs/2026-07-18-skill-vault-decouple-design.md)。
+
 - `vault/` **已完整实施**：`.scripts/compile.py`（plan/commit/sync + archive/restore/rename/recover）+ `.scripts/lint.py`（16 rule）+ `wiki/`（SCHEMA.md + 9 张卡）+ AGENTS.md + `.compile-manifest.json`。
 - `src/` / `tests/` 仍空（Path A，预留 Path B）。
 - **动手前先读**：[设计 spec](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)（版本号由文档内管理）；做 Phase III 加读 [Phase III backlog](docs/superpowers/specs/2026-07-13-phase-iii-backlog.md) + [开发流程手册](docs/prompts/2026-07-13-phase-iii-development-flow.md)；任何实施前读 [LEARNINGS.md](docs/LEARNINGS.md)（踩坑预警）。
@@ -45,7 +47,7 @@ my-llm-wiki/            # 产品 repo（本仓库）
 ## 开发约定
 
 - **技术栈已锁定（Path A）**：编译器即 Claude Code（读 `vault/AGENTS.md`，无独立工具）；薄脚本用 **Python**（stdlib 优先、零依赖），落点 `vault/.scripts/`（`compile.py` / `lint.py`）；`src/` 在 Path A 下**保持空**（预留给 Path B 产品化）。详见 [设计 spec §4.3](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)。
-- **两个 CLAUDE.md、两个语境**：产品 repo 骨架（`src/`，Path A 下空）改代码读本文件；进入 `vault/`（含 `.scripts/` 脚本 + `wiki/` 卡）读 [`vault/CLAUDE.md`](vault/CLAUDE.md)（Claude Code 进子目录自动叠加）。vault 的编译 / 分类 / 卡片规则不在本文件。
+- **Skill / vault 解耦**：KB 管理能力（engine + 协议）在产品 repo `.claude/skills/llm-wiki/`（单一 Skill，5 动词入口）；vault 是纯内容（raw/wiki/manifest/config），无治理 md。进 vault 子目录操作时，agent 靠已加载的 Skill（非 vault 内 CLAUDE.md）拿上下文。详见 [重构 spec](docs/superpowers/specs/2026-07-18-skill-vault-decouple-design.md)。
 - 协议可移植：vault 的编译器协议真相源是 `vault/AGENTS.md`（agent 无关，跨 Codex / openclaw），见 [设计 spec §9](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)。
 
 ## 工作规范（原文引入 · 未翻译）
