@@ -55,13 +55,13 @@ def _unique_stem(ingest_dir: Path, stem: str) -> str:
     return candidate
 
 
-def _entry(file: Path, status: str, converter: str = "", stem: str = None) -> dict:
+def _entry(file: Path, status: str, converter: str = "", stem: str = None, version: str = "") -> dict:
     return {
         "id": stem if stem is not None else file.stem,
         "source_path": str(file).replace("\\", "/"),
         "ext": file.suffix.lower(),
         "converter": converter,
-        "converter_version": "",
+        "converter_version": version,
         "converted_at": datetime.date.today().isoformat(),
         "status": status,
         "suggested_type": "",
@@ -94,6 +94,23 @@ def convert_markitdown(file: Path):
     if result.returncode != 0:
         return None, "failed", result.stderr or f"markitdown rc={result.returncode}"
     return result.stdout, "ok", None
+
+
+_MD_VERSION_CACHE = None
+
+def _markitdown_version(force_refresh: bool = False) -> str:
+    """启动时取一次 markitdown --version，缓存。失败 → 'unknown'。
+    force_refresh=True 绕缓存重取（测试隔离用，防跨 test 复用旧 cache，#8）。"""
+    global _MD_VERSION_CACHE
+    if _MD_VERSION_CACHE is not None and not force_refresh:
+        return _MD_VERSION_CACHE
+    try:
+        r = subprocess.run(["markitdown", "--version"], capture_output=True,
+                           encoding="utf-8", errors="replace", timeout=10)
+        _MD_VERSION_CACHE = (r.stdout or r.stderr).strip() or "unknown"
+    except Exception:
+        _MD_VERSION_CACHE = "unknown"
+    return _MD_VERSION_CACHE
 
 
 # ---------- MinerU 在线分支（Task 6）----------
@@ -213,7 +230,7 @@ def main(argv) -> int:
         if ext in _EXT_MD:
             stem = _unique_stem(ingest_dir, f.stem)
             (ingest_dir / f"{stem}.md").write_text(f.read_text(encoding="utf-8"), encoding="utf-8")
-            entries.append(_entry(f, "ok", "copy", stem=stem))
+            entries.append(_entry(f, "ok", "copy", stem=stem, version="copy"))
         elif ext in _EXT_MARKITDOWN:
             if not check_markitdown():
                 e = _entry(f, "failed", "markitdown-local")
@@ -228,7 +245,7 @@ def main(argv) -> int:
                 continue
             stem = _unique_stem(ingest_dir, f.stem)
             (ingest_dir / f"{stem}.md").write_text(md, encoding="utf-8")
-            entries.append(_entry(f, "ok", "markitdown-local", stem=stem))
+            entries.append(_entry(f, "ok", "markitdown-local", stem=stem, version=_markitdown_version()))
         elif ext in _EXT_MINERU:
             actual = _sniff_kind(f)
             if actual == "" or actual != _EXT_TO_KIND.get(ext):
@@ -262,7 +279,7 @@ def main(argv) -> int:
                     entries.append(e); continue
                 stem = _unique_stem(ingest_dir, f.stem)
                 (ingest_dir / f"{stem}.md").write_text(md, encoding="utf-8")
-                entries.append(_entry(f, "ok", "mineru-online", stem=stem))
+                entries.append(_entry(f, "ok", "mineru-online", stem=stem, version="online-free"))
         else:
             entries.append(_entry(f, "unsupported"))
 
@@ -270,6 +287,9 @@ def main(argv) -> int:
         json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8")
     ok = sum(1 for e in entries if e["status"] == "ok")
     print(f"ingest_front: {ok}/{len(entries)} ok → {ingest_dir}/_index.json")
+    if ok == 0 and entries:
+        sys.stderr.write("error: 0 ok（全 failed/unsupported）——检查 markitdown/MinerU 环境\n")
+        return 2  # silent 全失败保护；部分 failed 仍 rc=0（单份失败不阻塞）
     return 0
 
 

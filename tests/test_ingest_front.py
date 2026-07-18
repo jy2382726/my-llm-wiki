@@ -233,7 +233,37 @@ def test_sniff_blocks_fake_pdf(tmp_path, monkeypatch):
     src = tmp_path / "in"; src.mkdir()
     (src / "fake.pdf").write_text("我其实是纯文本", encoding="utf-8")  # 无 %PDF 头
     rc = ingest_front.main([str(src), str(v)])
-    assert rc == 0
+    assert rc == 2  # 0 ok（全 unsupported）→ rc=2 silent 全失败保护（Task 7）
     idx = json.loads((v / ".ingest-in" / "_index.json").read_text(encoding="utf-8"))
     assert idx[0]["status"] == "unsupported"
     assert "文件头" in idx[0]["quality_note"]
+
+
+# ---------- Task 7: converter_version + 全 failed rc=2 silent 保护 ----------
+
+
+def test_converter_version_recorded(tmp_path, monkeypatch):
+    import ingest_front, json
+    monkeypatch.setattr(ingest_front, "check_markitdown", lambda: True)
+    monkeypatch.setattr(ingest_front, "_markitdown_version", lambda: "0.0.1")
+    class FR: stdout, stderr, returncode = "# x", "", 0
+    monkeypatch.setattr(ingest_front.subprocess, "run", lambda *a, **k: FR())
+    v = tmp_path / "vault"; v.mkdir(); src = tmp_path / "in"; src.mkdir()
+    (src / "a.docx").write_bytes(b"x")
+    rc = ingest_front.main([str(src), str(v)])
+    assert rc == 0  # 有 ok，正常
+    idx = json.loads((v / ".ingest-in" / "_index.json").read_text(encoding="utf-8"))
+    assert idx[0]["converter_version"] == "0.0.1"
+
+
+def test_all_failed_returns_nonzero(tmp_path, monkeypatch):
+    """全 failed（0 ok）→ rc=2，防 silent 全失败（#7）。
+    部分 failed 仍 rc=0（test_single_failure 验，已移 Task 5）。"""
+    import ingest_front
+    monkeypatch.setattr(ingest_front, "check_markitdown", lambda: True)
+    class FR: stdout, stderr, returncode = "", "boom", 1
+    monkeypatch.setattr(ingest_front.subprocess, "run", lambda *a, **k: FR())
+    v = tmp_path / "vault"; v.mkdir(); src = tmp_path / "in"; src.mkdir()
+    (src / "a.docx").write_bytes(b"x")
+    rc = ingest_front.main([str(src), str(v)])
+    assert rc == 2  # 全 failed → 非 0
