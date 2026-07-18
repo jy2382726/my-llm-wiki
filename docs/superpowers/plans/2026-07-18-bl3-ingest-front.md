@@ -17,6 +17,7 @@
 - **subprocess UTF-8 编码契约**（修 Windows 首崩）：`encoding="utf-8", errors="replace"` + env `PYTHONUTF8=1`/`PYTHONIOENCODING=utf-8`（CPython #105312）。
 - **中文叙述，标识符/代码英文**；commit message 中文 conventional commits + 末尾 `Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>`。
 - **TDD**：每 task 先写 RED 测试 → 验失败 → 最小实现 → 验 GREEN → commit。
+- **fixtures dev 依赖白名单**：`tests/fixtures/` 仅允许 reportlab / openpyxl / python-docx / Pillow / ImageMagick（测试数据**生成**用，一次性）；**不进 engine**、不违 Path A 引擎零第三方 import。其余三方 import 视作越界。
 - **关联 spec**：[`docs/superpowers/specs/2026-07-18-bl3-ingest-front-design.md`](../specs/2026-07-18-bl3-ingest-front-design.md)（v3，真相源）。
 
 ---
@@ -70,7 +71,10 @@ def test_raw_type_single_source_mirror():
     m = re.search(r"## 2\.5 raw type 标准集.*?(?=\n## )", schema, re.S)
     assert m, "SCHEMA §2.5 raw type 章节缺失"
     table = m.group(0)
-    schema_types = tuple(re.findall(r"\|\s*`([a-z]+)`\s*\|", table)[:6])
+    # 锁表格行首列（^| + re.M），防正文 `source`/`concept` 等纯字母反引号词被误抓；
+    # 先验正好 6 个，防有人加第 7 类时 [:6] 静默截断、漂移漏抓。
+    schema_types = tuple(re.findall(r"^\|\s*`([a-z]+)`\s*\|", table, re.M))
+    assert len(schema_types) == 6, f"SCHEMA §2.5 表格 raw type 行数 = {len(schema_types)}（应 6）"
     assert schema_types == compile_mod._BOOTSTRAP_RAW_TYPES == lint_mod._RAW_TYPES
 ```
 
@@ -116,7 +120,7 @@ Expected: FAIL（`AttributeError: module 'compile' has no attribute '_BOOTSTRAP_
 2.5. [raw type 标准集（BL-3）](#25-raw-type-标准集raw-路径首段bl-3)
 ```
 
-（同时检查 `.claude/skills/llm-wiki/protocol/AGENTS.md`：grep `raw.*type\|paper.*chat\|web.*code` 类，若 AGENTS 已有 raw type 列举段，同步为 6 类封闭集 + doc 兜底；无则略。）
+（确认 `.claude/skills/llm-wiki/protocol/AGENTS.md`：现网 line 28 用泛指 `raw/<type>/<id>.md`（不列具体类型）——**保持泛指，不往 AGENTS 加 6 类列举**：raw type 集合真相源唯 SCHEMA §2.5，AGENTS 重复列举会造双源漂移（契约测试只覆盖 SCHEMA==compile==lint，不含 AGENTS）。若 grep 发现 AGENTS 已被加具体类型列表，删之改指针「raw type 标准集见 SCHEMA §2.5」。）
 
 - [ ] **Step 4: compile.py 抽 `_BOOTSTRAP_RAW_TYPES` 常量**
 
@@ -145,7 +149,7 @@ _BOOTSTRAP_RAW_TYPES = ("web", "paper", "code", "chat", "doc", "video")
         (root / "raw" / t).mkdir(parents=True, exist_ok=True)
 ```
 
-并同步 line 1075 附近的注释（adapter_version 口径，原硬列 5 类）——把列举改为「web/paper/code/chat/doc/video（SCHEMA §2.5）」。
+并同步 line 1075 附近的注释（adapter_version 口径，原硬列 5 类）——把列举改为「web/paper/code/chat/doc/video（SCHEMA §2.5）」，并追加「adapters/<type>.md 经 compute_adapter_version 独立指纹，**不进 compute_protocol_version**（那是 AGENTS+SCHEMA 内容指纹）」防读者混淆两个版本号。
 
 - [ ] **Step 5: lint.py 加 `_RAW_TYPES` 常量**
 
@@ -655,9 +659,9 @@ def test_convert_markitdown_uses_utf8_env(tmp_path, monkeypatch):
         captured["kw"] = kw
         return FakeResult()
     monkeypatch.setattr(ingest_front.subprocess, "run", fake_run)
-    md, err = ingest_front.convert_markitdown(tmp_path / "x.docx")
+    md, status, err = ingest_front.convert_markitdown(tmp_path / "x.docx")
     assert md == "# 转出的中文 md"
-    assert err is None
+    assert status == "ok" and err is None
     assert captured["kw"]["encoding"] == "utf-8"
     assert captured["kw"]["errors"] == "replace"
     assert captured["kw"]["env"].get("PYTHONUTF8") == "1"
@@ -672,8 +676,8 @@ def test_convert_markitdown_failure_returns_error(tmp_path, monkeypatch):
         stderr = "boom"
         returncode = 1
     monkeypatch.setattr(ingest_front.subprocess, "run", lambda *a, **k: FakeResult())
-    md, err = ingest_front.convert_markitdown(tmp_path / "bad.docx")
-    assert md is None and "boom" in err
+    md, status, err = ingest_front.convert_markitdown(tmp_path / "bad.docx")
+    assert status == "failed" and md is None and "boom" in err
 
 
 def test_docx_dispatched_to_markitdown(tmp_path, monkeypatch):
@@ -691,6 +695,30 @@ def test_docx_dispatched_to_markitdown(tmp_path, monkeypatch):
     import json
     idx = json.loads((v / ".ingest-in" / "_index.json").read_text(encoding="utf-8"))
     assert idx[0]["ext"] == ".docx" and idx[0]["status"] == "ok" and idx[0]["converter"] == "markitdown-local"
+
+
+def test_single_failure_does_not_block_others(tmp_path, monkeypatch):
+    """单份 markitdown 失败不阻塞其它份（Task 5 continue 行为）。
+    从 Task 7 移入——它验的是本 task 的 markitdown continue，非 Task 7 的 converter_version。"""
+    import json
+    monkeypatch.setattr(ingest_front, "check_markitdown", lambda: True)
+    calls = {"n": 0}
+    class Flaky:
+        stdout, stderr, returncode = "", "", 0
+    def flaky_run(cmd, **kw):
+        calls["n"] += 1
+        if calls["n"] == 1:  # 第一份失败
+            fl = Flaky(); fl.returncode = 1; fl.stderr = "boom"; return fl
+        fl = Flaky(); fl.stdout = "# ok"; return fl
+    monkeypatch.setattr(ingest_front.subprocess, "run", flaky_run)
+    v = tmp_path / "vault"; v.mkdir()
+    src = tmp_path / "in"; src.mkdir()
+    (src / "a.docx").write_bytes(b"x"); (src / "b.docx").write_bytes(b"x")
+    rc = ingest_front.main([str(src), str(v)])
+    assert rc == 0  # 不阻塞（部分 failed 仍 rc=0；全 failed 才 rc=2，Task 7 加）
+    idx = json.loads((v / ".ingest-in" / "_index.json").read_text(encoding="utf-8"))
+    statuses = sorted(e["status"] for e in idx)
+    assert statuses == ["failed", "ok"]
 ```
 
 - [ ] **Step 2: 运行验失败**
@@ -712,7 +740,8 @@ def check_markitdown() -> bool:
 
 
 def convert_markitdown(file: Path):
-    """subprocess 调 markitdown CLI → md 文本。返回 (md|None, error|None)。
+    """subprocess 调 markitdown CLI → md。返回 (md|None, status, error|None)。
+    status ∈ {ok, failed}（与 convert_mineru 3-tuple 同构，main 统一 if status != "ok"）。
     UTF-8 编码契约（中文 Windows 默认 GBK 解码会崩，CPython #105312）。"""
     try:
         result = subprocess.run(
@@ -724,12 +753,12 @@ def convert_markitdown(file: Path):
             timeout=300,
         )
     except subprocess.TimeoutExpired:
-        return None, "markitdown 超时"
+        return None, "failed", "markitdown 超时"
     except FileNotFoundError:
-        return None, "markitdown 未安装"
+        return None, "failed", "markitdown 未安装"
     if result.returncode != 0:
-        return None, result.stderr or f"markitdown rc={result.returncode}"
-    return result.stdout, None
+        return None, "failed", result.stderr or f"markitdown rc={result.returncode}"
+    return result.stdout, "ok", None
 ```
 
 并改 `main` 的分流段——把 `elif ext in _EXT_MARKITDOWN or ext in _EXT_MINERU: unsupported` 拆开：
@@ -741,10 +770,10 @@ def convert_markitdown(file: Path):
                 e["quality_note"] = "markitdown 未安装"
                 entries.append(e)
                 continue
-            md, err = convert_markitdown(f)
-            if md is None:
-                e = _entry(f, "failed", "markitdown-local")
-                e["quality_note"] = err
+            md, status, err = convert_markitdown(f)
+            if status != "ok":
+                e = _entry(f, status, "markitdown-local")
+                e["quality_note"] = err or ""
                 entries.append(e)
                 continue
             stem = _unique_stem(ingest_dir, f.stem)
@@ -758,7 +787,7 @@ def convert_markitdown(file: Path):
 - [ ] **Step 4: 运行验通过**
 
 Run: `python -m pytest tests/test_ingest_front.py -v`
-Expected: 全 PASS（新 4 个 + Task 4 的 4 个 = 8 个）。
+Expected: 全 PASS（新 5 个含 test_single_failure + Task 4 的 4 个 = 9 个）。
 
 - [ ] **Step 5: Commit**
 
@@ -780,7 +809,7 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 **Interfaces:**
 - Produces: `mineru_mode() -> bool`（读 env）、`check_mineru_reachable() -> bool`、`convert_mineru(file) -> (md|None, status, error)`。
 
-> **⚠ Spike 前 Step 0（阻塞 Task 9 L2 的硬前置）**：MinerU 在线免费 API 的 endpoint / 请求格式 / 响应字段名 / 是否需 token / 同步 or 轮询，spec 标注「实施时核实」。**实现前先手动 spike**，产出 4 个确定值填入下方代码：
+> **⚠ Spike 前置 Gate（spike 未完成 → Task 6 不开始）**：MinerU 在线免费 API 的 endpoint / 请求格式 / 响应字段名 / 是否需 token / 同步 or 轮询，spec 标注「实施时核实」。**先手动 spike，产出 4 个确定值填入下方代码，再进 Step 1**——spike 是 Task 6 的硬前置（非可选准备）；未做 spike 则 `_MINERU_ENDPOINT` 仍含 `...`，`convert_mineru` 入口 guard 会直接返 `failed`（见 Step 3 #13），L1 mock 测试需 patch endpoint 绕过 guard、L2 真跑会 FAIL（fail-by-design）。
 >
 > 1. 注册/登录 mineru.net → 拿 API token（若需）
 > 2. 读 https://mineru.net/apiManage/docs，curl 一次小 PDF：
@@ -813,6 +842,7 @@ def test_mineru_mode_off_when_markitdown(monkeypatch):
 
 def test_convert_mineru_returns_md(tmp_path, monkeypatch):
     import ingest_front
+    monkeypatch.setattr(ingest_front, "_MINERU_ENDPOINT", "https://mineru.net/api/v1/test")  # 绕 endpoint 占位 guard（#13）
     class FakeResp:
         status = 200
         def read(self): return b'{"markdown": "# pdf content\\xe4\\xb8\\xad"}'
@@ -827,6 +857,7 @@ def test_convert_mineru_returns_md(tmp_path, monkeypatch):
 
 def test_convert_mineru_rate_limited(tmp_path, monkeypatch):
     import ingest_front, urllib.error
+    monkeypatch.setattr(ingest_front, "_MINERU_ENDPOINT", "https://mineru.net/api/v1/test")  # 绕 endpoint 占位 guard（#13）
     def raise_429(*a, **k):
         raise urllib.error.HTTPError("u", 429, "Too Many", {}, None)
     monkeypatch.setattr(ingest_front.urllib.request, "urlopen", raise_429)
@@ -884,8 +915,10 @@ def check_mineru_reachable(timeout: int = 5) -> bool:
 
 def convert_mineru(file: Path):
     """MinerU 在线免费 API（stdlib urllib multipart POST）→ md。
-    返回 (md|None, status, error|None)。status ∈ {ok, failed, rate_limited}。
+    返回 (md|None, status, error|None)。status ∈ {ok, failed, rate_limited, low_text}。
     ⚠ 请求/响应格式按 spike 结果调整（同步 vs 轮询、字段名、token header）。"""
+    if "..." in _MINERU_ENDPOINT:  # 占位未替换（spike 未做）→ 明显报错，防 silent 404（#13）
+        return None, "failed", "MinerU endpoint 未填（spike 未做；见 Task 6 Step 0）"
     try:
         with open(file, "rb") as fh:
             data = fh.read()
@@ -924,9 +957,9 @@ def convert_mineru(file: Path):
                 if not check_markitdown():
                     e = _entry(f, "failed", "markitdown-local"); e["quality_note"] = "markitdown 未安装"
                     entries.append(e); continue
-                md, err = convert_markitdown(f)
-                if md is None:
-                    e = _entry(f, "failed", "markitdown-local"); e["quality_note"] = err
+                md, status, err = convert_markitdown(f)
+                if status != "ok":
+                    e = _entry(f, status, "markitdown-local"); e["quality_note"] = err or ""
                     entries.append(e); continue
                 stem = _unique_stem(ingest_dir, f.stem)
                 (ingest_dir / f"{stem}.md").write_text(md, encoding="utf-8")
@@ -934,13 +967,13 @@ def convert_mineru(file: Path):
                 if ext in {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tiff", ".webp"}:
                     e["quality_note"] = "图片走 markitdown 本地（INGEST_PDF_BACKEND=markitdown）；可改 agent 视觉"
                 entries.append(e)
-            elif not mineru_reachable:
+            elif not mineru_ping_ok:
                 # 启动 ping 不可达 → 整支跳过（spec §5：仅中止 pdf/图片分支），不逐份重试网络
                 e = _entry(f, "failed", "mineru-online"); e["quality_note"] = "MinerU 启动 ping 不可达（整支跳过）"
                 entries.append(e); continue
             else:
                 md, status, err = convert_mineru(f)
-                if md is None:
+                if status != "ok":
                     e = _entry(f, status, "mineru-online"); e["quality_note"] = err or ""
                     entries.append(e); continue
                 stem = _unique_stem(ingest_dir, f.stem)
@@ -948,13 +981,13 @@ def convert_mineru(file: Path):
                 entries.append(_entry(f, "ok", "mineru-online", stem=stem))
 ```
 
-并在 `main` 启动自检段（`clear_ingest_dir` 后、扫描前）加（算 `mineru_reachable` flag，供循环整支跳过用）：
+并在 `main` 启动自检段（`clear_ingest_dir` 后、扫描前）加（算 `mineru_ping_ok` flag，供循环整支跳过用）：
 
 ```python
     if not check_markitdown():
         sys.stderr.write("warning: markitdown 未装（Office/文本将 failed）。pip install 'markitdown[all]'\n")
-    mineru_reachable = mineru_mode() and check_mineru_reachable()
-    if mineru_mode() and not mineru_reachable:
+    mineru_ping_ok = mineru_mode() and check_mineru_reachable()
+    if mineru_mode() and not mineru_ping_ok:
         sys.stderr.write("warning: MinerU 在线不可达（PDF/图片分支整支跳过，逐份标 failed）\n")
 ```
 
@@ -986,28 +1019,6 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 - [ ] **Step 1: 写失败测试**
 
 ```python
-def test_single_failure_does_not_block_others(tmp_path, monkeypatch):
-    import ingest_front, json
-    monkeypatch.setattr(ingest_front, "check_markitdown", lambda: True)
-    calls = {"n": 0}
-    class Flaky:
-        stdout, stderr, returncode = "", "", 0
-    def flaky_run(cmd, **kw):
-        calls["n"] += 1
-        if calls["n"] == 1:  # 第一份失败
-            fl = Flaky(); fl.returncode = 1; fl.stderr = "boom"; return fl
-        fl = Flaky(); fl.stdout = "# ok"; return fl
-    monkeypatch.setattr(ingest_front.subprocess, "run", flaky_run)
-    v = tmp_path / "vault"; v.mkdir()
-    src = tmp_path / "in"; src.mkdir()
-    (src / "a.docx").write_bytes(b"x"); (src / "b.docx").write_bytes(b"x")
-    rc = ingest_front.main([str(src), str(v)])
-    assert rc == 0  # 不阻塞
-    idx = json.loads((v / ".ingest-in" / "_index.json").read_text(encoding="utf-8"))
-    statuses = sorted(e["status"] for e in idx)
-    assert statuses == ["failed", "ok"]
-
-
 def test_converter_version_recorded(tmp_path, monkeypatch):
     import ingest_front, json
     monkeypatch.setattr(ingest_front, "check_markitdown", lambda: True)
@@ -1016,15 +1027,29 @@ def test_converter_version_recorded(tmp_path, monkeypatch):
     monkeypatch.setattr(ingest_front.subprocess, "run", lambda *a, **k: FR())
     v = tmp_path / "vault"; v.mkdir(); src = tmp_path / "in"; src.mkdir()
     (src / "a.docx").write_bytes(b"x")
-    ingest_front.main([str(src), str(v)])
+    rc = ingest_front.main([str(src), str(v)])
+    assert rc == 0  # 有 ok，正常
     idx = json.loads((v / ".ingest-in" / "_index.json").read_text(encoding="utf-8"))
     assert idx[0]["converter_version"] == "0.0.1"
+
+
+def test_all_failed_returns_nonzero(tmp_path, monkeypatch):
+    """全 failed（0 ok）→ rc=2，防 silent 全失败（#7）。
+    部分 failed 仍 rc=0（test_single_failure 验，已移 Task 5）。"""
+    import ingest_front
+    monkeypatch.setattr(ingest_front, "check_markitdown", lambda: True)
+    class FR: stdout, stderr, returncode = "", "boom", 1
+    monkeypatch.setattr(ingest_front.subprocess, "run", lambda *a, **k: FR())
+    v = tmp_path / "vault"; v.mkdir(); src = tmp_path / "in"; src.mkdir()
+    (src / "a.docx").write_bytes(b"x")
+    rc = ingest_front.main([str(src), str(v)])
+    assert rc == 2  # 全 failed → 非 0
 ```
 
 - [ ] **Step 2: 运行验失败**
 
-Run: `python -m pytest tests/test_ingest_front.py::test_single_failure_does_not_block_others tests/test_ingest_front.py::test_converter_version_recorded -v`
-Expected: FAIL——仅 `test_converter_version_recorded` 失败（converter_version 空）；`test_single_failure_does_not_block_others` 此时可能已 PASS（Task 5/6 每分支 `continue` 已保证单份失败不阻塞，本 task 不改该行为，只补 converter_version）。
+Run: `python -m pytest tests/test_ingest_front.py::test_converter_version_recorded tests/test_ingest_front.py::test_all_failed_returns_nonzero -v`
+Expected: FAIL——两个都失败（真 RED）：`test_converter_version_recorded`（converter_version 空）+ `test_all_failed_returns_nonzero`（rc=0 非 2，main 末尾 rc=2 保护未加）。
 
 - [ ] **Step 3: 实现 converter_version（`_entry` 加 `version` 参数 + 3 个 ok 调用点）；单份失败不阻塞已由 Task 5/6 continue 保证**
 
@@ -1033,10 +1058,11 @@ Expected: FAIL——仅 `test_converter_version_recorded` 失败（converter_ver
 ```python
 _MD_VERSION_CACHE = None
 
-def _markitdown_version() -> str:
-    """启动时取一次 markitdown --version。失败 → 'unknown'。"""
+def _markitdown_version(force_refresh: bool = False) -> str:
+    """启动时取一次 markitdown --version，缓存。失败 → 'unknown'。
+    force_refresh=True 绕缓存重取（测试隔离用，防跨 test 复用旧 cache，#8）。"""
     global _MD_VERSION_CACHE
-    if _MD_VERSION_CACHE is not None:
+    if _MD_VERSION_CACHE is not None and not force_refresh:
         return _MD_VERSION_CACHE
     try:
         r = subprocess.run(["markitdown", "--version"], capture_output=True,
@@ -1075,7 +1101,16 @@ entries.append(_entry(f, "ok", "markitdown-local", stem=stem, version=_markitdow
 entries.append(_entry(f, "ok", "mineru-online", stem=stem, version="online-free"))
 ```
 
-> MinerU 无本地版本号，`version="online-free"` 记 API 层；md 拷 `version="copy"`（无转换器）。failed/unsupported 条目 `version` 留空（默认）。单份失败不阻塞由 Task 5/6 每分支 `continue` 已保证，本 task 仅补 converter_version + 验证。
+并在 `main` 末尾（写 `_index.json` + print 之后、原 `return 0` 前）加 silent 全失败保护（#7）：
+
+```python
+    if ok == 0 and entries:
+        sys.stderr.write("error: 0 ok（全 failed/unsupported）——检查 markitdown/MinerU 环境\n")
+        return 2  # silent 全失败保护；部分 failed 仍 rc=0（单份失败不阻塞）
+    return 0
+```
+
+> MinerU 无本地版本号，`version="online-free"` 记 API 层；md 拷 `version="copy"`（无转换器）。failed/unsupported 条目 `version` 留空（默认）。单份失败不阻塞由 Task 5/6 每分支 `continue` 已保证，本 task 仅补 converter_version + rc=2 保护。
 
 - [ ] **Step 4: 运行验通过**
 
@@ -1091,7 +1126,7 @@ Expected: 全绿（compile + lint + ingest_front）。
 
 ```bash
 git add .claude/skills/llm-wiki/engine/ingest_front.py tests/test_ingest_front.py
-git commit -m "feat: ingest_front converter_version + 单份失败不阻塞收口
+git commit -m "feat: ingest_front converter_version + 全 failed rc=2 silent 保护收口
 
 Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 ```
@@ -1104,7 +1139,8 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 - Modify: `.claude/skills/llm-wiki/protocol/adapters/web.md`（补 TODO T4-充实 清洗规则）
 - Modify: `.claude/skills/llm-wiki/refs/ingest.md`（第 1 步指向 ingest_front）
 - Modify: `.claude/skills/llm-wiki/SKILL.md`（ingest 行注）
-- Modify: `vault .gitignore` 模板（`.claude/skills/llm-wiki/templates/` 或 bootstrap 内联，加 `.ingest-in/`）
+- Modify: `.claude/skills/llm-wiki/engine/compile.py`（bootstrap_vault 内联 .gitignore 加 `.ingest-in/`）
+- Modify: `tests/test_compile.py`（.gitignore 断言补 `.ingest-in/` + `test_adapter_version_changes_with_content` 契约测）
 
 > 这是文档 task；「测试」= 改了 `protocol/`（adapters/web.md）后跑 lint 验 `protocol_stale` 机制（验证文档变更被协议指纹捕获），并确认 vault .gitignore 含 .ingest-in/。
 
@@ -1176,12 +1212,37 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 
 > **运维提示**：`bootstrap_vault` 内联 `.gitignore` 只对**新建** vault 生效。**已有 vault**（如当前真用的 vault）须手工在其 `.gitignore` 加一行 `.ingest-in/`，否则跑 ingest_front 时暂存目录会被 git tracked。
 
+并同步改 `tests/test_compile.py:1828` 的 .gitignore 断言（**测试盲点 #1**——改 bootstrap 加 `.ingest-in/` 后既有断言不验，需补防回归）：
+
+```python
+    # 原：assert ".session/" in gi and ".staging/" in gi and ".cache/" in gi
+    assert ".session/" in gi and ".staging/" in gi and ".ingest-in/" in gi and ".cache/" in gi
+```
+
 - [ ] **Step 5: 验证 web.md 改动被 adapter_version 捕获**
 
 > 审查纠偏：原方案跑 `compute_protocol_version()`，但该函数只读 AGENTS+SCHEMA、**不读 adapters/**——改 web.md 不影响它。应验 `compute_adapter_version("web")`（这才是被 web.md 内容影响的版本号）。
 
 Run: `python -c "import sys; sys.path.insert(0,'.claude/skills/llm-wiki/engine'); import compile; print(compile.compute_adapter_version('.claude/skills/llm-wiki/protocol/adapters','web')[:12])"`
-Expected: 输出 12 位 sha256（非空）。改 web.md 内容 → 重跑此命令 → hash 变（证明 web.md 改动被 adapter_version 捕获，该 type raw 会被 plan 标 to_compile 重编）。
+Expected: 输出 12 位 sha256（非空）。改 web.md 内容 → 重跑此命令 → hash 变。
+
+并把「adapter 内容驱动版本号」钉为自动化契约测（**防人眼对比漏改 #4**）——在 `tests/test_compile.py` 加：
+
+```python
+def test_adapter_version_changes_with_content(tmp_path):
+    """adapters/<type>.md 内容变 → compute_adapter_version 变（adapter 文件驱动契约，spec §4.3）。"""
+    import compile
+    ad = tmp_path / "adapters"; ad.mkdir()
+    (ad / "web.md").write_text("# v1\n内容一", encoding="utf-8")
+    v1 = compile.compute_adapter_version(str(ad), "web")
+    (ad / "web.md").write_text("# v1\n内容二（改）", encoding="utf-8")
+    v2 = compile.compute_adapter_version(str(ad), "web")
+    assert v1 != "", "adapter_version 不应为空"
+    assert v1 != v2, "web.md 内容变了，adapter_version 应变"
+```
+
+Run: `python -m pytest tests/test_compile.py::test_adapter_version_changes_with_content -v`
+Expected: PASS。
 
 - [ ] **Step 6: URL 路径手工验收（spec §10.4，不可自动化）**
 
@@ -1197,7 +1258,7 @@ Expected: 全绿。
 - [ ] **Step 8: Commit**
 
 ```bash
-git add .claude/skills/llm-wiki/protocol/adapters/web.md .claude/skills/llm-wiki/refs/ingest.md .claude/skills/llm-wiki/SKILL.md .claude/skills/llm-wiki/engine/compile.py
+git add .claude/skills/llm-wiki/protocol/adapters/web.md .claude/skills/llm-wiki/refs/ingest.md .claude/skills/llm-wiki/SKILL.md .claude/skills/llm-wiki/engine/compile.py tests/test_compile.py
 git commit -m "docs: BL-3 文档对齐——web.md 清洗规则充实 + refs/SKILL 指向 ingest_front + .gitignore .ingest-in
 
 Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
@@ -1268,6 +1329,16 @@ FIX = Path("tests/fixtures")
 
 
 @pytest.mark.integration
+def test_fixtures_exist():
+    """fixture 存在性 gate（#18/#20）：-m integration 跑时若 fixture 缺 → fail（非 skip）。
+    防 L2 全 SKIP 被误读为「已覆盖」。区别于 markitdown 未装的环境 skip（各测试内）。"""
+    _REQUIRED = ["text_type.pdf", "table_type.pdf", "scan_type.pdf", "sample.xlsx", "sample.docx"]
+    _missing = [f for f in _REQUIRED if not (FIX / f).exists()]
+    if _missing:
+        pytest.fail(f"tests/fixtures 缺 {_missing}——先跑 tests/fixtures/make_pdfs.py（见 README）")
+
+
+@pytest.mark.integration
 def test_markitdown_real_docx(tmp_path):
     """L2: 真跑 markitdown 转 docx。需 markitdown 装机。"""
     import ingest_front
@@ -1277,8 +1348,8 @@ def test_markitdown_real_docx(tmp_path):
     docx = FIX / "sample.docx"
     if not docx.exists():
         pytest.skip("无 sample.docx fixture")
-    md, err = ingest_front.convert_markitdown(docx)
-    assert md is not None and len(md.strip()) > 0, f"markitdown 转 docx 空: {err}"
+    md, status, err = ingest_front.convert_markitdown(docx)
+    assert status == "ok" and md is not None and len(md.strip()) > 0, f"markitdown 转 docx 空: {status} {err}"
 
 
 @pytest.mark.integration
@@ -1291,10 +1362,10 @@ def test_markitdown_real_xlsx(tmp_path):
     xlsx = FIX / "sample.xlsx"
     if not xlsx.exists():
         pytest.skip("无 sample.xlsx fixture")
-    md, err = ingest_front.convert_markitdown(xlsx)
-    assert md is not None and len(md.strip()) > 0, f"markitdown 转 xlsx 空: {err}"
+    md, status, err = ingest_front.convert_markitdown(xlsx)
+    assert status == "ok" and md is not None and len(md.strip()) > 0, f"markitdown 转 xlsx 空: {status} {err}"
     if "=SUM" in md or "=A" in md:
-        print("warning: xlsx markitdown 输出公式串（spec §9 已知降级，接受）")
+        pytest.skip(f"xlsx markitdown 输出公式串（spec §9 已知降级，接受）：{md[:60]!r}")  # #11：降级在报告可见，非埋 stdout
 
 
 @pytest.mark.integration
@@ -1334,7 +1405,7 @@ Expected: 全绿；integration 测试 SKIP（"需 -m integration"）。
 - [ ] **Step 5: 跑 L2（本地，需 markitdown + 网络）**
 
 Run: `python -m pytest tests/test_ingest_front_integration.py -m integration -v`
-Expected: 4 个测试跑（docx + xlsx + mineru table + mineru scan；fixture/环境就绪则 PASS，未就绪则 skip 并报告原因）。**这是 spec §10 验收的「L2 本地手跑通过」**。
+Expected: 5 个测试跑（fixtures_exist + docx + xlsx + mineru table + mineru scan；fixture 缺则 `fixtures_exist` **fail**（非 skip），markitdown/网络未就绪则其余 skip 报告原因）。**这是 spec §10 验收的「L2 本地手跑通过」**。
 
 - [ ] **Step 6: 更新 backlog BL-3 状态 + LEARNINGS（如有新踩坑）**
 
@@ -1366,4 +1437,4 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 
 ---
 
-*Plan 基于 spec v3（`docs/superpowers/specs/2026-07-18-bl3-ingest-front-design.md`）；**v2 经 3 路对抗审查修订**（TDD 顺序纠正 / slug 冲突 `-{n}` / lint 签名同构 / MinerU spike 硬化 / fixtures 落死 等 15 条，见 commit log）。**唯一剩余执行期 spike**：MinerU 在线 API 协议（Task 6 Step 0，已给 curl 模板 + L2 fail-by-design 标注）；fixtures 来源 / xlsx 行为已在本 plan 内落死。*
+*Plan 基于 spec v3（`docs/superpowers/specs/2026-07-18-bl3-ingest-front-design.md`）。**经 4 轮对抗审查**：v2 修 15 条（TDD 顺序纠正 / slug 冲突 `-{n}` / lint 签名同构 / MinerU spike 硬化 / fixtures 落死）；**v3 修 14 条测试断言硬化**（.gitignore 断言 / adapter_version 内容驱动契约测 / 正则锁首列防截断 / convert_markitdown+mineru 统一 3-tuple / endpoint 占位 guard / rc=2 silent 全失败保护 / fixture 存在性 gate fail-not-skip / `_markitdown_version` force_refresh 隔离 等，见 commit log）。**唯一剩余执行期 spike**：MinerU 在线 API 协议（Task 6 **前置 Gate**——spike 未完成则 Task 6 不开始）；fixtures 来源 / xlsx 行为已在本 plan 内落死。*
