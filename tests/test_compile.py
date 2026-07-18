@@ -1722,3 +1722,51 @@ def test_recover_raw_hashes_empty_when_raw_missing(tmp_path):
     (v / ".compile-manifest.json").write_text("{}", encoding="utf-8")
     compile.recover(str(v))
     assert compile.load_manifest(v)[slug]["raw_hashes"] == {}
+
+
+def test_compute_protocol_version_deterministic():
+    from compile import compute_protocol_version
+    v1 = compute_protocol_version()
+    v2 = compute_protocol_version()
+    assert v1 == v2 and len(v1) == 64  # sha256 hex
+
+
+def test_commit_writes_protocol_version(tmp_path, monkeypatch):
+    import compile
+    # 造 vault + journal + staging 卡
+    root = tmp_path
+    (root / ".session").mkdir()
+    (root / ".staging").mkdir()
+    (root / "wiki" / "concepts").mkdir(parents=True)
+    (root / "raw" / "web").mkdir(parents=True)
+    (root / "raw" / "web" / "a.md").write_text("src", encoding="utf-8")
+    card = "---\nid: a\ntype: concept\ntitle: A\nsummary: sum\naliases: []\n" \
+           "tags: [domain/x]\nstatus: draft\nconfidence: medium\n" \
+           "created: 2026-07-18\nupdated: 2026-07-18\nhash: h\n---\n# A\nbody [[b]]\n"
+    staging = root / ".staging" / "a.md"
+    staging.write_text(card, encoding="utf-8")
+    chash = compile.compute_raw_hash(staging)
+    (root / ".session" / "s1.jsonl").write_text(
+        json.dumps({"card": "a", "action": "created",
+                    "baseline_content_hash": None, "new_content_hash": chash,
+                    "raw": "raw/web/a.md", "tokens": 100, "model": "m"}) + "\n",
+        encoding="utf-8")
+    result = compile.commit_session("s1", str(root))
+    assert "a" in result["committed"]
+    man = compile.load_manifest(root)
+    assert man["a"]["protocol_version"] == compile.compute_protocol_version()
+
+
+def test_sync_writes_protocol_version(tmp_path):
+    import compile
+    root = tmp_path
+    (root / "wiki" / "concepts").mkdir(parents=True)
+    (root / "wiki" / "concepts" / "m.md").write_text(
+        "---\nid: m\ntype: concept\ntitle: M\nsummary: s\naliases: []\n"
+        "tags: [domain/x]\nstatus: draft\nconfidence: medium\n"
+        "created: 2026-07-18\nupdated: 2026-07-18\nhash: h\n---\n# M\nbody\n",
+        encoding="utf-8")
+    new = compile.sync_manifest(str(root))
+    assert "m" in new
+    man = compile.load_manifest(root)
+    assert man["m"]["protocol_version"] == compile.compute_protocol_version()

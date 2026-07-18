@@ -614,6 +614,15 @@ def compute_adapter_version(adapters_dir, type) -> str:
     return hashlib.sha256(ap.read_bytes()).hexdigest()
 
 
+def compute_protocol_version() -> str:
+    """当前协议指纹 = sha256(PROTOCOL_DIR/AGENTS.md 字节 + SCHEMA.md 字节)。
+    AGENTS.md / SCHEMA.md 任一改动 → 指纹变（触发 lint protocol_stale）。
+    两者须存在；缺失 → 抛 FileNotFoundError（协议文件不该缺）。"""
+    ag = (PROTOCOL_DIR / "AGENTS.md").read_bytes()
+    sc = (PROTOCOL_DIR / "SCHEMA.md").read_bytes()
+    return hashlib.sha256(ag + sc).hexdigest()
+
+
 def load_manifest(vault_root=None) -> dict:
     """读 vault/.compile-manifest.json（card-slug 主键，结构见 SCHEMA §8.1）。
     vault_root=None → 用 cwd 作 fallback（测试一律显式传 vault_root）。
@@ -712,6 +721,7 @@ def sync_manifest(vault_root) -> list[str]:
             "raw_hashes": {},
             "content_hash": hashlib.sha256(card_path.read_bytes()).hexdigest(),
             "adapter_version": "",
+            "protocol_version": compute_protocol_version(),
             "last_session": "",
             "updated": fm.get("updated", "") or "",
         }
@@ -1041,6 +1051,7 @@ def commit_session(sid, vault_root) -> dict:
             "raw_hashes": raw_hashes,
             "content_hash": final_hash,       # F5：bump 改写 staging 则用 final_hash
             "adapter_version": adapter_version,
+            "protocol_version": compute_protocol_version(),
             "last_session": sid,
             "updated": updated_val,            # F5：实质变更 bump 到 today，否则原值
         }
@@ -1346,6 +1357,12 @@ def recover(vault_root) -> dict:
     for slug, tdir, _fm in _iter_wiki_cards(root):
         wiki_card_dirs[slug] = tdir
 
+    # backfill protocol_version（迁移期或历史条目缺 → 补当前；幂等）
+    _pv = compute_protocol_version()
+    for _slug, _e in manifest.items():
+        if isinstance(_e, dict) and "protocol_version" not in _e:
+            _e["protocol_version"] = _pv
+
     recovered = []
     suspect = []
 
@@ -1393,6 +1410,7 @@ def recover(vault_root) -> dict:
                         "raw_hashes": _derive_raw_hashes(root, entry.get("raw")),  # BL-11
                         "content_hash": actual_hash,
                         "adapter_version": "",
+                        "protocol_version": compute_protocol_version(),
                         "last_session": "",
                         "updated": "",
                     }
@@ -1411,6 +1429,7 @@ def recover(vault_root) -> dict:
                         "raw_hashes": _derive_raw_hashes(root, entry.get("raw")),  # BL-11
                         "content_hash": actual_hash,
                         "adapter_version": "",
+                        "protocol_version": compute_protocol_version(),
                         "last_session": "",
                         "updated": "",
                     }
