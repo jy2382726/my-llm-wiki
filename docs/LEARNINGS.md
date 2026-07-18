@@ -8,7 +8,47 @@
 
 ---
 
-## Phase V · Skill/vault 解耦（engine + 协议搬入产品 repo `.claude/skills/llm-wiki/`）【最新】
+## Phase VI · BL-3 入库前端（ingest_front 归一化 + MinerU 在线）【最新】
+
+### L19. urllib PUT+data 自动加 form-urlencoded Content-Type 破坏 OSS 预签名
+
+- **阶段/功能**：Phase VI · BL-3 · Task 6 convert_mineru Step2 PUT 上传 OSS 签名 URL。
+- **现象**：MinerU Agent 轻量 API Step2 PUT 文件到 OSS 签名 URL 返 **403 SignatureDoesNotMatch**；OSS 返回的 StringToSign 第3行（Content-Type 位）= `application/x-www-form-urlencoded`，但 MinerU 签名假设 PUT 不带 Content-Type（API 文档示例 `requests.put(data=f)` 行为）。
+- **根因**：**Python urllib 的 `Request(url, data=..., method="PUT")` 在 data 非 None 且无 Content-type header 时，自动加 `Content-Type: application/x-www-form-urlencoded`**（urllib `do_request_` 逻辑）。OSS 预签名校验客户端请求的 Content-Type 必须与签名时一致——urllib 偷加的 form-urlencoded ≠ 签名时空 → 403。requests 不自动加 CT（文档示例 OK），urllib 加（崩）。
+- **对策**：PUT 显式空 Content-Type 阻止 urllib 默认：`urllib.request.Request(file_url, data=data, method="PUT", headers={"Content-type": ""})`。空 header 使 `request.has_header('Content-type')` 为真 → urllib 不加默认 → OSS 收到空 CT = 签名时空，匹配。实测 200。
+- **证据**：产品 `22d53a8`（convert_mineru PUT 加 `Content-type: ""`）；spike 笔记 `.superpowers/sdd/mineru-spike.md`「二次 spike」段（OSS StringToSign 实测 3 种 CT 全 403 + 空 CT 200）。
+- **普适教训**：**Python urllib 在 Request 有 data 时自动加 `Content-Type: application/x-www-form-urlencoded`**——对要求特定/空 CT 的 HTTP 签名服务（OSS/S3 预签名、Webhook 签名校验）会破坏签名。用 `headers={"Content-type": ""}` 或 http.client 显式控制。**urllib ≠ requests 的默认行为差异**是隐蔽坑（文档示例用 requests，照搬 urllib 必踩）。
+
+### L20. Python OpenSSL 栈被 CDN 按 TLS 指纹（JA3）anti-bot 拒——curl_cffi 模拟浏览器解
+
+- **阶段/功能**：Phase VI · BL-3 · Task 6 convert_mineru Step4 GET cdn-mineru CDN 下载 markdown。
+- **现象**：urllib/requests（都 OpenSSL 栈）GET `cdn-mineru.openxlab.org.cn` 全 `WinError 10053`（连接中止）/ SSL UNEXPECTED_EOF；ssl context 5 种组合（default/browser UA/TLS1.2/TLS1.2+UA/no-verify）**全败**；**curl（Windows Schannel）秒下 200 + 正确 md**。
+- **根因**：本机 Windows Python OpenSSL 的 **TLS 指纹（JA3）被该 CDN anti-bot 识别拒绝**（栈级，非 TLS 版本/cert/UA——5 种 ssl context 全败证明）。curl 用 Schannel（Windows 系统 TLS 栈），指纹不同放行。requests/httpx 都基于 OpenSSL，同问题。
+- **对策**：`curl_cffi`（pip，绑 libcurl + 模拟浏览器 JA3）—— `curl_cffi.get(md_url, impersonate="chrome")` 实测 200 + 正确 md。**用户授权放宽 engine 零依赖**（本机无纯 stdlib 解），convert_mineru Step4 局部用 curl_cffi（函数内 import 隔离，compile/lint 仍零依赖）。注：curl_cffi.put 加默认 header 破坏 OSS 签名（403），故仅 Step4 CDN GET 用，Step1-3 保持 urllib。
+- **证据**：产品 `2044421`（Step4 curl_cffi）；spike「三次 spike」段（urllib/requests 10053 + curl 200 + curl_cffi chrome 200 实测）；L2 mineru table/scan 真跑 PASS。
+- **普适教训**：**Python urllib/requests/httpx 都基于 OpenSSL，可能被某些 CDN/反爬按 TLS 指纹（JA3）拒绝**（本机 Windows 尤甚——OpenSSL vs Schannel 差异）。**curl 可达 ≠ Python 库可达**。跨平台 CDN 下载的稳健解是 **curl_cffi（impersonate 浏览器指纹）**或 subprocess curl，而非换 urllib/requests/httpx（同 OpenSSL 栈，换库不换栈不解）。**「换 HTTP 库」不能解 TLS 指纹问题——需换 TLS 栈**。
+
+### L21. spike 读 API 文档 ≠ 真跑验证——PUT 签名 + CDN TLS 两处 L2 才揭出（spike 闭环）
+
+- **阶段/功能**：Phase VI · BL-3 · Task 6 前置 MinerU spike（三次）。
+- **现象**：Task 6 前 spike 读 mineru API 文档（web-reader）定 4 步流程 + 写 convert_mineru；Task 6 L1 mock 全绿；**Task 9 L2 真跑揭出两处 spike 未发现的问题**：① PUT 403（urllib 自动加 CT，spike 读文档用 requests 思维未注意 urllib 差异）② CDN TLS（spike 读文档没真跑 CDN 下载，不知 OpenSSL 被拒）。
+- **根因**：**spike 只读文档没真跑全流程**（POST+PUT+轮询+CDN）。文档示例用 requests（不自动加 CT、不遇 TLS 指纹），实际用 urllib（加 CT）+ 本机 Windows OpenSSL（被 CDN 拒）——文档与实际实现的栈差异 + 环境差异，读文档看不出，真跑才暴露。L1 mock 验结构（urllib 调用形式）不验真实 HTTP 语义（CT/签名/TLS）。
+- **对策**：**spike 闭环 = 读文档 + 真跑 curl/python 验证关键步骤**（尤其签名/上传/下载这些 L1 mock 看不见的）。BL-3 三次 spike：① 读文档定流程（未真跑，漏 PUT/CDN）② L2 揭 PUT 403 → 真跑诊断（OSS StringToSign）③ L2 揭 CDN TLS → 真跑诊断（ssl context 矩阵 + curl_cffi 对比）。后续 spike 默认「读 + curl 真跑」。
+- **证据**：spike 笔记三次段；Task 9 L2 揭出 → Task 6 follow-up fix（`22d53a8` PUT + `2044421` CDN）。
+- **普适教训**：**spike 读 API 文档只是起点，真跑验证才闭环**——文档示例的 HTTP 库（requests）与实际实现（urllib）默认行为差异（自动 CT）、运行环境差异（OpenSSL vs Schannel TLS 指纹），读文档看不出。涉及签名/上传/下载/反爬的 API，spike 必须**真跑关键步骤**（curl 或目标库），不能停在「读文档 + 写 mock」。L1 mock 验结构不验语义，L2 真跑是唯一兜底——分层测试的价值正在此。
+
+### L22. implementer self-check 字节核对按字符数非 read_bytes——verbatim 契约桩 verifiable false claim
+
+- **阶段/功能**：Phase VI · BL-3 · Task 3 adapters/doc.md 契约桩 + Task 8 web.md 充实（verbatim 文档）。
+- **现象**：Task 3 implementer self-check report 称「doc.md 1408B 字节级 EQUAL=True」，磁盘实际 **2177B**（54 行）。review A 抓到 verifiable false claim。
+- **根因**：implementer 的字节核对脚本把**中文字符按 1 字节算**（char count），非 UTF-8 实际 3 字节（read_bytes len）。中文-heavy 的 verbatim 文档，字符数 ≠ 字节数，self-check 误报「字节级 EQUAL」。
+- **对策**：**verbatim 文档字节核对用 `Path.read_bytes()` 后 `len()`**（落盘字节，中文 UTF-8 3 字节），非字符数。review A #1 教训沉淀，后续 Task 8 web.md 字节核对用 read_bytes（3408B 整文 / 914B 段 exact match True，正确）。
+- **证据**：review A I1（Task 3 report 1408B vs 实际 2177B）；Task 8 web.md read_bytes 核对正确（review C 确认）。
+- **普适教训**：**字节 ≠ 字符**——中文/emoji 等 UTF-8 多字节字符，`len(str)` 是字符数，`len(path.read_bytes())` 才是字节数。verbatim 契约/文档的字节级核对（diff EQUAL 断言）必须用 read_bytes，否则中文-heavy 内容 self-check 持续误报「字节一致」。延续 L11（content_hash 用 read_bytes 落盘字节口径）——字节口径类计算（hash/len/diff）统一用 read_bytes。
+
+---
+
+## Phase V · Skill/vault 解耦（engine + 协议搬入产品 repo `.claude/skills/llm-wiki/`）
 
 ### L17. engine 搬出 vault 后路径解析分三类 + 测试 fixture / setup_seed.py 全面依赖 vault/.scripts
 

@@ -235,7 +235,7 @@ agent: mcp__web-reader__webReader(url) → 按 adapters/web.md 清洗 chrome →
 |---|---|---|
 | markitdown 接入 | subprocess 调 CLI，engine 不 import | 保「engine 薄脚本零依赖」 |
 | **markitdown subprocess 编码契约（修 Windows 首崩）** | `subprocess.run([...], capture_output=True, encoding="utf-8", errors="replace", env={**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"})` | 中文 Windows 默认 GBK 解码会 `UnicodeDecodeError`（[CPython #105312](https://github.com/python/cpython/issues/105312)） |
-| MinerU 在线接入 | stdlib `urllib.request`（multipart POST 上传 → 解析 JSON 取 markdown） | 零依赖，最守 Path A；免费轻量 API（PDF/图片，免登录），完整 API 细节（额度/是否需 token/同步 or 轮询）**实施时核实** |
+| MinerU 在线接入 | stdlib `urllib.request`（POST 申请 task_id+签名 URL → PUT 上传 → 轮询 GET state → 下载 md），**CDN 下载局部用 `curl_cffi`**（`impersonate="chrome"`） | 实测异步 4 步（Agent 轻量 API 免登录）；PUT 加 `Content-type: ""` 阻 urllib 默认 form-urlencoded 破 OSS 签名（LEARNINGS L19）；CDN 下载本机 Windows OpenSSL 被 anti-bot 按 TLS 指纹拒，curl_cffi 模拟浏览器解（L20，用户 2026-07-18 授权局部放宽零依赖，函数内 import 隔离 compile/lint 仍零依赖） |
 | **`INGEST_PDF_BACKEND` env 开关** | `mineru`（默认：PDF/图片→MinerU 在线）/ `markitdown`（关 MinerU：PDF→本地 markitdown 质量降、图片→agent 视觉，全本地） | 为本地 LLM 用户提供全本地选项（§1.1.1 隐私口径）；Office/文本不受此开关影响（始终 markitdown 本地） |
 | 工具检测 | `shutil.which("markitdown")`（跨平台）+ MinerU 启动 ping（仅 mineru 模式） | 不用 POSIX `which`（Windows 无）；ping 具体 verb/超时/重试属实施细节 |
 | 暂存区 | `<vault>/.ingest-in/`，瞬态，进 vault `.gitignore`，**启动清空重建** | 本次 run 快照，禁并发写；**不进 manifest** |
@@ -250,7 +250,7 @@ agent: mcp__web-reader__webReader(url) → 按 adapters/web.md 清洗 chrome →
 ## 10. 验收标准
 
 1. **文件夹路径**：含 md + docx + pdf + 图片的文件夹 → `ingest_front.py` 正确分流（md 拷 / docx markitdown / pdf+图片 MinerU）→ 暂存清单正确 → agent 落 `raw/<type>/<id>.md` → `--plan` 能扫到 → 编卡 commit 全绿
-2. **PDF 质量（L2）**：`tests/fixtures/` 3 份样本——含表格多页 PDF → MinerU 输出含表格语法 md；扫描 PDF → OCR 输出含正文（非空白）
+2. **PDF 质量（L2）**：`tests/fixtures/` 3 份样本——含表格多页 PDF → MinerU 输出含表格语法 md ✅（L2 真跑 PASS）；扫描 PDF → OCR 输出含正文（非空白）⏳ **partial**（本机无 ImageMagick，`scan_type.pdf` 降级文字型，OCR 路径未真验，`fixtures/README.md` 记，待 IM 环境补——见 [backlog BL-20](../../backlog/future-work-and-tech-debt.md)）
 3. **Office（L2）**：docx/xlsx → markitdown 输出非空 md
 4. **URL 路径**：静态文章 URL → agent 抓取清洗 → 落 `raw/web/` → 全绿
 5. **Windows 编码**：中文路径 + 中文内容在 Windows 11 不崩（L1 编码分支 + L2 真跑）

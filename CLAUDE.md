@@ -15,7 +15,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 **my-llm-wiki** 是一个「编译时 RAG / compile-time RAG」知识库系统的开发项目：用 LLM 当"编译器"，把原始文档一次性编译成结构化、双向链接的 Markdown 知识卡片，查询时只读 wiki、不重新检索。
 
 本仓库含两部分：
-- **产品 repo 骨架**（`src/`、`tests/`）—— Path A 下**保持空**（预留给 Path B 产品化）；当前编译器 / lint 实现是 vault 内薄脚本（`vault/.scripts/`），不在产品 repo。
+- **产品 repo**（`src/`）—— Path A 下 `src/` **保持空**（预留给 Path B 产品化）；engine（compile/lint/ingest_front）+ 协议（SCHEMA/AGENTS/adapters）+ 测试在 `.claude/skills/llm-wiki/` 与 `tests/`（Phase V 从 vault 搬入产品 repo，vault 退化为纯内容）。
 - **知识库实例 vault**（`vault/`）—— 自包含、可被 Obsidian 直接打开的知识库；**独立 git 仓库**，本 repo 用 `/vault/` 忽略之。
 
 ## 当前状态
@@ -26,8 +26,10 @@ Phase IV 技术债批次（2026-07-18）**收口**：精选 4 条债——BL-1�
 
 **Skill / vault 解耦（Phase V · 2026-07-18）已完成**：KB 管理能力（engine + 协议）从 `vault/.scripts/` 搬入产品 repo `.claude/skills/llm-wiki/`（单一 Skill，5 动词入口）；vault 退化为纯内容（raw/wiki/manifest/config），无治理 md（`AGENTS.md` / `CLAUDE.md` / `.scripts/` 全移除）。lint rule 16→17（加 `protocol_stale`）；pytest 142 passed。详见 [重构 spec](docs/superpowers/specs/2026-07-18-skill-vault-decouple-design.md)。
 
-- `vault/` **已完整实施**：`.scripts/compile.py`（plan/commit/sync + archive/restore/rename/recover）+ `.scripts/lint.py`（16 rule）+ `wiki/`（SCHEMA.md + 9 张卡）+ AGENTS.md + `.compile-manifest.json`。
-- `src/` / `tests/` 仍空（Path A，预留 Path B）。
+**BL-3 入库前端（2026-07-18）已完成**：在 ingest 第 1 步前加归一化前端 `engine/ingest_front.py`——异构文档（pdf/word/excel/ppt/md/图片/文件夹）自动归一化成标准 `raw/<type>/<id>.md`（URL 走 web-reader MCP，agent 编排）。分层后端：PDF/图片→MinerU 在线（stdlib urllib，受 `INGEST_PDF_BACKEND` 控制；**CDN 下载局部用 curl_cffi**，见「开发约定」）/ Office·文本→markitdown 本地（subprocess）/ md→拷。raw type 封闭 6 类（web/paper/code/chat/doc/video）单一源（SCHEMA §2.5）+ compile/lint 镜像 + lint `raw_type_unknown` 护栏（rule 17→18）+ 契约测试。pytest 142→168 passed + 5 skipped（L2 integration）；L2 mineru table/scan 真跑 PASS。详见 [BL-3 plan](docs/superpowers/plans/2026-07-18-bl3-ingest-front.md) + [spec](docs/superpowers/specs/2026-07-18-bl3-ingest-front-design.md)。
+
+- engine 已完整实施（产品 repo `.claude/skills/llm-wiki/engine/`）：`compile.py`（plan/commit/sync + archive/restore/rename/recover）+ `lint.py`（**18 rule**）+ `ingest_front.py`（BL-3 归一化前端）+ `protocol/`（SCHEMA + AGENTS + adapters/）。
+- `src/` 仍空（Path A，预留 Path B）；`tests/` 不再空——含 `test_compile.py` / `test_lint.py` / `test_ingest_front.py` / `test_ingest_front_integration.py`（L2）+ `fixtures/` + `conftest.py` + `requirements-dev.txt`。
 - **动手前先读**：[设计 spec](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)（版本号由文档内管理）；做 Phase III 加读 [Phase III backlog](docs/superpowers/specs/2026-07-13-phase-iii-backlog.md) + [开发流程手册](docs/prompts/2026-07-13-phase-iii-development-flow.md)；任何实施前读 [LEARNINGS.md](docs/LEARNINGS.md)（踩坑预警）。
 
 ## 仓库结构（双仓）
@@ -37,7 +39,7 @@ my-llm-wiki/            # 产品 repo（本仓库）
 ├── CLAUDE.md           # 本文件 = 项目开发宪法
 ├── docs/                # 契约/计划/复盘/手册（详见「关键指针」）
 ├── src/                # Path A 下保持空（预留给 Path B 产品化）
-├── tests/              # Path A 下保持空（测试落 vault/.scripts/）
+├── tests/              # engine 单测 + L2 集成 + fixtures（test_compile/lint/ingest_front* + conftest + requirements-dev.txt）
 └── vault/              # 独立 git repo（被 /vault/ 忽略）
 ```
 
@@ -46,7 +48,7 @@ my-llm-wiki/            # 产品 repo（本仓库）
 
 ## 开发约定
 
-- **技术栈已锁定（Path A）**：编译器即 Claude Code（读 `vault/AGENTS.md`，无独立工具）；薄脚本用 **Python**（stdlib 优先、零依赖），落点 `vault/.scripts/`（`compile.py` / `lint.py`）；`src/` 在 Path A 下**保持空**（预留给 Path B 产品化）。详见 [设计 spec §4.3](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)。
+- **技术栈已锁定（Path A）**：编译器即 Claude Code（读 `.claude/skills/llm-wiki/protocol/AGENTS.md`，无独立工具）；engine 薄脚本用 **Python**（stdlib 优先、**基本零依赖**——compile/lint 零第三方 import；`ingest_front.convert_mineru` 的 CDN 下载**局部例外用 `curl_cffi`**，因本机 Windows OpenSSL vs cdn-mineru CDN TLS 栈级不兼容、无纯 stdlib 解，2026-07-18 用户授权；详见 LEARNINGS L20），落点 `.claude/skills/llm-wiki/engine/`（`compile.py` / `lint.py` / `ingest_front.py`）；markitdown 经 subprocess CLI 调（不 import）。`src/` 在 Path A 下**保持空**（预留给 Path B 产品化）。详见 [设计 spec §4.3](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)。
 - **Skill / vault 解耦**：KB 管理能力（engine + 协议）在产品 repo `.claude/skills/llm-wiki/`（单一 Skill，5 动词入口）；vault 是纯内容（raw/wiki/manifest/config），无治理 md。进 vault 子目录操作时，agent 靠已加载的 Skill（非 vault 内 CLAUDE.md）拿上下文。详见 [重构 spec](docs/superpowers/specs/2026-07-18-skill-vault-decouple-design.md)。
 - 协议可移植：vault 的编译器协议真相源是 `vault/AGENTS.md`（agent 无关，跨 Codex / openclaw），见 [设计 spec §9](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)。
 
