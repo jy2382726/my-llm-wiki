@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """setup_seed.py — Phase III E2E 测试 vault 的确定性 seed 重建器。
 
-建 vault-test/（纯数据，不含 .py；命令用真实 vault/.scripts/*.py + 显式 vault_path 跑）：
+建 vault-test/（纯数据，不含 .py；命令用真实 .claude/skills/llm-wiki/engine/*.py + 显式 vault_path 跑）：
   - 11 张卡（8 type 全覆盖，RAG 主题）+ 3 raw（来源元数据 fm，照真实 raw 格式）
-  - .compile-manifest.json（source 卡 origin=raw + raw_hashes；含 1 张多源卡；余 manual）
+  - .compile-manifest.json（source 卡 origin=raw + raw_hashes + protocol_version；含 1 张多源卡；余 manual）
   - wiki/INDEX.md（regen_index 机械重组）、wiki/log.md（# log）
-  - .scripts/{.session,.staging,adapters}/ + config.example（从 vault/.scripts 拷）
+  - config（从 .claude/skills/llm-wiki/templates/config.example 拷到 vault-test 根；adapters/engine 共用 protocol/adapters；engine 瞬态写根 .session/.staging，非 committed）
   - git init + 初始 commit（→ 每场景 git diff 作证据）
 
 设计保证 lint 干净：每张非 topic/source 卡 ≥1 入链（topic 静态列表贡献 + 互链）、
@@ -24,16 +24,17 @@ import subprocess
 import sys
 from pathlib import Path
 
-# 复用真实 compile（测的就是它），加 vault/.scripts 到 sys.path
+# 复用真实 compile（测的就是它），加 engine 到 sys.path
 ROOT = Path(__file__).resolve().parents[3]          # 产品 repo 根
-SCRIPTS = ROOT / "vault" / ".scripts"
-sys.path.insert(0, str(SCRIPTS))
+ENGINE = ROOT / ".claude" / "skills" / "llm-wiki" / "engine"
+sys.path.insert(0, str(ENGINE))
 from compile import (  # noqa: E402
-    compute_raw_hash, compute_adapter_version, regen_index, _regen_topics_two_zones,
+    compute_raw_hash, compute_adapter_version, compute_protocol_version,
+    regen_index, _regen_topics_two_zones, PROTOCOL_DIR, TEMPLATES_DIR,
 )
 
 TEST = ROOT / "vault-test"
-ADAPTERS_DIR = TEST / ".scripts" / "adapters"
+ADAPTERS_DIR = PROTOCOL_DIR / "adapters"   # engine 用真协议 adapter；不再拷到 vault-test
 WIKI = TEST / "wiki"
 RAW = TEST / "raw"
 TYPE_DIRS = ("concepts", "entities", "sources", "topics", "comparisons",
@@ -291,18 +292,11 @@ def main():
     (RAW / "paper").mkdir(parents=True, exist_ok=True)
     (RAW / "web").mkdir(parents=True, exist_ok=True)
     (TEST / "archive").mkdir(exist_ok=True)
-    (TEST / ".scripts" / ".session").mkdir(parents=True, exist_ok=True)
-    (TEST / ".scripts" / ".staging").mkdir(parents=True, exist_ok=True)
-    ADAPTERS_DIR.mkdir(parents=True, exist_ok=True)
 
-    # 拷 adapter 契约 + config.example（从真实 vault/.scripts；使 adapter_version 真实可比）
-    for name in ("web.md", "paper.md"):
-        src = SCRIPTS / "adapters" / name
-        if src.exists():
-            shutil.copy(src, ADAPTERS_DIR / name)
-    cfg_src = SCRIPTS / "config.example"
+    # config 从 templates 拷到 vault-test 根（committed 内容）；adapters / engine 共用 protocol/adapters
+    cfg_src = TEMPLATES_DIR / "config.example"
     if cfg_src.exists():
-        shutil.copy(cfg_src, TEST / ".scripts" / "config.example")
+        shutil.copy(cfg_src, TEST / "config")
 
     # 写 raw（来源元数据 fm）
     raw_hashes = {}
@@ -343,6 +337,7 @@ def main():
         manifest[slug] = {
             "type": ctype, "origin": origin, "raw_hashes": rh,
             "content_hash": content_hash, "adapter_version": av,
+            "protocol_version": compute_protocol_version(),
             "last_session": "", "updated": c["fm"]["updated"],
         }
     (TEST / ".compile-manifest.json").write_text(
@@ -361,7 +356,7 @@ def main():
                                     "GIT_COMMITTER_EMAIL": "t@t"})
 
     print(f"seed 建成：{TEST}（{len(all_cards)} 卡 + {len(RAWS)} raw）")
-    print("验证：python vault/.scripts/lint.py vault-test")
+    print("验证：python .claude/skills/llm-wiki/engine/lint.py vault-test")
 
 
 if __name__ == "__main__":
