@@ -5,7 +5,7 @@
 负责 sha256 增量、待编译清单生成、alias 预检、原子提交（manifest / INDEX / log）。
 
 **实现进度**：`parse_card`（T5a，frontmatter 解析，stdlib 极简 YAML）+ `--plan`/`--sync` 双比对
-核心（T5b：compute_raw_hash / compute_adapter_version / load_manifest / build_link_index /
+核心（T5b：compute_file_hash / compute_adapter_version / load_manifest / build_link_index /
 sync_manifest / plan_compile）+ `regen_index`（T5c）+ `commit_session`（T5d）+ CLI `main`（T5f，
 路由 + 退出码）均已实现。结构层 lint 在独立 `lint.py`（T5e，run_lint + 15 rule）。
 
@@ -599,18 +599,19 @@ _TYPE_TO_DIR = dict(_INDEX_TYPE_ORDER)                             # commit_sess
 _MANIFEST_NAME = ".compile-manifest.json"
 
 
-def compute_raw_hash(path) -> str:
-    """raw 文件字节的 sha256（hex）。path: raw/<type>/<id>.md。"""
+def compute_file_hash(path) -> str:
+    """文件字节的 sha256（hex），read_bytes() 落盘字节口径（跨平台，L11/L13）。
+    raw 文件 / 卡文件通用——旧名 compute_raw_hash 误导（非 raw 专用，lint 算卡 hash 也复用，BL-15）。"""
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def _derive_raw_hashes(root, raw):
-    """raw_hashes 推导（BL-11）：raw 文件存在 → {规范路径: compute_raw_hash}；否则 {}。
+    """raw_hashes 推导（BL-11）：raw 文件存在 → {规范路径: compute_file_hash}；否则 {}。
     commit_session 与 recover 注册块共用，保证 raw_hashes 口径一致。
     origin / adapter_version 由调用方按各自语义处理（commit：文件不在=manual；
     recover：保留 raw 路径 / adapter_version 下次 commit 重建）——本 helper 只管 raw_hashes。"""
     if raw and (Path(root) / raw).exists():
-        return {raw.replace("\\", "/"): compute_raw_hash(Path(root) / raw)}
+        return {raw.replace("\\", "/"): compute_file_hash(Path(root) / raw)}
     return {}
 
 
@@ -741,27 +742,56 @@ def sync_manifest(vault_root) -> list[str]:
     return new_slugs
 
 
-def _load_config(vault_root) -> dict:
-    """读 <vault>/config（committed，partial override），无则 templates/config.example，
-    合并到 _CONFIG_DEFAULTS 之上（残缺键回落默认）。"""
+def _config_path(vault_root):
+    """config 路径：<vault>/config 存在则用之，否则 templates/config.example（BL-17 与 lint 共用）。"""
     root = Path(vault_root)
     cfg = root / "config"
     if not cfg.exists():
         cfg = TEMPLATES_DIR / "config.example"
+    return cfg
+
+
+def _parse_config_text(text):
+    """解析 config 文本 → {key: value}（标量 int/str + domain_overrides dict）。
+    compile._load_config 与 lint._load_lint_config 共用（BL-17 DRY）；基于 lint 原正确的 block
+    解析：顶层键 colon-SPACE；`domain_overrides:` 开 block，缩进行 `"pattern": int` 入 dict。
+    跳过注释 / 空行；标量去行内注释（# 前须空格，A10）；纯数字 → int。"""
+    result = {}
+    in_overrides = False
+    top_key_re = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):\s*(.*)$")
+    override_re = re.compile(r'^\s*"?([^":\s]+)"?\s*:\s*(\d+)\s*$')
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        m_top = top_key_re.match(line)
+        if m_top:
+            key, val = m_top.group(1), m_top.group(2).strip()
+            val = val.split(" #")[0].rstrip()  # 去行内注释（# 前须空格，避免误伤值内 #，A10）
+            if key == "domain_overrides":
+                in_overrides = True
+                result["domain_overrides"] = {}
+                continue
+            in_overrides = False
+            if re.fullmatch(r"\d+", val):
+                val = int(val)
+            result[key] = val
+            continue
+        if in_overrides and (line.startswith(" ") or line.startswith("\t")):
+            m_ov = override_re.match(line)
+            if m_ov:
+                result.setdefault("domain_overrides", {})[m_ov.group(1).strip()] = int(m_ov.group(2))
+    return result
+
+
+def _load_config(vault_root) -> dict:
+    """读 <vault>/config（committed，partial override），无则 templates/config.example，
+    合并到 _CONFIG_DEFAULTS 之上（残缺键回落默认）。"""
+    cfg = _config_path(vault_root)
     merged = dict(_CONFIG_DEFAULTS)
     if not cfg.exists():
         return merged
-    overrides = {}
-    for line in cfg.read_text(encoding="utf-8").splitlines():
-        m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*):\s*(\S.*)?$", line)
-        if not m:
-            continue
-        key, val = m.group(1), (m.group(2) or "").strip()
-        val = val.split(" #")[0].rstrip()  # 去行内注释（# 前须有空格，避免误伤值内 #，A10）
-        if re.fullmatch(r"\d+", val):
-            val = int(val)
-        overrides[key] = val
-    merged.update(overrides)
+    merged.update(_parse_config_text(cfg.read_text(encoding="utf-8")))
     return merged
 
 
@@ -815,7 +845,7 @@ def plan_compile(vault_root, raw_dir=None, adapters_dir=None) -> dict:
     if raw_root.exists():
         for raw_path in sorted(raw_root.rglob("*.md")):
             rel = str(raw_path.relative_to(root)).replace("\\", "/")
-            h = compute_raw_hash(raw_path)
+            h = compute_file_hash(raw_path)
             parts = raw_path.relative_to(raw_root).parts
             rtype = parts[0] if parts else ""
             av = compute_adapter_version(adapters, rtype)
@@ -941,7 +971,7 @@ def regen_index(vault_root, old_index_text) -> str:
 
 # ---- commit_session（T5d）-----------------------------------------------------
 # M5 提交半：读 session journal 作变更集（不靠 git diff），staging 卡原子落盘到 wiki/，
-# 更新 manifest + INDEX + log，清空 journal。复用 T5b（_write_manifest / compute_raw_hash /
+# 更新 manifest + INDEX + log，清空 journal。复用 T5b（_write_manifest / compute_file_hash /
 # compute_adapter_version / load_manifest / parse_card）+ T5c（regen_index）。
 # 真相源：AGENTS §1④（--commit 流程）+ SCHEMA §8（manifest）+ §12（log）+ §2（type→目录）。
 # 配套延期（brief §7）：--recover 不做（重算校验 T3 / updated bump T4 / log 轮转 T5 已实现）。
@@ -987,7 +1017,7 @@ def commit_session(sid, vault_root) -> dict:
         total_tokens += entry.get("tokens") or 0
         raw = entry.get("raw") or ""
         if raw and raw not in log_raw_to_sha:
-            log_raw_to_sha[raw] = (compute_raw_hash(root / raw)
+            log_raw_to_sha[raw] = (compute_file_hash(root / raw)
                                    if (root / raw).exists() else None)
         model = entry.get("model") or ""
         if model and model not in log_models:
@@ -1476,7 +1506,7 @@ def recover(vault_root) -> dict:
                     # created 卡已落盘但 manifest 无条目 → 注册
                     manifest[slug] = {
                         "type": _dir_to_type(dir_name),
-                        "origin": entry.get("raw") or "manual",
+                        "origin": (entry.get("raw") or "manual").replace("\\", "/"),
                         "raw_hashes": _derive_raw_hashes(root, entry.get("raw")),  # BL-11
                         "content_hash": actual_hash,
                         "adapter_version": "",
@@ -1495,7 +1525,7 @@ def recover(vault_root) -> dict:
                 else:
                     manifest[slug] = {
                         "type": _dir_to_type(dir_name),
-                        "origin": entry.get("raw") or "manual",
+                        "origin": (entry.get("raw") or "manual").replace("\\", "/"),
                         "raw_hashes": _derive_raw_hashes(root, entry.get("raw")),  # BL-11
                         "content_hash": actual_hash,
                         "adapter_version": "",

@@ -41,7 +41,8 @@ import fnmatch
 import re
 
 from compile import (build_link_index, load_manifest, parse_card, _iter_wiki_cards,
-                     _regen_topics_two_zones, _write_manifest, compute_raw_hash,
+                     _regen_topics_two_zones, _write_manifest, compute_file_hash,
+                     _config_path, _parse_config_text,
                      PROTOCOL_DIR, TEMPLATES_DIR, compute_protocol_version)
 
 
@@ -97,39 +98,17 @@ _STATIC_LINK_RE = re.compile(r"(?<!!)\[\[")
 def _load_lint_config(vault_root) -> dict:
     """读 <vault>/config（committed），无则 templates/config.example。
     解析 stale_days_default（顶层 int，默认 90）+ domain_overrides（嵌套块，pattern→int）。
-    返回 {"stale_days_default": int, "domain_overrides": {pattern: int}}。"""
-    root = Path(vault_root)
-    cfg = root / "config"
-    if not cfg.exists():
-        cfg = TEMPLATES_DIR / "config.example"
+    返回 {"stale_days_default": int, "domain_overrides": {pattern: int}}。
+    解析逻辑复用 compile._parse_config_text（BL-17 DRY，与 compile._load_config 同口径）。"""
+    cfg = _config_path(vault_root)
     result = {"stale_days_default": _STALE_DAYS_DEFAULT, "domain_overrides": {}}
     if not cfg.exists():
         return result
-
-    in_overrides = False
-    top_key_re = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):\s*(.*)$")
-    # domain_overrides 缩进行："pattern": value 或 pattern: value（值须为纯数字）。
-    override_re = re.compile(r'^\s*"?([^":\s]+)"?\s*:\s*(\d+)\s*$')
-
-    for line in cfg.read_text(encoding="utf-8").splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        m_top = top_key_re.match(line)
-        if m_top:
-            key, val = m_top.group(1), m_top.group(2).strip()
-            if key == "domain_overrides":
-                in_overrides = True
-                continue
-            in_overrides = False  # 任何其他顶层键重置 overrides 块
-            if key == "stale_days_default" and re.fullmatch(r"\d+", val):
-                result["stale_days_default"] = int(val)
-            continue
-        if in_overrides and (line.startswith(" ") or line.startswith("\t")):
-            m_ov = override_re.match(line)
-            if m_ov:
-                pat = m_ov.group(1).strip()
-                result["domain_overrides"][pat] = int(m_ov.group(2))
+    parsed = _parse_config_text(cfg.read_text(encoding="utf-8"))
+    if "stale_days_default" in parsed:
+        result["stale_days_default"] = parsed["stale_days_default"]
+    if "domain_overrides" in parsed:
+        result["domain_overrides"] = parsed["domain_overrides"]
     return result
 
 
@@ -402,7 +381,7 @@ def _check_manifest_hash_stale(cards, manifest, findings):
         man_hash = entry.get("content_hash")
         if not man_hash:
             continue                          # 无 content_hash（异常条目）不报，避免噪音
-        if compute_raw_hash(c["path"]) != man_hash:
+        if compute_file_hash(c["path"]) != man_hash:
             findings.append({"rule": "manifest_hash_stale", "slug": c["slug"],
                              "severity": "warning",
                              "msg": "manifest content_hash ≠ 磁盘卡字节（被改未 commit / CRLF 漂移）"})

@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[3]          # 产品 repo 根
 ENGINE = ROOT / ".claude" / "skills" / "llm-wiki" / "engine"
 sys.path.insert(0, str(ENGINE))
 from compile import (  # noqa: E402
-    compute_raw_hash, compute_adapter_version, compute_protocol_version,
+    compute_file_hash, compute_adapter_version, compute_protocol_version,
     regen_index, _regen_topics_two_zones, PROTOCOL_DIR, TEMPLATES_DIR,
 )
 
@@ -304,7 +304,7 @@ def main():
         p = RAW / rel
         fm_lines = "\n".join(f"{k}: {v}" for k, v in data["fm"].items())
         p.write_text(f"---\n{fm_lines}\n---\n{data['body']}", encoding="utf-8")
-        raw_hashes["raw/" + rel.replace("\\", "/")] = compute_raw_hash(p)
+        raw_hashes["raw/" + rel.replace("\\", "/")] = compute_file_hash(p)
 
     # 写非 topic 卡（source 卡 hash 字段填主源 hash）
     for c in CARDS:

@@ -22,7 +22,7 @@
 ## 2. 登记表
 
 > 类型：🟢功能（feature） / 🟠技术债（tech debt） / ⚪工程缺口（process） / 🔬验证（validation）。
-> 优先级：高 / 中 / 低 / 微 / 长期。状态：⬜未开工 / 🔨进行中 / ✅已完成 / ❌评估剔除。
+> 优先级：高 / 中 / 低 / 微 / 长期。状态：⬜未开工 / 🔨进行中 / ✅已完成 / ❌评估剔除 / ⏸️暂缓（已评估，触发条件见条目）。
 
 | ID | 类型 | 条目 | 来源 | 影响 / 理由 | 优先级 | 状态 |
 |----|:--:|------|------|------------|:--:|:--:|
@@ -37,13 +37,13 @@
 | BL-9 | ⚪ | 周期性 lint 调度（cron / Obsidian 插件触发） | AGENTS §6 | 现靠人记着跑；规模上来后需自动化触发 | 低 | ⬜ |
 | BL-10 | 🟢 | 产品化 Path B（`src/` 充实成独立工具，不依赖 Claude Code 当编译器） | CLAUDE.md（src/ Path A 空，预留 Path B） | 长期；取决于是否要分发给非 Claude Code 用户 | 长期 | ⬜ |
 | BL-11 | 🟠 | recover 注册块（created/DEGRADE）`raw_hashes` 恒 `{}`，不复用 `commit_session` 的 `{origin:hash}` 推导 | backlog #12 | 影响小：origin 保留 + plan 反查 + 下次 commit 重建；三处注册块一致用 `{}` | 低 | ✅ |
-| BL-12 | 🟠 | `_check_broken_link`：归档卡按 alias 引用 → 误报 broken_link（应 references_archived） | backlog #11 | YAGNI：`build_link_index` 不扫 `archive/`，归档 alias 解析本已失效；归档卡按惯例用 slug 引用 | 低 | ⬜ |
+| BL-12 | 🟠 | `_check_broken_link`：归档卡按 alias 引用 → 误报 broken_link（应 references_archived） | backlog #11 | ⏸️ **已评估暂不修（2026-07-18）**——YAGNI：`build_link_index` 不扫 `archive/`，归档 alias 解析本已失效；归档卡按惯例用 slug 引用，当前不触发。**触发修正条件**：实际库出现「归档卡被按 alias 引用且 lint 误报 broken_link」案例（届时 build_link_index 行为或归档引用惯例已变，需 alias 分流到 references_archived） | 低 | ⏸️ |
 | BL-13 | 🟠 | `rename_card` ③ 全库替换扫描含未删旧卡 old.md（④ 才删），多一次写-删往返 | backlog #14 | 纯微性能，功能正确；③ 循环加 `if slug==old: continue` 即可 | 微 | ✅ |
-| BL-14 | 🟠 | recover RECOVER 分支 `man_entry` 非 dict 时只 os.replace 不建 manifest 条目 | backlog #13 | **经分析基本不可达**（`wiki_card_dirs` 不含不在磁盘的卡 → 走 suspect 分支）；属 CLAUDE.md §2「不为不可能场景加处理」，defense-in-depth 可选 | 微 | ⬜ |
-| BL-15 | 🟠 | `compute_raw_hash` 命名误导（lint 算**卡文件** hash 也复用，非 raw 专用） | Phase IV final review | 功能正确（即 `sha256(read_bytes)`），仅命名层误导；未来 rename `compute_file_hash` 类通用名 | 低 | ⬜ |
-| BL-16 | 🟠 | recover 注册块 `origin` 不规范化（Windows 反斜杠）vs `raw_hashes` key 规范化不一致 | Phase IV final review（BL-11 相邻） | BL-11 surgical 未动 origin；未来统一 origin 规范化口径（与 raw_hashes key 对齐） | 低 | ⬜ |
-| BL-17 | 🟠 | compile `_load_config` 复用 lint `_load_lint_config` 的 block 解析（DRY）；根治 `domain_overrides` 被解析成 `""` 覆盖 DEFAULTS `{}` 的 latent bug | Phase V final review M1+M4 | compile `_load_config` regex 不解析 block（`domain_overrides:` 行被解析成 `""`，覆盖 DEFAULTS `{}`）；lint 侧正确解析。根治=抽共享 `_parse_config` helper（M4 DRY），M1 是其症状。当前 compile 无 caller 读 `domain_overrides`（latent 不坏）。注：删 `_CONFIG_DEFAULTS["domain_overrides"]` **不可行**——破坏 spec §7「DEFAULTS 镜像 config.example」契约 + SCHEMA §13 键清单 | 低 | ⬜ |
-| BL-18 | 🟠 | CLI 测去 `monkeypatch.chdir(v)`，改显式传 vault_path（顺带钉 cwd 契约） | Phase V final review M5 · Phase II 既有 | 多个 CLI 路由测 `monkeypatch.chdir` 进 vault 再跑 `main(["--plan"])`，依赖「缺省 cwd」fallback；与 SKILL.md「cwd=repo 根绝不 cd」契约反向误导读者。Phase II 既有测试模式，功能正确 | 低 | ⬜ |
+| BL-14 | 🟠 | recover RECOVER 分支 `man_entry` 非 dict 时只 os.replace 不建 manifest 条目 | backlog #13 | ⏸️ **已评估暂不修（2026-07-18）**——经分析基本不可达（`wiki_card_dirs` 不含不在磁盘的卡 → 走 suspect 分支）；属 CLAUDE.md §2「不为不可能场景加处理」。**触发修正条件**：recover 出现「`man_entry` 非 dict 但卡在磁盘」的实际可达路径（如 `wiki_card_dirs` 逻辑变更后含此类卡），届时补建 manifest 条目 + defense-in-depth | 微 | ⏸️ |
+| BL-15 | 🟠 | ~~`compute_raw_hash`~~ 命名误导 → rename `compute_file_hash`（lint 算**卡文件** hash 也复用，非 raw 专用） | Phase IV final review | ✅ 已 rename `compute_file_hash`（compile/lint/setup_seed/tests + SCHEMA/AGENTS 文档同步，2026-07-18）；函数通用化，docstring 注明旧名 | 低 | ✅ |
+| BL-16 | 🟠 | recover 注册块 `origin` 不规范化（Windows 反斜杠）vs `raw_hashes` key 规范化不一致 | Phase IV final review（BL-11 相邻） | ✅ 已修（2026-07-18）：recover 两处注册块 `origin` 加 `.replace("\\","/")`，与 `commit_session` L1050 + `raw_hashes` key 口径对齐 | 低 | ✅ |
+| BL-17 | 🟠 | compile `_load_config` 复用 lint block 解析（DRY）；根治 `domain_overrides` 被解析成 `""` 的 latent bug | Phase V final review M1+M4 | ✅ 已修（2026-07-18）：抽 `_parse_config_text` + `_config_path` 共享 helper，compile `_load_config` 与 lint `_load_lint_config` 共用（M4 DRY）；compile `domain_overrides` 解析归正（dict，非 `""`，M1 根治）。注：删 `_CONFIG_DEFAULTS["domain_overrides"]` 不可行（破坏 spec §7 镜像契约） | 低 | ✅ |
+| BL-18 | 🟠 | CLI 测去 `monkeypatch.chdir(v)`，改显式传 vault_path | Phase V final review M5 · Phase II 既有 | ✅ 已修（2026-07-18）：14 处 `monkeypatch.chdir` 全删，路由测改 `main(["--xxx", str(v)])` 显式传 vault_path；无参/无 sid 用法测（`main([])`/`main(["--commit"])`）删 chdir 保留无参（rc=1 不依赖 cwd）。消除 cwd 契约反向误导 | 低 | ✅ |
 | BL-19 | 🔬 | `protocol_stale` 端到端集成测：真改 `protocol/AGENTS.md` 一行 → lint 全卡 stale → `--force` migrate → 清零 | Phase V final review 建议 | 当前 `protocol_stale` 只有单测（合成 fixture），无端到端验证协议变更闭环。spec §10 step 5 验收手工跑过，自动化兜底缺 | 低 | ⬜ |
 
 > **不入表（已决议）**：lint `--fix` 自动修——M5 step 0 评估**剔除**（可修 rule 已有 sync/refresh-topics/archive 独立命令，`--fix` 增量价值小）。除非未来重评，不再列为待开发。
@@ -78,6 +78,7 @@
 - **2026-07-14 锐化 BL-3**：规划 Phase III E2E 测试时（见 [`docs/guides/phase-iii-e2e-test-manual.md`](../guides/phase-iii-e2e-test-manual.md)），用户提出「给 URL/页面、自动清洗成标准 raw」诉求。核查后确认：adapter 契约桩在、自动清洗程序未做（`web.md` TODO T4-充实）；清洗目前由 agent（LLM）做（by design）。据此锐化 BL-3 描述（条目 + 影响），不改状态。
 - **2026-07-18 技术债批次收口（BL-1/2/11/13 全 ✅）**：精选 4 条技术债批次实施完成。BL-1（`manifest_hash_stale` lint rule，warning，复用 `compute_raw_hash` 即 `read_bytes` 口径）+ BL-2（AGENTS §3 钉 `content_hash` 落盘字节口径 + §1③ 交叉引用）配套堵 CRLF hash 漂移复发（lint 兜底 + 协议口径双保险，LEARNINGS L11/L13 根因）；BL-11（抽 `_derive_raw_hashes` helper，`commit_session`/recover 共用，raw_hashes 口径一致）；BL-13（`rename_card` ③ 加 `if slug==old: continue` 消除写-删往返）。pytest 130 passed（compile 102 + lint 28），真 vault lint 0 stale（9 卡 drift=0，仅既有 confidence_collapse）。实施见计划 [`docs/superpowers/plans/2026-07-18-tech-debt-batch.md`](../superpowers/plans/2026-07-18-tech-debt-batch.md)；vault commits：BL-13 `b1b7bc4` / BL-11 `41bfe28` / BL-1 `8598296`+`1142ee4`（review 后去未用 `vault_root` 参数）/ BL-2 `40e0781`+`e8049cd`（review 后 SCHEMA 引用 §7→§8.5 修正，rule 实际落点）。**final whole-branch review：0C/0I/3M**（2 条 pre-existing 债 `compute_raw_hash` 命名 / recover `origin` 规范化 → 入册 BL-15/BL-16；BL-13 skip 无可观测行为为固有局限）；批次可合并 master。
 - **2026-07-18 Phase V（Skill/vault 解耦）final whole-branch review 收口**：fresh-eyes opus reviewer 审 17 commits（`409c787..5ab6237`），**0 Critical / 3 Important（全文档）/ 7 Minor**。Important 全修：I1（SCHEMA §8.1 manifest 加 `protocol_version` 字段 + §8.5 加 `protocol_stale` rule 段）、I2（CLAUDE.md / LEARNINGS pytest 计数 140→142）、I3（AGENTS.md 3 处失效相对链接，SCHEMA 搬 `protocol/` 后未跟手改 → LEARNINGS L18 沉淀）。Minor：M2（spec `protocol_stale` severity 统一 warning）已修；M3（setup_seed.py 加 vault-test `.gitignore`）已修；M1（compile `_load_config` `domain_overrides` latent）+ M4（config 解析 DRY）合并入册 **BL-17**；M5（CLI 测 chdir）入册 **BL-18**；端到端集成测建议入册 **BL-19**；M6（spec 「130 pytest」基线 wording）不改（设计时刻基线准确，reviewer 认可可留）。Important 0 行代码改；pytest 142 保持全绿、真 vault lint 0 `protocol_stale`。
+- **2026-07-18 技术债四条收口（BL-15/16/17/18 全 ✅）+ BL-12/14 标记暂不修（⏸️）**：Phase V final review 后修 4 条「值得修」技术债——BL-15（rename `compute_raw_hash`→`compute_file_hash`，去命名误导，含 SCHEMA/AGENTS 文档同步 + protocol 文件改动触发 re-migrate）、BL-16（recover 注册块 `origin` 规范化，对齐 `commit_session` + `raw_hashes` key 口径）、BL-17（抽 `_parse_config_text`/`_config_path` helper，compile+lint 共用，根治 `domain_overrides` 被 `_load_config` 解析成 `""` 的 latent bug）、BL-18（CLI 测 14 处 `monkeypatch.chdir` 全删，改显式 vault_path，消除 cwd 契约反向误导）。BL-12/BL-14 经评估**暂不修**（前者 YAGNI/当前不触发、后者基本不可达），标 ⏸️ + 追加触发修正条件，避免日后重复评估。TDD：BL-16/17 先写 RED 测试（origin 规范化 / domain_overrides block）→ 修 → GREEN。pytest 143 全绿（+ BL-17 新测试）。
 
 ---
 

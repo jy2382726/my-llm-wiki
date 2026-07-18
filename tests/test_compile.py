@@ -13,7 +13,7 @@ from pathlib import Path
 import compile
 from compile import (
     parse_card,
-    compute_raw_hash,
+    compute_file_hash,
     compute_adapter_version,
     load_manifest,
     build_link_index,
@@ -207,7 +207,7 @@ def test_unchanged_raw_skipped(tmp_path):
     (root / "adapters" / "web.md").parent.mkdir(parents=True, exist_ok=True)
     (root / "adapters" / "web.md").write_text("adapter v1\n", encoding="utf-8")
     _, raw_rel = _write_raw(root, "web", "foo", "raw body\n")
-    h = compute_raw_hash(root / raw_rel)
+    h = compute_file_hash(root / raw_rel)
     av = compute_adapter_version(root / "adapters", "web")
     _write_card(root, "concepts", "foo",
                 f"id: foo\ntype: concept\naliases: []\nhash: {h}", "# foo\n")
@@ -230,7 +230,7 @@ def test_adapter_version_change_recompiles(tmp_path):
     (root / "adapters" / "web.md").parent.mkdir(parents=True, exist_ok=True)
     (root / "adapters" / "web.md").write_text("adapter v1\n", encoding="utf-8")
     _, raw_rel = _write_raw(root, "web", "foo", "raw body\n")
-    h = compute_raw_hash(root / raw_rel)
+    h = compute_file_hash(root / raw_rel)
     av = compute_adapter_version(root / "adapters", "web")
     _write_card(root, "concepts", "foo",
                 f"id: foo\ntype: concept\naliases: []\nhash: {h}", "# foo\n")
@@ -565,15 +565,13 @@ def test_commit_plan_roundtrip_skips_unchanged(tmp_path):
 
 def test_cli_plan_routes_and_exit_code(tmp_path, monkeypatch):
     v = tmp_path / "vault"; _setup_minimal_vault(v)
-    monkeypatch.chdir(v)
-    rc = compile.main(["--plan"])            # 默认 cwd=vault
+    rc = compile.main(["--plan", str(v)])     # 显式 vault_path（cwd 契约：cwd=repo 根，BL-18）
     assert rc in (0, 2, 3)                    # 0=无事、2=batch、3=journal
 
 
 def test_cli_sync_routes(tmp_path, monkeypatch):
     v = tmp_path / "vault"; _setup_minimal_vault(v)
-    monkeypatch.chdir(v)
-    rc = compile.main(["--sync"])
+    rc = compile.main(["--sync", str(v)])
     assert rc == 0
 
 
@@ -582,16 +580,14 @@ def test_cli_commit_routes(tmp_path, monkeypatch):
     _write_staging_card(v, "foo")
     h_foo = _staging_hash(v, "foo")
     _write_journal(v, sid="s1", card="foo", new_content_hash=h_foo)
-    monkeypatch.chdir(v)
-    rc = compile.main(["--commit", "s1"])
+    rc = compile.main(["--commit", "s1", str(v)])
     assert rc == 0
     assert (v / "wiki" / "concepts" / "foo.md").exists()
 
 
 def test_cli_no_args_usage_exit1(tmp_path, monkeypatch):
     v = tmp_path / "vault"; _setup_minimal_vault(v)
-    monkeypatch.chdir(v)
-    rc = compile.main([])
+    rc = compile.main([])                     # 无 flag → 用法错误 rc=1（不访问 vault_root，不依赖 cwd）
     assert rc == 1
 
 
@@ -608,15 +604,13 @@ def test_cli_explicit_vault_path(tmp_path):
 def test_cli_rename_nonexistent_exit1(tmp_path, monkeypatch):
     """F6：--rename 不存在的 slug → rc=1（报错，不崩）。"""
     v = tmp_path / "vault"; _setup_minimal_vault(v)
-    monkeypatch.chdir(v)
-    assert compile.main(["--rename", "old", "new"]) == 1
+    assert compile.main(["--rename", "old", "new", str(v)]) == 1
 
 
 def test_cli_commit_no_sid_exit1(tmp_path, monkeypatch):
     """B4：--commit 无 sid → rc=1。"""
     v = tmp_path / "vault"; _setup_minimal_vault(v)
-    monkeypatch.chdir(v)
-    assert compile.main(["--commit"]) == 1
+    assert compile.main(["--commit"]) == 1   # 无 sid → rc=1（不访问 vault_root，不依赖 cwd）
 
 
 def test_cli_plan_batch_and_journal_priority(tmp_path, monkeypatch):
@@ -629,8 +623,7 @@ def test_cli_plan_batch_and_journal_priority(tmp_path, monkeypatch):
     (v / ".session" / "residue.jsonl").write_text(
         '{"card":"x","action":"created","new_content_hash":"h","tokens":1,"model":"m"}\n',
         encoding="utf-8")
-    monkeypatch.chdir(v)
-    assert compile.main(["--plan"]) == 2  # batch 优先于 journal
+    assert compile.main(["--plan", str(v)]) == 2  # batch 优先于 journal
 
 
 # ============================================================================
@@ -1237,7 +1230,7 @@ def _write_card_with_raw(root, type_dir, slug, raw_type, raw_name,
     _write_card(root, type_dir, slug,
                 f'id: {slug}\ntype: {type_dir[:-1]}\n{fm_extra}hash: ""', body)
     _, raw_rel = _write_raw(root, raw_type, raw_name, f"raw for {slug}\n")
-    h = compute_raw_hash(root / raw_rel)
+    h = compute_file_hash(root / raw_rel)
     _write_manifest(root, {
         slug: {"type": type_dir[:-1], "origin": raw_rel,
                "raw_hashes": {raw_rel: h}, "content_hash": "x",
@@ -1627,8 +1620,7 @@ def test_recover_no_residue_noop(tmp_path):
 def test_cli_recover_routes(tmp_path, monkeypatch):
     """F7：--recover 路由 → rc=0（无残留时）。"""
     v = tmp_path / "vault"; _setup_minimal_vault(v)
-    monkeypatch.chdir(v)
-    assert compile.main(["--recover"]) == 0
+    assert compile.main(["--recover", str(v)]) == 0
 
 
 def test_rename_replaces_links_and_skips_old(tmp_path):
@@ -1688,7 +1680,7 @@ def test_recover_registers_raw_hashes(tmp_path):
     slug = "newcard"
     card = v / "wiki" / "concepts" / f"{slug}.md"
     card.write_text("---\nid: newcard\ntype: concept\n---\n# new\n", encoding="utf-8")
-    card_hash = compute_raw_hash(card)
+    card_hash = compute_file_hash(card)
 
     # journal：created + raw（用反斜杠写，验证 helper 规范化）
     (v / ".session" / "s1.jsonl").write_text(
@@ -1702,7 +1694,9 @@ def test_recover_registers_raw_hashes(tmp_path):
     compile.recover(str(v))
     man = compile.load_manifest(v)
     # raw_hashes 推导：key 规范化（\→/）
-    assert man[slug]["raw_hashes"] == {raw_rel: compute_raw_hash(raw_path)}
+    assert man[slug]["raw_hashes"] == {raw_rel: compute_file_hash(raw_path)}
+    # BL-16：origin 也规范化（与 raw_hashes key 口径对齐；commit_session L1050 已规范，recover 注册块对齐）
+    assert man[slug]["origin"] == raw_rel
 
 
 def test_recover_raw_hashes_empty_when_raw_missing(tmp_path):
@@ -1716,7 +1710,7 @@ def test_recover_raw_hashes_empty_when_raw_missing(tmp_path):
     card.write_text("---\nid: newcard2\ntype: concept\n---\n# n\n", encoding="utf-8")
     (v / ".session" / "s2.jsonl").write_text(
         json.dumps({"card": slug, "action": "created", "baseline_content_hash": None,
-                    "new_content_hash": compute_raw_hash(card),
+                    "new_content_hash": compute_file_hash(card),
                     "raw": "raw/web/gone.md", "tokens": 50, "model": "haiku"}) + "\n",
         encoding="utf-8")
     (v / ".compile-manifest.json").write_text("{}", encoding="utf-8")
@@ -1764,7 +1758,7 @@ def test_commit_writes_protocol_version(tmp_path, monkeypatch):
            "created: 2026-07-18\nupdated: 2026-07-18\nhash: h\n---\n# A\nbody [[b]]\n"
     staging = root / ".staging" / "a.md"
     staging.write_text(card, encoding="utf-8")
-    chash = compile.compute_raw_hash(staging)
+    chash = compile.compute_file_hash(staging)
     (root / ".session" / "s1.jsonl").write_text(
         json.dumps({"card": "a", "action": "created",
                     "baseline_content_hash": None, "new_content_hash": chash,
@@ -1879,3 +1873,19 @@ def test_migrate_protocol_version_force_refreshes_stale(tmp_path):
     assert man["a"]["protocol_version"] == current
     # force 幂等：再跑（已对齐）无变更
     assert compile.migrate_protocol_version(str(root), force=True) == {"migrated": []}
+
+
+def test_load_config_parses_domain_overrides_block(tmp_path):
+    """BL-17：_load_config 解析 domain_overrides block → dict（非 "" 覆盖 DEFAULTS）。
+    compile 旧 _load_config 单行 regex 把 `domain_overrides:` 解析成 ""，覆盖 DEFAULTS {}，
+    违反「残缺键回落默认」意图。抽共享 _parse_config_text helper（lint 正确 block 解析）后归正。"""
+    import compile
+    root = tmp_path
+    (root / "config").write_text(
+        "compile_batch_limit: 5\nstale_days_default: 30\n"
+        'domain_overrides:\n  "domain/ai/*": 60\n  "domain/math/*": 365\n',
+        encoding="utf-8")
+    cfg = compile._load_config(str(root))
+    assert cfg["compile_batch_limit"] == 5
+    assert cfg["stale_days_default"] == 30
+    assert cfg["domain_overrides"] == {"domain/ai/*": 60, "domain/math/*": 365}  # dict，非 ""

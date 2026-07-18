@@ -103,7 +103,7 @@ topic 卡是手工/派生卡（无 raw，`origin=manual`），不走 §1 raw→c
   - the agent 向用户列冲突清单待裁定。
 - `--commit` 阶段再次重算磁盘 content_hash 校验（双重保险，附录 C2 v1.3）。
 - 崩溃残留（staging 文件 / 非空 journal）由 `compile.py --recover` 清理（§3.5）；`lint.py` 亦报"卡存在但 manifest 无条目"。
-- **content_hash 计算口径**：写前乐观锁的 baseline、journal 的 `baseline_content_hash` / `new_content_hash`，凡算卡的 content_hash，须基于**落盘字节**（磁盘实际字节；Windows CRLF / Unix LF 皆然），**不得**用内存字符串 `.encode()` 再 hash——否则 newline 转换会使 manifest 记录的 hash ≠ 磁盘字节，被 `lint.py` 的 `manifest_hash_stale`（SCHEMA §8.5）报为漂移。实现：Python `pathlib.Path.read_bytes()`（`compile.py` 的 `compute_raw_hash` 即此口径）。
+- **content_hash 计算口径**：写前乐观锁的 baseline、journal 的 `baseline_content_hash` / `new_content_hash`，凡算卡的 content_hash，须基于**落盘字节**（磁盘实际字节；Windows CRLF / Unix LF 皆然），**不得**用内存字符串 `.encode()` 再 hash——否则 newline 转换会使 manifest 记录的 hash ≠ 磁盘字节，被 `lint.py` 的 `manifest_hash_stale`（SCHEMA §8.5）报为漂移。实现：Python `pathlib.Path.read_bytes()`（`compile.py` 的 `compute_file_hash` 即此口径）。
 
 ## 3.5 库管理命令（归档 / 恢复 / 改名 / 崩溃恢复 · v1.6）
 

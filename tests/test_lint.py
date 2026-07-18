@@ -10,7 +10,7 @@ from pathlib import Path
 
 import lint
 from lint import run_lint
-from compile import compute_raw_hash
+from compile import compute_file_hash
 
 
 # ============================================================================
@@ -181,15 +181,13 @@ def test_lint_broken_link_dataview_block_exempt(tmp_path):
 
 def test_cli_lint_default_reports(tmp_path, monkeypatch):
     v = tmp_path / "vault"; _setup_lint_vault(v)
-    monkeypatch.chdir(v)
-    rc = lint.main([])
+    rc = lint.main([str(v)])                  # 显式 vault_path（lint main([]) 会用 cwd，BL-18）
     assert rc == 0                            # 报告为主，不阻断（即使有 finding）
 
 
 def test_cli_lint_fix_deferred(tmp_path, monkeypatch):
     v = tmp_path / "vault"; _setup_lint_vault(v)
-    monkeypatch.chdir(v)
-    rc = lint.main(["--fix"])
+    rc = lint.main(["--fix", str(v)])
     assert rc == 0                            # --fix 配套延期，仅报告
 
 
@@ -318,8 +316,7 @@ def test_refresh_topics_regens_zone1(tmp_path, monkeypatch):
                   '```dataview\nTABLE title FROM #domain/x\nWHERE file.name != "t1"\n```\n\n'
                   '## 核心导读\n![[mem1]]\n')
     _write_card(v, "topics", "t1", _topic_card_fm(), topic_body)
-    monkeypatch.chdir(tmp_path / "vault")
-    rc = lint.main(["--refresh-topics"])
+    rc = lint.main(["--refresh-topics", str(v)])
     assert rc == 0
     after = (v / "wiki" / "topics" / "t1.md").read_text(encoding="utf-8")
     assert "- [[mem1]] — M1 摘要" in after
@@ -340,8 +337,7 @@ def test_refresh_topics_syncs_manifest(tmp_path, monkeypatch):
                "content_hash": "oldhash", "adapter_version": "",
                "last_session": "", "updated": "2026-07-13"},
     })
-    monkeypatch.chdir(tmp_path / "vault")
-    lint.main(["--refresh-topics"])
+    lint.main(["--refresh-topics", str(v)])
     import json as _json
     m = _json.loads((v / ".compile-manifest.json").read_text(encoding="utf-8"))
     new_disk_hash = _hl2.sha256((v/"wiki"/"topics"/"t1.md").read_bytes()).hexdigest()
@@ -353,8 +349,7 @@ def test_refresh_topics_no_topics_rc0(tmp_path, monkeypatch):
     """F4：无 topic 卡 → rc=0，不崩。"""
     v = _setup_lint_vault(tmp_path / "vault")
     _write_card(v, "concepts", "c1", _fm("c1"), "# c\n")
-    monkeypatch.chdir(tmp_path / "vault")
-    assert lint.main(["--refresh-topics"]) == 0
+    assert lint.main(["--refresh-topics", str(v)]) == 0
 
 
 def test_refresh_topics_idempotent_manifest_unchanged(tmp_path, monkeypatch):
@@ -365,10 +360,9 @@ def test_refresh_topics_idempotent_manifest_unchanged(tmp_path, monkeypatch):
                   '```dataview\nTABLE title FROM #domain/x\nWHERE file.name != "t1"\n```\n\n'
                   '## 核心导读\n![[mem1]]\n')
     _write_card(v, "topics", "t1", _topic_card_fm(), topic_body)
-    monkeypatch.chdir(tmp_path / "vault")
-    lint.main(["--refresh-topics"])
+    lint.main(["--refresh-topics", str(v)])
     m_after1 = (v / ".compile-manifest.json").read_bytes()
-    lint.main(["--refresh-topics"])
+    lint.main(["--refresh-topics", str(v)])
     assert (v / ".compile-manifest.json").read_bytes() == m_after1
 
 
@@ -493,7 +487,7 @@ def test_manifest_hash_stale(tmp_path):
     p_ok = _write_card(v, "concepts", "ok", _fm("ok"), "# ok\n")
     p_drift = _write_card(v, "concepts", "drift", _fm("drift"), "# drift\n")
     _write_manifest(v, {
-        "ok": {"type": "concept", "content_hash": compute_raw_hash(p_ok), "raw_hashes": {}},
+        "ok": {"type": "concept", "content_hash": compute_file_hash(p_ok), "raw_hashes": {}},
         "drift": {"type": "concept", "content_hash": "0" * 64, "raw_hashes": {}},  # manual 卡，hash 漂移
     })
     findings = run_lint(str(v))
