@@ -575,3 +575,43 @@ def test_raw_type_single_source_mirror():
     schema_types = tuple(re.findall(r"^\|\s*`([a-z]+)`\s*\|", table, re.M))
     assert len(schema_types) == 6, f"SCHEMA §2.5 表格 raw type 行数 = {len(schema_types)}（应 6）"
     assert schema_types == compile_mod._BOOTSTRAP_RAW_TYPES == lint_mod._RAW_TYPES
+
+
+def test_check_raw_type_unknown_warns_on_unknown_type(tmp_path):
+    """raw 路径首段 ∉ 6 类 → warning。直调 _check 函数（mutate findings）。"""
+    import lint
+    v = tmp_path
+    (v / "raw" / "report").mkdir(parents=True)
+    (v / "raw" / "report" / "x.md").write_text("# x", encoding="utf-8")
+    findings = []
+    lint._check_raw_type_unknown(v, findings)
+    assert len(findings) == 1
+    assert findings[0]["severity"] == "warning"
+    assert findings[0]["rule"] == "raw_type_unknown"
+    assert findings[0]["slug"] == "report"
+    assert "report" in findings[0]["msg"]
+
+
+def test_check_raw_type_unknown_passes_known_types(tmp_path):
+    """raw/doc/ 等合法 type 不报；同 rtype 多文件只报一次。"""
+    import lint
+    v = tmp_path
+    (v / "raw" / "doc").mkdir(parents=True)
+    (v / "raw" / "doc" / "a.md").write_text("# a", encoding="utf-8")
+    (v / "raw" / "web").mkdir(parents=True)
+    (v / "raw" / "web" / "b.md").write_text("# b", encoding="utf-8")
+    findings = []
+    lint._check_raw_type_unknown(v, findings)
+    assert findings == []
+
+
+def test_run_lint_aggregates_raw_type_unknown(tmp_path):
+    """端到端：run_lint 整体扫描时聚合 raw_type_unknown（防漏注册假绿）。"""
+    import lint
+    v = tmp_path
+    (v / "wiki" / "concepts").mkdir(parents=True)  # run_lint 需 wiki 骨架
+    (v / "raw" / "report").mkdir(parents=True)
+    (v / "raw" / "report" / "x.md").write_text("# x", encoding="utf-8")
+    findings = lint.run_lint(v)
+    rules = [f["rule"] for f in findings]
+    assert "raw_type_unknown" in rules

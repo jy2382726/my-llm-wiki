@@ -417,6 +417,30 @@ def _check_raw_lost(manifest, vault_root, findings):
                              "msg": f"raw 部分失联（{', '.join(lost)}）→ 仅警告，不归档"})
 
 
+def _check_raw_type_unknown(vault_root, findings):
+    """raw_type_unknown：raw 路径首段 ∉ 6 类封闭集 → warning。severity=warning（BL-3）。
+    扫 raw/**/*.md，取首段（raw/<type>/...）判 ∈ _RAW_TYPES；同一 rtype 去重只报一次。
+    SCHEMA §2.5。与 _check_raw_lost 同构（接 vault_root + mutate findings，不需 cards）。"""
+    raw_root = Path(vault_root) / "raw"
+    if not raw_root.exists():
+        return
+    seen = set()
+    for p in raw_root.rglob("*.md"):
+        parts = p.relative_to(raw_root).parts
+        if not parts:
+            continue
+        rtype = parts[0]
+        if rtype in _RAW_TYPES or rtype in seen:
+            continue
+        seen.add(rtype)
+        findings.append({
+            "slug": rtype,
+            "rule": "raw_type_unknown",
+            "severity": "warning",
+            "msg": f"raw type '{rtype}' ∉ 封闭 6 类 {_RAW_TYPES}（SCHEMA §2.5）"
+        })
+
+
 def _check_confidence_collapse(cards, findings):
     """confidence_collapse：status=stable 中 >80% high → 警告（分母=stable，排除 draft）。
     severity=warning。全库级，slug 用哨兵。"""
@@ -523,6 +547,7 @@ def run_lint(vault_root) -> list:
     _check_confidence_collapse(cards, findings)
     _check_tier1_index(root, findings)
     _check_protocol_stale(cards, manifest, findings)
+    _check_raw_type_unknown(root, findings)   # BL-3：raw type 封闭护栏
 
     return findings
 
