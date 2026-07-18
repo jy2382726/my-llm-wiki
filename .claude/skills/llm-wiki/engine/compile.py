@@ -578,6 +578,11 @@ def _regen_topics_two_zones(vault_root):
 # 不为 source 卡读 sources 建 raw 关联（预期后果：T4 raw 在真实 --plan 会标 to_compile）。
 # ----------------------------------------------------------------------------
 
+# raw type 封闭集（SCHEMA §2.5 单一源；lint._RAW_TYPES 镜像；契约测试兜底）。
+# 注意：这是 raw 路径首段（来源形态），与下方 _INDEX_TYPE_ORDER（card type，编卡产物）是两层（L3）。
+# video 占位非目标。doc = 本地办公文档 + 通用兜底（BL-3）。
+_BOOTSTRAP_RAW_TYPES = ("web", "paper", "code", "chat", "doc", "video")
+
 # wiki/ 下 8 种 type 子目录（SCHEMA §2）。build_link_index / sync_manifest / _iter_wiki_cards
 # 只扫这 8 个。(type 单数, 落盘目录复数) 按 SCHEMA §2 / §11 固定序：
 # concept→entity→source→topic→comparison→howto→decision→query。勿改序。
@@ -1072,9 +1077,11 @@ def commit_session(sid, vault_root) -> dict:
         os.replace(staging_path, dest)
 
         # manifest 字段裁决（brief §5）：origin 据 journal raw + 文件存在性
-        # adapter_version 用 raw_type（raw 路径首段：web/paper/code/chat/video），
+        # adapter_version 用 raw_type（raw 路径首段：web/paper/code/chat/doc/video，SCHEMA §2.5），
         # 非 card_type（concept/.../query）——adapter 文件以 raw 类型为 key（SCHEMA §4.1/§8.1，
         # 与 plan_compile 的 rtype 派生一致；M5 两者皆未变才跳过）。
+        # adapters/<type>.md 经 compute_adapter_version 独立指纹，不进 compute_protocol_version
+        # （那是 AGENTS+SCHEMA 内容指纹）。
         raw_hashes, origin, adapter_version = {}, "manual", ""
         if raw and (root / raw).exists():
             origin = raw.replace("\\", "/")
@@ -1360,8 +1367,8 @@ def bootstrap_vault(new_vault_path) -> dict:
     if root.exists() and any(root.iterdir()):
         print(f"目标非空：{root}（bootstrap 仅建空 vault，中止）")
         return {"bootstrapped": ""}
-    # raw 5 目录（video 占位，命名单数统一）
-    for t in ("web", "paper", "code", "chat", "video"):
+    # raw 目录（SCHEMA §2.5；_BOOTSTRAP_RAW_TYPES 单一源）
+    for t in _BOOTSTRAP_RAW_TYPES:
         (root / "raw" / t).mkdir(parents=True, exist_ok=True)
     # wiki 8 type 目录
     for _type, dn in _INDEX_TYPE_ORDER:

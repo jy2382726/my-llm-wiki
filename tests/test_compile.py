@@ -1810,8 +1810,8 @@ def test_bootstrap_creates_skeleton(tmp_path):
     new_vault = tmp_path / "newvault"
     result = compile.bootstrap_vault(str(new_vault))
     assert result == {"bootstrapped": str(new_vault)}
-    # raw 5 目录
-    for t in ("web", "paper", "code", "chat", "video"):
+    # raw 6 目录（SCHEMA §2.5；_BOOTSTRAP_RAW_TYPES 单一源）
+    for t in compile._BOOTSTRAP_RAW_TYPES:
         assert (new_vault / "raw" / t).is_dir()
     # wiki 8 目录 + 空 INDEX/log
     for d in ("concepts", "entities", "sources", "topics", "comparisons",

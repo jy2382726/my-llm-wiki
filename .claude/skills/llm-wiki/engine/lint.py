@@ -57,6 +57,10 @@ _REQUIRED_FIELDS = ("id", "type", "title", "summary", "aliases", "tags",
 # orphan 规则豁免的 type（SCHEMA §10.2）：topic（靠 tag 覆盖度）、source（靠反链）。
 _ORPHAN_EXEMPT_TYPES = ("topic", "source")
 
+# raw type 封闭集（SCHEMA §2.5 单一源；compile._BOOTSTRAP_RAW_TYPES 镜像；契约测试兜底）。
+# 注意：raw 路径首段（来源形态），与 card type 体系是两层（L3）。
+_RAW_TYPES = ("web", "paper", "code", "chat", "doc", "video")
+
 # confidence_collapse 阈值（SCHEMA §7.4 / 附录 C3）：status=stable 中 >80% high → 警告。
 _COLLAPSE_RATIO = 0.80
 

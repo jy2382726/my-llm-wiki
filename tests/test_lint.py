@@ -556,3 +556,22 @@ def test_protocol_stale_flags_missing_version(tmp_path):
     stale = [f for f in findings if f["rule"] == "protocol_stale"]
     assert [f["slug"] for f in stale] == ["a"]
     assert "未迁移" in stale[0]["msg"]
+
+
+def test_raw_type_single_source_mirror():
+    """SCHEMA §2.5 raw type 集 == compile bootstrap == lint 白名单（防 BL-17 式漂移）。"""
+    import re
+    from pathlib import Path
+    import compile as compile_mod
+    import lint as lint_mod
+
+    schema = Path(".claude/skills/llm-wiki/protocol/SCHEMA.md").read_text(encoding="utf-8")
+    # 抓 §2.5 表格的 raw type 列：| `web` | ... 行
+    m = re.search(r"## 2\.5 raw type 标准集.*?(?=\n## )", schema, re.S)
+    assert m, "SCHEMA §2.5 raw type 章节缺失"
+    table = m.group(0)
+    # 锁表格行首列（^| + re.M），防正文 `source`/`concept` 等纯字母反引号词被误抓；
+    # 先验正好 6 个，防有人加第 7 类时 [:6] 静默截断、漂移漏抓。
+    schema_types = tuple(re.findall(r"^\|\s*`([a-z]+)`\s*\|", table, re.M))
+    assert len(schema_types) == 6, f"SCHEMA §2.5 表格 raw type 行数 = {len(schema_types)}（应 6）"
+    assert schema_types == compile_mod._BOOTSTRAP_RAW_TYPES == lint_mod._RAW_TYPES

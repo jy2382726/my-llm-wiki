@@ -12,6 +12,7 @@
 
 1. [三轴分类（type / aliases / tags）](#1-三轴分类type--aliases--tags)
 2. [8 种 type + per-type 专属字段](#2-8-种-type--per-type-专属字段)
+2.5. [raw type 标准集（BL-3）](#25-raw-type-标准集raw-路径首段bl-3)
 3. [tags 命名规范](#3-tags-命名规范)
 4. [aliases 与 slug 规则](#4-aliases-与-slug-规则)
 5. [卡片 frontmatter 契约（通用模板）](#5-卡片-frontmatter-契约通用模板)
@@ -61,6 +62,27 @@
 | `query` | FAQ（从反复提问中沉淀） | `wiki/queries/` | `question`（FAQ 问题文本） |
 
 > type 集合**闭合**：新增 type 须用户显式批准（spec §2.3 越界守则）。8 type 之外无其他值。
+
+---
+
+## 2.5 raw type 标准集（raw 路径首段，BL-3）
+
+**raw type**（raw 路径首段 `raw/<type>/`）与 card type（§2，编卡产物）是**两层**——raw type 定来源形态，card type 定知识形态（LEARNINGS L3）。固定 **6 类封闭集**，`doc` 兼任本地办公文档主类 + 通用兜底：
+
+| raw type | 覆盖 | adapter 桩 |
+|---|---|---|
+| `web` | 网页/博客/在线文章 | `adapters/web.md` |
+| `paper` | 学术论文/研究报告 | `adapters/paper.md` |
+| `code` | 代码仓库/技术文档/README | `adapters/code.md` |
+| `chat` | 对话/讨论/QA | `adapters/chat.md` |
+| `doc` | Word/Excel/PPT/PDF 报告/本地笔记 + **通用兜底** | `adapters/doc.md`（BL-3 新建） |
+| `video` | 视频/音频转录（占位，非目标） | `adapters/video.md` |
+
+**单一源 + 镜像**：本表是 raw type 集合的真相源；`compile._BOOTSTRAP_RAW_TYPES`（bootstrap 建 raw 目录）与 `lint._RAW_TYPES`（`raw_type_unknown` 白名单）是镜像。`tests/test_lint.py` 契约测试断言三者一致。
+
+**raw type ≠ card type**：`doc` 等仅定 raw 路径首段；编卡 card type（§2 八种）由 agent 按内容性质自主选——document 类 raw 常编 `source` 或 `concept`。`adapter_version` 按 raw type 算（`compile.py` commit_session，L3 口径）。
+
+**护栏（lint `raw_type_unknown`，Task 2 实现）**：raw 路径首段 ∉ 上表 6 类 → lint warning。兜底自动归一化（BL-3 ingest_front）误造第 7 个 type 时兜住。
 
 ---
 
