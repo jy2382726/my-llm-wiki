@@ -47,6 +47,7 @@ def test_md_copied_and_unknown_unsupported(tmp_path, monkeypatch):
     (src / "note.md").write_text("# note", encoding="utf-8")
     (src / "weird.xyz").write_text("?", encoding="utf-8")
     # 屏蔽 markitdown/mineru 检测（Task 5/6 才接，骨架阶段 stub 成 unsupported）
+    monkeypatch.setattr(ingest_front, "check_mineru_reachable", lambda timeout=5: False)  # 隔离网络
     rc = ingest_front.main([str(src), str(v)])
     assert rc == 0
     idx = json.loads((v / ".ingest-in" / "_index.json").read_text(encoding="utf-8"))
@@ -100,6 +101,7 @@ def test_docx_dispatched_to_markitdown(tmp_path, monkeypatch):
     """main 集成：docx → markitdown 分支（mock）。"""
     import ingest_front
     monkeypatch.setattr(ingest_front, "check_markitdown", lambda: True)
+    monkeypatch.setattr(ingest_front, "check_mineru_reachable", lambda timeout=5: False)  # 隔离网络
     class FakeResult:
         stdout, stderr, returncode = "# doc md", "", 0
     monkeypatch.setattr(ingest_front.subprocess, "run", lambda *a, **k: FakeResult())
@@ -119,6 +121,7 @@ def test_single_failure_does_not_block_others(tmp_path, monkeypatch):
     import ingest_front
     import json
     monkeypatch.setattr(ingest_front, "check_markitdown", lambda: True)
+    monkeypatch.setattr(ingest_front, "check_mineru_reachable", lambda timeout=5: False)  # 隔离网络
     calls = {"n": 0}
     class Flaky:
         stdout, stderr, returncode = "", "", 0
@@ -136,3 +139,101 @@ def test_single_failure_does_not_block_others(tmp_path, monkeypatch):
     idx = json.loads((v / ".ingest-in" / "_index.json").read_text(encoding="utf-8"))
     statuses = sorted(e["status"] for e in idx)
     assert statuses == ["failed", "ok"]
+
+
+# ---------- Task 6: MinerU 在线分支 + INGEST_PDF_BACKEND 开关 + ping + magic 护栏 ----------
+
+
+def test_mineru_mode_default_on(monkeypatch):
+    """INGEST_PDF_BACKEND 未设 → 默认 mineru → True。"""
+    import ingest_front
+    monkeypatch.delenv("INGEST_PDF_BACKEND", raising=False)
+    assert ingest_front.mineru_mode() is True
+
+
+def test_mineru_mode_off_when_markitdown(monkeypatch):
+    """INGEST_PDF_BACKEND=markitdown → False（关 MinerU，全本地）。"""
+    import ingest_front
+    monkeypatch.setenv("INGEST_PDF_BACKEND", "markitdown")
+    assert ingest_front.mineru_mode() is False
+
+
+def test_convert_mineru_returns_md(tmp_path, monkeypatch):
+    """MinerU Agent 轻量 API 4 步异步（spike 实测真相）：
+    POST 申请→PUT 上传→轮询 GET done→下载 GET md。
+    mock urlopen 按调用序返多步响应；钉 '中' UTF-8 解码（防 decode 改 ascii 仍过）。"""
+    import ingest_front
+    monkeypatch.setattr(ingest_front.time, "sleep", lambda s: None)  # 跳过轮询等待
+
+    class FakeResp:
+        def __init__(self, body): self._body = body
+        def read(self): return self._body
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+
+    # 4 步响应序列（POST JSON / PUT b"" / 轮询 GET done JSON / 下载 GET md）
+    steps = iter([
+        b'{"code":0,"data":{"task_id":"tid-123","file_url":"https://oss.example.com/signed"}}',
+        b"",
+        b'{"code":0,"data":{"state":"done","markdown_url":"https://cdn.example.com/full.md"}}',
+        "# pdf 内容 中".encode("utf-8"),
+    ])
+
+    def fake_urlopen(req, timeout=None):
+        return FakeResp(next(steps))
+
+    monkeypatch.setattr(ingest_front.urllib.request, "urlopen", fake_urlopen)
+    pdf = tmp_path / "x.pdf"
+    pdf.write_bytes(b"%PDF-1.4 fake")
+    md, status, err = ingest_front.convert_mineru(pdf)
+    assert status == "ok" and err is None
+    assert md is not None and "中" in md  # 钉 UTF-8 解码（\xe4\xb8\xad=中）
+    assert "pdf" in md
+
+
+def test_convert_mineru_rate_limited(tmp_path, monkeypatch):
+    """POST 触 HTTP 429 → status=rate_limited（spike: IP 限频撞顶）。"""
+    import ingest_front, urllib.error
+    def raise_429(req, timeout=None):
+        raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {}, None)
+    monkeypatch.setattr(ingest_front.urllib.request, "urlopen", raise_429)
+    pdf = tmp_path / "x.pdf"
+    pdf.write_bytes(b"%PDF-1.4 fake")
+    md, status, err = ingest_front.convert_mineru(pdf)
+    assert status == "rate_limited" and md is None
+
+
+def test_pdf_uses_markitdown_when_switch_off(tmp_path, monkeypatch):
+    """INGEST_PDF_BACKEND=markitdown 时 pdf 走本地 markitdown，不触 MinerU。"""
+    import ingest_front
+    monkeypatch.setenv("INGEST_PDF_BACKEND", "markitdown")
+    monkeypatch.setattr(ingest_front, "check_markitdown", lambda: True)
+    class FakeResult:
+        stdout, stderr, returncode = "# md fallback", "", 0
+    monkeypatch.setattr(ingest_front.subprocess, "run", lambda *a, **k: FakeResult())
+    called = {"urlopen": False}
+    def bomb(req, timeout=None):
+        called["urlopen"] = True
+        raise AssertionError("不应触 MinerU")
+    monkeypatch.setattr(ingest_front.urllib.request, "urlopen", bomb)
+    v = tmp_path / "vault"; v.mkdir()
+    src = tmp_path / "in"; src.mkdir()
+    (src / "a.pdf").write_bytes(b"%PDF-1.4 fake")  # 真 PDF 头过 magic 护栏
+    rc = ingest_front.main([str(src), str(v)])
+    assert rc == 0 and called["urlopen"] is False
+    idx = json.loads((v / ".ingest-in" / "_index.json").read_text(encoding="utf-8"))
+    assert idx[0]["converter"] == "markitdown-local"
+
+
+def test_sniff_blocks_fake_pdf(tmp_path, monkeypatch):
+    """伪 PDF（.pdf 但文件头非 %PDF）→ unsupported，不送 MinerU（magic 护栏保护配额）。"""
+    import ingest_front
+    monkeypatch.setattr(ingest_front, "check_mineru_reachable", lambda timeout=5: True)
+    v = tmp_path / "vault"; v.mkdir()
+    src = tmp_path / "in"; src.mkdir()
+    (src / "fake.pdf").write_text("我其实是纯文本", encoding="utf-8")  # 无 %PDF 头
+    rc = ingest_front.main([str(src), str(v)])
+    assert rc == 0
+    idx = json.loads((v / ".ingest-in" / "_index.json").read_text(encoding="utf-8"))
+    assert idx[0]["status"] == "unsupported"
+    assert "文件头" in idx[0]["quality_note"]
