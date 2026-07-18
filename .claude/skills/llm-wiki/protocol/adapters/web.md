@@ -61,8 +61,13 @@ hash: <sha256-of-primary-raw>
 
 **`sources` vs `## 原文链接` 区别**：frontmatter `sources: [raw/web/<id>.md]` 是**内部 raw 路径**（机械用：hash 比对 / manifest 追溯，编译器读）；正文 `## 原文链接` 下的 URL 是**外部原文链接**（人读：溯源源网页）。两者不混。
 
-## TODO(T4-充实)
+## 清洗规则（BL-3 充实，原 T4-充实）
 
-- [ ] 抓取方式选型（Claude Code WebFetch vs 手工剪藏）
-- [ ] HTML → Markdown 清洗规则（去导航 / 广告 / 页脚 / 引用脚本）
-- [ ] 首篇 web ingest 后校准 tag 默认集
+**web-reader 输出含 chrome，agent 落 raw/web/ 前按此清洗**：
+
+- **去**：站点导航 / 面包屑 / sidebar、"分享/收藏/订阅"按钮、评论区（除非是 chat 型讨论）、广告位、cookie 提示、页脚 copyright、"上一篇/下一篇"、og:* / twitter:* meta 残留、图片占位 `![alt](...)`（除非图是内容核心）。
+- **留**：标题层级（h1-h3）、正文段落、代码块（**标语言**）、关键数字 / 结论、列表 / 表格、作者 / 发布日期（落 frontmatter）。
+- **标题来源**：首个 `<h1>`；无则 `<title>`。
+- **摘要**：≤200 字（中文计字符），纯文本不含 `[[ ]]`。
+- **元数据**：URL（落正文 `## 原文链接`）+ author + published（落 frontmatter）。
+- **JS 重渲染页**：web-reader 抓不全 → 回退手工剪藏（不引入 headless browser）。

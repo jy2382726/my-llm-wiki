@@ -1825,7 +1825,7 @@ def test_bootstrap_creates_skeleton(tmp_path):
     assert (new_vault / "config").exists()
     # .gitignore 含瞬态
     gi = (new_vault / ".gitignore").read_text(encoding="utf-8")
-    assert ".session/" in gi and ".staging/" in gi and ".cache/" in gi
+    assert ".session/" in gi and ".staging/" in gi and ".ingest-in/" in gi and ".cache/" in gi
     # git init
     assert (new_vault / ".git").is_dir()
 
@@ -1897,3 +1897,15 @@ def test_doc_adapter_version_nonblank():
     import compile
     av = compile.compute_adapter_version(".claude/skills/llm-wiki/protocol/adapters", "doc")
     assert av != "", "adapters/doc.md 缺失或为空（doc raw type 无 adapter 桩）"
+
+
+def test_adapter_version_changes_with_content(tmp_path):
+    """adapters/<type>.md 内容变 → compute_adapter_version 变（adapter 文件驱动契约，spec §4.3）。"""
+    import compile
+    ad = tmp_path / "adapters"; ad.mkdir()
+    (ad / "web.md").write_text("# v1\n内容一", encoding="utf-8")
+    v1 = compile.compute_adapter_version(str(ad), "web")
+    (ad / "web.md").write_text("# v1\n内容二（改）", encoding="utf-8")
+    v2 = compile.compute_adapter_version(str(ad), "web")
+    assert v1 != "", "adapter_version 不应为空"
+    assert v1 != v2, "web.md 内容变了，adapter_version 应变"

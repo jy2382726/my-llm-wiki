@@ -21,7 +21,7 @@ description: 运维 my-llm-wiki 知识库 vault——bootstrap/ingest/lint/curat
 | 动词 | 何时用 | 调 engine（cwd=repo 根） | 看 ref |
 |------|--------|--------------------------|--------|
 | `bootstrap <new-path>` | 新建空 vault | `python .claude/skills/llm-wiki/engine/compile.py --bootstrap <new-path>` | refs/bootstrap.md |
-| `ingest <vault>` | 吃新/改源（四段编译） | `compile.py --plan`→agent 编卡→journal→`--commit <sid>` | refs/ingest.md |
+| `ingest <vault>` | 吃新/改源（四段编译） | `ingest_front.py`（归一化 raw）→ `compile.py --plan`→agent 编卡→journal→`--commit <sid>` | refs/ingest.md |
 | `lint <vault>` | 体检（含 protocol_stale 待重编清单） | `python .claude/skills/llm-wiki/engine/lint.py <vault>` | refs/lint.md |
 | `curate <vault>` | 归档/恢复/改名/崩溃恢复/手工卡入册 | `compile.py --archive/--restore/--rename/--recover/--sync` | refs/curate.md |
 | `query <vault>` | Tier 0 检索（只读 INDEX 沿双链） | （只读 wiki/INDEX.md） | refs/query.md |
