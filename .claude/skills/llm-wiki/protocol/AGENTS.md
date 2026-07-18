@@ -4,7 +4,7 @@
 >
 > **来源**：照 spec v1.6 §4.3（执行模型 + session journal）+ §9（协议可移植 + 去 Claude 化）+ §7 第二层（语义 lint）+ 附录 C1/C2/C3 落盘。spec 是上位契约；本文档**不引入新决策**，仅把 agent 执行约束钉到协议级。凡本文档与 spec 冲突，以 spec 为准。
 >
-> **指针引用**：卡片字段 / 模板 / 枚举 / slug 规则 / manifest 结构 / INDEX 与 log 格式见 [`wiki/SCHEMA.md`](wiki/SCHEMA.md)（T1 已落盘）；本文档**不复制**其内容，按章节引用。
+> **指针引用**：卡片字段 / 模板 / 枚举 / slug 规则 / manifest 结构 / INDEX 与 log 格式见 [`SCHEMA.md`](SCHEMA.md)（与本文件同 `protocol/` 目录）；本文档**不复制**其内容，按章节引用。
 >
 > **语言**：中文叙述；代码 / 标识符 / 专有名词（slug、frontmatter 字段名 `type`/`confidence`/`hash`/`conflicts`、`.claude/skills/llm-wiki/engine/compile.py` 等）保留英文。
 
@@ -24,8 +24,8 @@ the agent 在 `vault/` 内接到"编译"指令后，按下列四段顺序执行�
 
 ### ① 读 SCHEMA.md + 接 raw + 出清单
 
-- 读 [`wiki/SCHEMA.md`](wiki/SCHEMA.md) 全文（卡片契约 / 模板 / 字段以此为准）。
-- 接 raw 输入：`raw/<type>/<id>.md`（异构来源先按 [`protocol/adapters/<type>.md`](protocol/adapters/) 契约转 Markdown，spec §4.3）。
+- 读 [`SCHEMA.md`](SCHEMA.md) 全文（卡片契约 / 模板 / 字段以此为准）。
+- 接 raw 输入：`raw/<type>/<id>.md`（异构来源先按 [`adapters/<type>.md`](adapters/) 契约转 Markdown，spec §4.3）。
 - 运行 `python .claude/skills/llm-wiki/engine/compile.py --plan <vault>`（cwd = 产品 repo 根，`<vault>` 是位置参数）：
   - 算每 raw 的 `sha256 + adapter_version`（= `adapters/<type>.md` 内容 sha256），与 `.compile-manifest.json`（含 `protocol_version` 字段——记录本卡编译时的协议版本，与当前协议版本不一致触发 `protocol_stale` 重编译）比对，输出**待编译清单**（SCHEMA §8.3）；
   - alias 唯一性预检（SCHEMA §4.4）：冲突卡剔除出本次清单、其余照常；

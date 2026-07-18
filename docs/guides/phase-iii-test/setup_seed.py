@@ -347,6 +347,11 @@ def main():
     (WIKI / "INDEX.md").write_text(regen_index(str(TEST), ""), encoding="utf-8")
     (WIKI / "log.md").write_text("# log\n", encoding="utf-8")
 
+    # .gitignore（瞬态 / 工具产物不入 seed commit；与 bootstrap_vault 产 vault 的 .gitignore 同构）
+    (TEST / ".gitignore").write_text(
+        ".session/\n.staging/\n.cache/\n__pycache__/\n.pytest_cache/\n.obsidian/\n",
+        encoding="utf-8")
+
     # git init + 初始 commit（→ 每场景 git diff 作证据）
     subprocess.run(["git", "init", "-q"], cwd=str(TEST), check=True)
     subprocess.run(["git", "-C", str(TEST), "add", "-A"], check=True)

@@ -486,6 +486,7 @@ committed 文件：`vault/.compile-manifest.json`（vault 根）。以 **card sl
               "raw_hashes": {"<raw_path>": "<sha256>"},
               "content_hash": "<sha256-of-card-file>",
               "adapter_version": "<sha256-of-adapter-md>",
+              "protocol_version": "<sha256-of-AGENTS+SCHEMA>",
               "last_session": "<sid>",
               "updated": "YYYY-MM-DD",
               "archived": false,
@@ -500,6 +501,7 @@ committed 文件：`vault/.compile-manifest.json`（vault 根）。以 **card sl
 | `raw_hashes` | 本卡依赖的 raw → sha256 映射；**manual 卡为 `{}`** |
 | `content_hash` | 卡文件本身的 sha256；乐观锁 / 并发检测 |
 | `adapter_version` | `adapters/<type>.md` 内容的 sha256；**仅 `origin=raw` 时记**，复现性追溯 |
+| `protocol_version` | 编译时的协议指纹（`sha256(AGENTS.md+SCHEMA.md)` 内容字节，行尾归一 CRLF→LF）；落后于当前协议 → lint `protocol_stale`（§8.5）列入「待重编清单」 |
 | `last_session` | 最近提交的 session id |
 | `updated` | `YYYY-MM-DD` |
 | `archived` | 是否已归档（软删除）；`false`（默认，活跃）或 `true`（归档，移至 `archive/`） |
@@ -531,6 +533,7 @@ committed 文件：`vault/.compile-manifest.json`（vault 根）。以 **card sl
 - lint 链接图（orphan 入链计数 / broken_link）只扫 `wiki/` 卡 → 归档卡不参与 orphan 判定、入链不计。
 - lint manifest 反向同步检查（`manifest_dangling_entry`）跳过 `archived=true` 条目：归档卡在 `archive/` 不在 `wiki/`，manifest 保留 `archived=true` 条目作软删除标记，非 dangling。
 - lint manifest hash 一致性检查（`manifest_hash_stale`）：卡存在 + manifest 有 `content_hash` 但 ≠ 磁盘卡字节 hash（落盘字节口径，`compute_raw_hash`）。warning。兜底 CRLF 漂移 / 被改未重 commit。（BL-1）
+- lint manifest 协议版本检查（`protocol_stale`）：卡 manifest 条目含 `protocol_version`（= `sha256(AGENTS.md+SCHEMA.md)` 内容字节、行尾归一 CRLF→LF，记录本卡编译时的协议版本）；条目无 `protocol_version` 或 ≠ 当前 `compute_protocol_version()` → 报 `protocol_stale`，列入「待重编清单」。warning。协议（AGENTS/SCHEMA）变更后，旧卡落此清单提示重编（重编 commit 刷新 `protocol_version`、自动掉出清单）。（Phase V）
 - 引用归档卡的活跃卡（`[[archived-slug]]`）由 lint `references_archived` 报告（非 `broken_link`）：`broken_link` 先查 manifest，target 是 `archived=true` 的 slug → 报 `references_archived`。
 
 **manifest 字段**：`archived: bool`（默认 `false`，归档时 `--archive` 写 `true`）；`archived_at: <date>`（归档时写、`--restore` 时清为 `null`）。既有卡条目不含此字段（默认 `false` = 活跃）。

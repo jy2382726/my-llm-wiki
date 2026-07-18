@@ -24,7 +24,7 @@ Phase I（T0–T4 · 手工可用）+ Phase II（T5–T7 · `compile.py`/`lint.p
 
 Phase IV 技术债批次（2026-07-18）**收口**：精选 4 条债——BL-1（`manifest_hash_stale` lint rule，warning，堵 CRLF hash 漂移）+ BL-2（AGENTS §3 钉 `content_hash` 落盘字节口径 + §1③ 交叉引用）+ BL-11（`_derive_raw_hashes` helper，commit/recover 共用）+ BL-13（rename ③ skip old）。pytest 130 passed、真 vault lint 0 stale。lint rule 15→16。详见 [登记册](docs/backlog/future-work-and-tech-debt.md) + [plan](docs/superpowers/plans/2026-07-18-tech-debt-batch.md)。
 
-**Skill / vault 解耦（Phase V · 2026-07-18）已完成**：KB 管理能力（engine + 协议）从 `vault/.scripts/` 搬入产品 repo `.claude/skills/llm-wiki/`（单一 Skill，5 动词入口）；vault 退化为纯内容（raw/wiki/manifest/config），无治理 md（`AGENTS.md` / `CLAUDE.md` / `.scripts/` 全移除）。lint rule 16→17（加 `protocol_stale`）；pytest 140 passed。详见 [重构 spec](docs/superpowers/specs/2026-07-18-skill-vault-decouple-design.md)。
+**Skill / vault 解耦（Phase V · 2026-07-18）已完成**：KB 管理能力（engine + 协议）从 `vault/.scripts/` 搬入产品 repo `.claude/skills/llm-wiki/`（单一 Skill，5 动词入口）；vault 退化为纯内容（raw/wiki/manifest/config），无治理 md（`AGENTS.md` / `CLAUDE.md` / `.scripts/` 全移除）。lint rule 16→17（加 `protocol_stale`）；pytest 142 passed。详见 [重构 spec](docs/superpowers/specs/2026-07-18-skill-vault-decouple-design.md)。
 
 - `vault/` **已完整实施**：`.scripts/compile.py`（plan/commit/sync + archive/restore/rename/recover）+ `.scripts/lint.py`（16 rule）+ `wiki/`（SCHEMA.md + 9 张卡）+ AGENTS.md + `.compile-manifest.json`。
 - `src/` / `tests/` 仍空（Path A，预留 Path B）。

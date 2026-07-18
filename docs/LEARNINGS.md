@@ -16,8 +16,17 @@
 - **现象**：① 搬迁首跑 pytest 大面积红——`setup_seed.py` 与 fixture 全面依赖 `vault/.scripts/`（`adapters/` 目录、`compile.py` 路径、`.session/.staging` 位置），engine 一搬路径全断；② Windows 下删 vault-test 旧 `.git` 目录时，`shutil.rmtree` 因 `.git/objects/*.pack` 只读属性报 `PermissionError`，须 `bash rm -rf` 兜底（future tech debt）。
 - **根因**：① engine 搬出后，路径解析必须分三类——**compile.py 自身靠 cwd（repo 根）**；**protocol 靠 `Path(__file__)` 自定位（cwd 无关）**；**vault 内容靠位置参数 `<vault>`**。混用则 Windows 下 cwd 漂移即崩；② 测试 fixture 里写死的 `.scripts/` 路径（`_staging_hash` 等）与 setup_seed.py 拷贝逻辑要同步改，否则 130 测试因路径找不到而误红；③ `shutil.rmtree` 在 Windows 对只读文件不递归改 writable，是 Python stdlib 老问题。
 - **对策**：① 三类路径解析显式化——`_ENGINE_DIR = Path(__file__).resolve().parent`（cwd 无关）+ vault 内容全部经位置参数；② T9 扩展 `setup_seed.py`：不再拷 `adapters/` 到 vault-test（共用 `protocol/adapters`）+ `config` 从 `templates/` 拷到 vault-test 根 + 瞬态写根 `.session/.staging`；fixture 里所有 `vault/.scripts/` 路径同步改；③ Windows 删 `.git` 用 `bash rm -rf`（Cygwin/MSYS 绕过只读位），记为 future tech debt（自动化 CI 须显式处理）。
-- **证据**：产品 repo T9 `3ac6475`（setup_seed.py 适配 engine 新位置 + backfill protocol_version）；pytest 140 全绿（含 protocol_stale 新分支测试）；T1–T9 commit 链见 [重构 spec](superpowers/specs/2026-07-18-skill-vault-decouple-design.md)。
+- **证据**：产品 repo T9 `3ac6475`（setup_seed.py 适配 engine 新位置 + backfill protocol_version）；pytest 142 全绿（含 protocol_stale 新分支测试）；T1–T9 commit 链见 [重构 spec](superpowers/specs/2026-07-18-skill-vault-decouple-design.md)。
 - **普适教训**：**搬迁工程里路径解析须按「相对什么定位」分类**——本仓库三类（cwd / `__file__` / 位置参数）混用是设计取舍（不同模块需求不同），但每一处的「靠什么定位」必须显式写注释，否则 Windows cwd 漂移即崩。**测试 fixture + seed 脚本对源码路径的依赖是搬迁的隐形债**——源码路径一改，fixture 全红（path-not-found ≠ 真功能坏，是误红），搬迁 plan 必须把 fixture 同步改列成显式 task。延续 L10「跨调用持久的 shell 状态是隐性 bug 源」——cwd 漂移在新架构下被放大（engine 靠 cwd 定位自己，而非像 vault 时代靠相对 vault 根）。
+
+### L18. 协议文件搬家后，文件内的相对链接须跟手改——"内容不变仅搬家"是陷阱
+
+- **阶段/功能**：Phase V · T1（SCHEMA 从 `vault/wiki/` 搬到 `protocol/`，与 AGENTS.md 同目录）+ T10（文档交叉引用更新）。
+- **现象**：final whole-branch review 抓到 `AGENTS.md` 3 处失效相对链接——① L7/L27 `[wiki/SCHEMA.md](wiki/SCHEMA.md)` 指向已不存在的 `vault/wiki/SCHEMA.md`（SCHEMA 已搬 `protocol/SCHEMA.md`，与 AGENTS.md 同目录，相对链接应是 `SCHEMA.md`）；② L28 `[protocol/adapters/](protocol/adapters/)` 从 `protocol/AGENTS.md` 解析得 `protocol/protocol/adapters/`（双 `protocol/`）。Obsidian / Markdown 渲染器 404。
+- **根因**：T1 brief 称「SCHEMA 内容不变仅搬家」，implementer verbatim 照搬内容（链接原样）；但「搬家」改变了文件**相对位置**，相对链接 target 须跟手改。T10 brief 只列「AGENTS.md manifest 描述加 protocol_version 字段」，未列「修 AGENTS.md 内指向 SCHEMA/adapters 的相对链接」。controller（brief 作者）未核对「文件搬家后其内部相对链接是否仍 valid」——L16（brief 文档引用须核对真相源）的变体：L16 是「章节号/路径引用」，本条是「文件内相对链接 target 随文件位置变化」。
+- **对策**：文件搬家 task 的 brief 须把「检查文件内所有相对链接 target，按新位置重算」列为显式 step；controller 审 brief 时 grep 文件内 `](...md)` 类相对链接，逐一核对新位置下是否 valid。
+- **证据**：final whole-branch review I3（AGENTS.md L7/L27/L28）；修复见 Phase V 收尾 commit。
+- **普适教训**：**「文件搬家」≠「内容字节不变」**——相对链接（`[x](path)` / `![[x]]` / `@import`）的 target 相对文件当前位置解析，文件一动位置，所有相对链接 target 语义全变。搬家 task 不能只「mv + 改外部引用」，还须「扫文件内相对链接、按新位置重算」。延续 L16「plan/brief 作者对引用准确性负责」——引用类（章节号/路径/相对链接）错误要么 controller 写时核对真相源，要么 reviewer 给事实 binding 兜底。
 
 ---
 

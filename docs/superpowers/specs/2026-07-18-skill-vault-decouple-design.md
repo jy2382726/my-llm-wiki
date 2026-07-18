@@ -193,7 +193,7 @@ python .claude/skills/llm-wiki/engine/lint.py     <vault_path>
 | §4.3 执行模型 | `python .scripts/compile.py …`（vault 内） | 经 Skill 动词入口；cwd=repo 根；engine 协议路径改 `__file__` 自定位 |
 | §4.4 双 repo | vault repo 含 `.scripts/` | vault repo 纯内容；脚本协议归产品 repo `.claude/skills/` |
 | §6 hash 契约（manifest） | card-slug 主键 + `raw_hashes`/`content_hash`/`adapter_version` 等 | manifest 条目**加 `protocol_version`**（§9.4）；既有字段不变 |
-| §7 lint | 16 rule | **16 → 17**（加 `protocol_stale`，informational） |
+| §7 lint | 16 rule | **16 → 17**（加 `protocol_stale`，warning） |
 | §9 协议可移植性 | `AGENTS.md` 在 vault，agent 进 vault 自动读 | `AGENTS.md` 在 **Skill/protocol/**；agent 经已加载 Skill 取协议。跨 agent 靠 Agent Skills 协议标准（业界已普遍遵守，仅 frontmatter metadata 分叉） |
 | 附录 C7 多 vault 假设 | 「多 vault 时脚本抽到 `src/`」 | **本次正式实施**；落点定为 Skill（非 src/，src/ 留 Path B） |
 | §2.2 非目标 `src/` 正式产品代码 | 保持空 | 仍成立（引擎在 `.claude/skills/`，`src/` 仍空） |
@@ -239,7 +239,7 @@ python .claude/skills/llm-wiki/engine/lint.py     <vault_path>
 - **`protocol_version` = sha256(`protocol/AGENTS.md` + `protocol/SCHEMA.md`)** 联合 hash（combined，不拆 schema/agents——YAGNI；AGENTS-only 微调若噪音大再拆）。
 - **记录时机**：`--commit` 把当前 `protocol_version` 写进每个提交卡的 manifest 条目；manual 卡在 `--sync` 时记。
 - **迁移既有卡**：**backfill 当前** `protocol_version`（避免 day-1 全库泛红；从迁移起对未来变更才有意义）。
-- **lint 新规则 `protocol_stale`**（第 17 条 · warning/informational）：报 `protocol_version` ≠ 当前的卡 = 「待重编清单」。
+- **lint 新规则 `protocol_stale`**（第 17 条 · warning）：报 `protocol_version` ≠ 当前的卡 = 「待重编清单」。
 - **protocol-change runbook**（落 skill `refs/` 或 docs，位置 plan 定）：改协议 → `lint` 出 stale 清单 → 重编（全量或子集）→ 提交卡刷新 `protocol_version`、自动掉出清单。
 
 **注意区分 lint 能/不能给**：lint 给的是「**落后于当前协议的卡**」清单（结构性 + 版本号判定）；SCHEMA 改后它也能顺带报结构不合规（缺字段等）。但「该不该按新 AGENTS 语义重评」仍是判断题——清单告诉你**哪些卡可能过时**，重编后内容变不变由 LLM 决定。
