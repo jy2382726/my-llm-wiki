@@ -1,0 +1,2 @@
+# dev 依赖（仅测试期；runtime 零依赖，Path A 红线）
+pytest
