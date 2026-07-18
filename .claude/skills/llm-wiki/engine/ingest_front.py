@@ -106,7 +106,8 @@ def _markitdown_version(force_refresh: bool = False) -> str:
         return _MD_VERSION_CACHE
     try:
         r = subprocess.run(["markitdown", "--version"], capture_output=True,
-                           encoding="utf-8", errors="replace", timeout=10)
+                           encoding="utf-8", errors="replace", timeout=10,
+                           env={**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"})
         _MD_VERSION_CACHE = (r.stdout or r.stderr).strip() or "unknown"
     except Exception:
         _MD_VERSION_CACHE = "unknown"
