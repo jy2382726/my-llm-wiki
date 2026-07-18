@@ -1,0 +1,162 @@
+# AGENTS.md — 编译器协议真相源
+
+> **权威性**：本文档是 my-llm-wiki 知识库的**编译器协议真相源**——the agent 在 `vault/` 内执行编译 / lint 的工作流以此为准。被任一 agent（Claude Code / Codex / openclaw / VS Code Agent Mode 等）直接读取。
+>
+> **来源**：照 spec v1.6 §4.3（执行模型 + session journal）+ §9（协议可移植 + 去 Claude 化）+ §7 第二层（语义 lint）+ 附录 C1/C2/C3 落盘。spec 是上位契约；本文档**不引入新决策**，仅把 agent 执行约束钉到协议级。凡本文档与 spec 冲突，以 spec 为准。
+>
+> **指针引用**：卡片字段 / 模板 / 枚举 / slug 规则 / manifest 结构 / INDEX 与 log 格式见 [`wiki/SCHEMA.md`](wiki/SCHEMA.md)（T1 已落盘）；本文档**不复制**其内容，按章节引用。
+>
+> **语言**：中文叙述；代码 / 标识符 / 专有名词（slug、frontmatter 字段名 `type`/`confidence`/`hash`/`conflicts`、`.scripts/compile.py` 等）保留英文。
+
+## 0. 去 Claude 化三原则（§9）
+
+写 / 改本协议时遵循，确保协议跨 agent 可移植：
+
+| 原则 | 不要写 | 要写 |
+|------|--------|------|
+| 主语中性 | "Claude Code 会…" | "**the agent** 会…" |
+| 操作通用 | 依赖某 agent 专有工具 / skill | 通用文件读写 + `.scripts/*.py` |
+| 能力分层 | 把 MCP 当必需 | 标为**可选增强**（不依赖） |
+
+## 1. 编译工作流（四段，§4.3）
+
+the agent 在 `vault/` 内接到"编译"指令后，按下列四段顺序执行：
+
+### ① 读 SCHEMA.md + 接 raw + 出清单
+
+- 读 [`wiki/SCHEMA.md`](wiki/SCHEMA.md) 全文（卡片契约 / 模板 / 字段以此为准）。
+- 接 raw 输入：`raw/<type>/<id>.md`（异构来源先按 `.scripts/adapters/<type>.md` 契约转 Markdown，spec §4.3）。
+- 运行 `python .scripts/compile.py --plan`：
+  - 算每 raw 的 `sha256 + adapter_version`（= `adapters/<type>.md` 内容 sha256），与 `.compile-manifest.json` 比对，输出**待编译清单**（SCHEMA §8.3）；
+  - alias 唯一性预检（SCHEMA §4.4）：冲突卡剔除出本次清单、其余照常；
+  - 顺手 `--sync` 把新出现的 wiki 卡注册进 manifest（`origin=manual`）。
+- 清单空 → 无事可做，停止。
+
+### ② 编译单卡（1 主卡 + 关联卡）
+
+- **主卡**：照 SCHEMA §6 对应 type 模板写一张（slug 字符集 / 唯一性见 SCHEMA §4）。
+- **关联卡**：按本文 §2 选卡启发式选 5–15 张，仅做两类更新（追加 `## 相关` 链接行 / 用 `conflicts` 标注直接冲突，SCHEMA §9 / §14）。
+- 写卡目标：`.scripts/.staging/<slug>.md`（**不直接写 `wiki/`**，见 §3）。
+- compile 时按本文 §4 给 `confidence` 赋值。
+
+### ③ 每写 / 改一张卡 append session journal
+
+- 每写 / 改一张卡（含 staging 写入、含 skipped），即向 `.scripts/.session/<sid>.jsonl` append **一行** JSON（spec §4.3 step③）：
+
+  ```json
+  {"card": "<slug>", "action": "created|updated|skipped:conflict",
+   "baseline_content_hash": "<sha256>", "new_content_hash": "<sha256>|null",
+   "raw": "<raw_path>", "tokens": <int>, "model": "<model-name>"}
+  ```
+
+  - `action` 标注本次操作（`created` / `updated` / `skipped:conflict` 等，非穷举）。
+  - `tokens` / `model` 由 the agent 填本次编译实际用量与模型名（`--commit` 从 journal 取值落 log，本文 §5）。
+  - `baseline_content_hash` / `new_content_hash` 计算口径见 §3（基于落盘字节，非 `.encode()`）。
+- session journal 是变更集**唯一来源**（`--commit` 不读 git diff，spec §4.3）。
+
+### ④ 调 compile.py --commit
+
+- 运行 `python .scripts/compile.py --commit <sid>`：
+  - 读 session journal 作变更集；
+  - **提交校验（附录 C2 v1.3）**：逐条重算磁盘卡 content_hash，须 == journal 的 `new_content_hash` **且**文件存在；不一致 → 标 suspect、跳过提交、报告，**不提交损坏卡**；
+  - 校验通过后：staging 卡逐个 `os.replace` 到 `wiki/<type>/<slug>.md`、原子更新 manifest（write-temp + rename）、重组 `INDEX.md`（SCHEMA §11）、追加 `log.md`（SCHEMA §12）、清空 journal；manifest / hash 正本**最后写**。
+- **batch 上限**：单次 `--commit` ≤ `compile_batch_limit`（默认 10，SCHEMA §13）；超限 `--plan` 退出码非零 + 提示分批（不自动切）。session 可跨多个 batch。
+
+## 2. 选卡启发式（附录 C2）
+
+**候选卡**（任一命中即入候选集）：
+
+- 与主卡**共享 ≥1 tag**；
+- **alias 重叠**（大小写不敏感，与解析层一致）；
+- 主卡已对其有**反链**，或它对主卡已有反链；
+- **标题术语重叠**（去停用词后 token 交集 ≥1）。
+
+**选取与更新规则**：
+
+- 从候选集选 **5–15** 张最相关；**硬上限 15**，超出记"更多关系见 `INDEX.md`"。
+- 关联卡更新**仅限**两类（不得改正文 / 其他 frontmatter）：
+  1. 追加 `## 相关` 下的 `[[slug]]` 链接行（不 bump `updated`，SCHEMA §14）；
+  2. 用 `conflicts` 字段（SCHEMA §9）标注与本次新证据**直接冲突**的事实。
+
+## 2.5 编卡写 summary（SCHEMA §5）
+
+每张卡 frontmatter 写 `summary`：一句话（≤60 字）、纯文本**不含 `[[ ]]`**、概括本卡核心。`summary` 是语义摘要**唯一源**——topic 枢纽页（§2.6）成员定位句从它派生，不另写。缺 `summary` 由 lint `missing_frontmatter` 报；含双链由 lint `summary` 报。
+
+## 2.6 topic 卡编制约定（SCHEMA §6.4）
+
+topic 卡是手工/派生卡（无 raw，`origin=manual`），不走 §1 raw→compile，但 agent 编制时须按 SCHEMA §6.4 **三区结构**：
+
+1. **静态成员列表**：全量列出 `tag-of` 命中的卡（按 tag 反查），每条 `[[slug]] — <一句话定位>`（定位句**派生自成员卡 `summary`**，不另写）。
+2. **Dataview 表**：`TABLE title, status, confidence FROM #<tag-of> WHERE file.name != "<本卡 slug>" SORT file.name ASC`。
+3. **核心导读嵌入**：按主题重要性**自选若干张**（非全量，2–4 张），`![[slug]]` 整篇嵌入。
+
+**导读选卡启发式**：① 该主题的 concept 定义卡（必选）；② 奠基/关键 source；③ 直接相关的 comparison / decision。嵌入只服务人类视图——Agent 检索读到 `![[slug]]` 字符串**不展开**，不影响检索链 token。结构完整性（缺区）由 `lint.py:topic_structure` 兜底（§6）。
+
+**前两区机械重生（F4）**：zone ①②由 `compile.py` 机械重生（`--commit` 后自动 + `lint.py --refresh-topics` 手动）——成员按 `tag-of` 反查全库（含子 tag），定位句派生成员卡 `summary`，Dataview 用 `#<tag-of>` + `WHERE file.name != "<本卡 slug>"`。zone ③导读嵌入是 agent 语义选卡，**重生不触碰**——重生只改前两区，③原样保留。agent 编 topic 时写全三区；之后改了成员卡的 tag / summary，下次 `--commit` 或手动 `--refresh-topics` 自动刷前两区。
+
+## 3. staging 写卡 + 写前乐观锁（附录 C2）
+
+- **写卡目标**：`.scripts/.staging/<slug>.md`，**不直接写 `wiki/`**；由 `--commit` 校验后 `os.replace` 落盘。
+- **写前乐观锁**：写卡前重读目标卡（若已存在），算当前 content_hash；若 ≠ manifest 记录的 baseline `content_hash` → 视为被人 / Obsidian 改过：
+  - **放弃该卡**（不重试、不阻塞整批）；
+  - journal 标 `action: skipped:conflict`，`baseline_content_hash` 记当前值、`new_content_hash: null`；
+  - the agent 向用户列冲突清单待裁定。
+- `--commit` 阶段再次重算磁盘 content_hash 校验（双重保险，附录 C2 v1.3）。
+- 崩溃残留（staging 文件 / 非空 journal）由 `compile.py --recover` 清理（§3.5）；`lint.py` 亦报"卡存在但 manifest 无条目"。
+- **content_hash 计算口径**：写前乐观锁的 baseline、journal 的 `baseline_content_hash` / `new_content_hash`，凡算卡的 content_hash，须基于**落盘字节**（磁盘实际字节；Windows CRLF / Unix LF 皆然），**不得**用内存字符串 `.encode()` 再 hash——否则 newline 转换会使 manifest 记录的 hash ≠ 磁盘字节，被 `lint.py` 的 `manifest_hash_stale`（SCHEMA §8.5）报为漂移。实现：Python `pathlib.Path.read_bytes()`（`compile.py` 的 `compute_raw_hash` 即此口径）。
+
+## 3.5 库管理命令（归档 / 恢复 / 改名 / 崩溃恢复 · v1.6）
+
+库管理命令是**运维向操作**（非编译流程），直接操作文件系统 + manifest，**不走 staging/journal/commit**（§3 staging 仅供编译流程）。原子性靠 `_write_manifest`（write-temp+rename）最后写保证。
+
+- **删 raw → 归档（`compile.py --archive [--apply]`）**：lint `raw_lost` 报告 raw 失联的单源卡（`raw_hashes` 所有源失联）；`--archive` dry-run 列候选，`--apply` 移卡 `wiki/<type>/` → `archive/<type>/` + manifest 标 `archived`/`archived_at` + regen INDEX。多文件移动逐个 `os.replace`，任一失败回滚已移文件 + manifest 不写。归档卡移出活跃集（§8.5）。多源卡部分失联只警告、不归档；manual 卡不涉及。
+- **恢复（`compile.py --restore <slug>`）**：`archive/<type>/` → `wiki/<type>/` + 清 `archived`/`archived_at` + regen INDEX。raw 仍缺则保留 `raw_hashes`（lint 重报 `raw_lost` 提醒，不静默降级 manual）。
+- **改名（`compile.py --rename <old> <new>`）**：迁移 manifest 条目（old→new key）+ 全库替换 `[[old]]`→`[[new]]` + 旧 slug 入新卡 `aliases` 兜底。写新卡 → 改引用 → 删旧卡 → manifest 迁移 + regen INDEX + `_write_manifest` 最后写。
+- **崩溃恢复（`compile.py --recover`）**：检测 staging 残留 / 非空 session journal，按磁盘实际状态 + journal 意图收敛 manifest 到与磁盘一致态（已落盘卡前进、未落盘卡回退），清理 staging 残留、清空 journal。幂等（全基于磁盘真值裁决）。
+
+## 4. compile 时 confidence 赋值（附录 C3）
+
+the agent 在 ② 编译主卡时按证据判据赋 `confidence`（SCHEMA §7.2）：
+
+| 证据 | `confidence` |
+|------|--------------|
+| 权威一手 / 学界定论 | `high` |
+| 单一或二手来源 | `medium` |
+| 存疑 / 推测 / 无引用 | `low` |
+
+- source sha256 变化触发 recompile 时**重评** confidence。
+- **非 recompile 触发**的降级：发现撤稿 / 反驳 → the agent（语义 lint 或人工）降级 + 记 `conflicts`（SCHEMA §9）。
+- 防塌缩由 `lint.py` 负责（SCHEMA §7.4：`status=stable` 的卡中 >80% 为 high → 警告）。
+
+## 5. journal → log 承载（附录 C1）
+
+- the agent 编译时**写 session journal**，**不直接写 `log.md`**。
+- journal 字段 `tokens` / `model` 由 the agent 填入；`compile.py --commit` 从 journal 取值，按 SCHEMA §12 格式追加 `log.md`（`{date, sid, raw_path, sha256, card_ids[], tokens, model}`）。
+- `log.md` 超 1000 行由 `compile.py` 自动轮转为 `log-YYYY-MM.md`（SCHEMA §12）。
+
+## 6. 周期性语义 lint（§7 第二层）
+
+`lint.py`（Python 结构层）兜底可机器判别的检查（孤儿 / 断链 / hash 双向同步 / stale 等，清单见 SCHEMA 各节）。以下**语义判断超出 Python 字符串能力，必须由 the agent 周期性跑**：
+
+- **术语归一**：同概念异名是否应坍缩到同一卡 / 入 `aliases`。
+- **tag 合并 / 拆分建议**：近重复 tag 或一个 tag 过宽应拆。
+- **语义近重复**：两张卡讲的是否本质同一概念（非字面重复）。
+- **stale 复查**：`status=stale` 的卡内容是否仍旧 / 已被新卡覆盖。
+
+> **触发周期与阈值随用随定，不写死**（spec §10 末声明，属 AGENTS.md 实施细节，G6）。语义 lint 产出**报告 / 建议**；破坏性自动修需显式开关。
+
+## 7. 约束自检矩阵（C2 / C3 落点 · Gate T2）
+
+| 约束 | spec 来源 | AGENTS.md 落点 | 机器判别要素 |
+|------|-----------|----------------|--------------|
+| **C2-a** 选卡启发式 | 附录 C2 | §2 | 候选=共享 tag / alias / 反链 / 标题术语；选 5–15、硬上限 15 |
+| **C2-b** staging 写卡 | 附录 C2 | §3 | 写 `.scripts/.staging/<slug>.md`，不直接写 `wiki/` |
+| **C2-c** 写前乐观锁 | 附录 C2 | §3 | 写前比对 baseline content_hash，变化→`skipped:conflict`、不重试不阻塞 |
+| **C2-d** 提交校验 | 附录 C2 | §1④ | `--commit` 重算 content_hash == journal、文件存在，不一致跳过 |
+| **C3-a** confidence 赋值 | 附录 C3 | §4 | 证据→high/medium/low 判据表；recompile 重评 |
+| **C3-b** 非 recompile 降级 | 附录 C3 | §4 | 撤稿 / 反驳→降级 + 记 `conflicts` |
+| **C1** journal→log | 附录 C1 | §5 | `tokens`/`model` 写 journal，`--commit` 取值落 log |
+
+---
+
+*文档结束。本文件是 spec v1.6 §4.3 / §9 / §7 第二层 / 附录 C1/C2/C3 的 agent 执行协议；规则变更先改 spec，再同步本文件。*

@@ -1,0 +1,503 @@
+"""test_lint.py — lint.py 结构层单元测试（T5e，brief §7）。
+
+测试经 tests/conftest.py 把 engine 目录入 sys.path，故 `from lint import run_lint` 直 import。
+5 测试（brief §7 verbatim 断言意图）+ 本地 helper（tmp_path 构造缺陷样本 vault）。
+helper 约定同 test_compile.py（本地、非被测接口）。
+"""
+
+import json
+from pathlib import Path
+
+import lint
+from lint import run_lint
+from compile import compute_raw_hash
+
+
+# ============================================================================
+# helper（本地，非被测接口）
+# ============================================================================
+
+_TYPE_DIRS = ("concepts", "entities", "sources", "topics", "comparisons",
+              "howtos", "decisions", "queries")
+
+
+def _setup_lint_vault(root):
+    """建 vault 骨架：wiki/<8 目录>/ + wiki/INDEX.md（空小文件）。返回 root（Path）。"""
+    root = Path(root)
+    for t in _TYPE_DIRS:
+        (root / "wiki" / t).mkdir(parents=True, exist_ok=True)
+    (root / "wiki" / "INDEX.md").write_text("# INDEX\n", encoding="utf-8")
+    return root
+
+
+def _write_card(root, type_dir, slug, frontmatter_text, body="# t\n"):
+    """写一张卡到 wiki/<type_dir>/<slug>.md。frontmatter_text 是 --- 之间的 YAML 字符串；
+    None → 无 frontmatter（纯 body，用于 missing_frontmatter 测试）。"""
+    p = root / "wiki" / type_dir / f"{slug}.md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if frontmatter_text is None:
+        p.write_text(body, encoding="utf-8")
+    else:
+        p.write_text(f"---\n{frontmatter_text}\n---\n{body}", encoding="utf-8")
+    return p
+
+
+def _write_manifest(root, manifest_dict):
+    """写 .compile-manifest.json。"""
+    p = root / ".compile-manifest.json"
+    p.write_text(json.dumps(manifest_dict, ensure_ascii=False, indent=2),
+                 encoding="utf-8")
+    return p
+
+
+# 通用完整 frontmatter 模板（避免每卡重复写 10 字段，lint 不关心具体值）。
+_FM_TEMPLATE = (
+    "id: {slug}\n"
+    "type: {type}\n"
+    "title: {title}\n"
+    "summary: {summary}\n"
+    "aliases: []\n"
+    "tags: [{tags}]\n"
+    "status: {status}\n"
+    "confidence: {confidence}\n"
+    "created: 2026-07-13\n"
+    "updated: {updated}\n"
+    'hash: ""'
+)
+
+
+def _fm(slug, type="concept", tags="domain/x", status="stable",
+        confidence="high", updated="2026-07-13", title=None, summary="测试摘要"):
+    """生成完整通用 frontmatter 文本（含 summary 共 10 必填字段齐）。"""
+    return _FM_TEMPLATE.format(
+        slug=slug, type=type, title=title or slug, tags=tags,
+        status=status, confidence=confidence, updated=updated,
+        summary=summary,
+    )
+
+
+# ============================================================================
+# 测试（brief §7 verbatim 断言）
+# ============================================================================
+
+def test_lint_orphan_brokenlink_missingmeta_tagdup(tmp_path):
+    # 建卡：1 张 concept 孤儿卡（0 入链，非 topic/source）+ 1 张含 [[nonexistent]] 断链 +
+    #       1 张无 frontmatter + 1 张 tags 含 domain/AI 与另一张 domain/ai 近重复
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_card(v, "concepts", "orphan1", _fm("orphan1"), "# orphan1\n正文无出链\n")
+    _write_card(v, "concepts", "withbroken", _fm("withbroken"),
+                "# wb\n链到 [[nonexistent]]\n")
+    _write_card(v, "concepts", "nofm", None, "# 无 frontmatter\n正文\n")  # None → 无 ---
+    # 注意：Windows FS 大小写不敏感，两张 tag-dup 卡须用不同 slug（否则文件名碰撞）。
+    _write_card(v, "concepts", "tagalpha", _fm("tagalpha", tags="domain/AI"), "# a\n")
+    _write_card(v, "concepts", "tagbeta", _fm("tagbeta", tags="domain/ai"), "# b\n")
+    rules = {f["rule"] for f in run_lint(str(tmp_path / "vault"))}
+    assert {"orphan", "broken_link", "missing_frontmatter", "tag_near_dup"} <= rules
+
+
+def test_lint_manifest_bidirectional(tmp_path):
+    # 建卡 + manifest：1 张卡 manifest 无条目（missing_entry）+ manifest 1 条目卡文件不存在（dangling）
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_card(v, "concepts", "present1", _fm("present1"), "# present1\n")
+    _write_manifest(v, {
+        "ghost": {"type": "concept", "origin": "manual", "raw_hashes": {},
+                  "content_hash": "x", "adapter_version": "",
+                  "last_session": "", "updated": "2026-07-13"},
+    })
+    rules = {f["rule"] for f in run_lint(str(tmp_path / "vault"))}
+    assert "manifest_missing_entry" in rules and "manifest_dangling_entry" in rules
+
+
+def test_lint_conflicts_stale_collapse(tmp_path):
+    # 建卡：1 张 conflicts 引用已删卡（dead_link）+ 1 张有 conflicts（unresolved）+
+    #       1 张 updated 很久以前（stale）+ 多张 stable/high 触发 collapse
+    v = _setup_lint_vault(tmp_path / "vault")
+    # conflicts 卡（draft，不进 collapse 分母）：conflicts 引用已删 slug "deleted-card"
+    conflicts_fm = (_fm("cflit", status="draft") +
+                    "\nconflicts:\n  - card: deleted-card\n    claim: \"对立\"")
+    _write_card(v, "concepts", "cflit", conflicts_fm, "# c\n")
+    # stale 卡（draft，updated=2020-01-01 远超 90 天）
+    _write_card(v, "concepts", "stale1",
+                _fm("stale1", status="draft", updated="2020-01-01"), "# stale\n")
+    # 5 张 stable+high 触发 collapse（5/5=100% > 80%）
+    for i in range(5):
+        _write_card(v, "concepts", f"hi{i}",
+                    _fm(f"hi{i}", status="stable", confidence="high"), "# h\n")
+    rules = {f["rule"] for f in run_lint(str(tmp_path / "vault"))}
+    assert {"conflicts_dead_link", "unresolved_conflicts", "stale", "confidence_collapse"} <= rules
+
+
+def test_lint_topic_source_exempt_from_orphan(tmp_path):
+    # 建 topic 卡 + source 卡（均 0 入链）→ 不报 orphan
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_card(v, "topics", "topic1",
+                _fm("topic1", type="topic", tags="domain/x"), "# topic1\n无出链\n")
+    _write_card(v, "sources", "source1",
+                _fm("source1", type="source", tags="domain/x"), "# source1\n无出链\n")
+    findings = run_lint(str(tmp_path / "vault"))
+    assert all(f["rule"] != "orphan" for f in findings)
+
+
+def test_lint_tier1_warn_index_size(tmp_path):
+    # 建 INDEX.md >300 行 → tier1_eval_suggested
+    v = _setup_lint_vault(tmp_path / "vault")
+    idx = v / "wiki" / "INDEX.md"
+    idx.write_text("# INDEX\n" + "\n".join(f"- line {i}" for i in range(305)),
+                   encoding="utf-8")
+    rules = {f["rule"] for f in run_lint(str(tmp_path / "vault"))}
+    assert "tier1_eval_suggested" in rules
+
+
+def test_lint_dataview_block_not_counted_as_inbound(tmp_path):
+    # 卡 C 的 body 含 ```dataview 围栏块，块内有 [[A]]；卡 A 存在，A 无其他入链。
+    # SCHEMA §10.2：Dataview 块不计为静态入链 → A 的入链仍为 0 → 应报 orphan。
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_card(v, "concepts", "A", _fm("A"), "# A\n无入链\n")
+    _write_card(v, "concepts", "C", _fm("C"),
+                "# C\n```dataview\nlist from #domain/x\n[[A]]\n```\n正文不含双链\n")
+    findings = run_lint(str(tmp_path / "vault"))
+    # A 唯一"入链"来自 C 的 dataview 块，不计 → A 仍孤儿
+    assert any(f["rule"] == "orphan" and f["slug"] == "A" for f in findings)
+
+
+def test_lint_broken_link_dataview_block_exempt(tmp_path):
+    # 卡 body 含 ```dataview 围栏块内 [[nonexistent]]（不存在的卡）。
+    # SCHEMA §10.2：Dataview 块排除在静态链接语义外，出/入链对称 → 不报 broken_link。
+    # （与 test_lint_dataview_block_not_counted_as_inbound 的入链豁免对称。）
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_card(v, "concepts", "withdv", _fm("withdv"),
+                "# wb\n```dataview\nlist from #domain/x\n[[nonexistent]]\n```\n正文无双链\n")
+    findings = run_lint(str(tmp_path / "vault"))
+    assert all(not (f["rule"] == "broken_link" and f["slug"] == "withdv")
+               for f in findings)
+
+
+# ============================================================================
+# T5f — CLI main() 路由（brief §6）
+# ----------------------------------------------------------------------------
+# 2 测试：默认 run_lint 报告（rc=0，有 finding 也不阻断）/ --fix 配套延期仅报告（rc=0）。
+# lint 以报告为主，不阻断编译（SCHEMA §7 / AGENTS §6 / I1）。
+# ============================================================================
+
+def test_cli_lint_default_reports(tmp_path, monkeypatch):
+    v = tmp_path / "vault"; _setup_lint_vault(v)
+    monkeypatch.chdir(v)
+    rc = lint.main([])
+    assert rc == 0                            # 报告为主，不阻断（即使有 finding）
+
+
+def test_cli_lint_fix_deferred(tmp_path, monkeypatch):
+    v = tmp_path / "vault"; _setup_lint_vault(v)
+    monkeypatch.chdir(v)
+    rc = lint.main(["--fix"])
+    assert rc == 0                            # --fix 配套延期，仅报告
+
+
+# ============================================================================
+# Minor 清理 B5 — 缺 frontmatter 卡跳过 orphan（missing_frontmatter 已报，不重复）
+# ============================================================================
+
+def test_lint_no_frontmatter_skips_orphan(tmp_path):
+    """B5：缺 frontmatter 的卡只报 missing_frontmatter，不重复报 orphan。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_card(v, "concepts", "nofm", None, "# 无 frontmatter\n正文\n")
+    findings = run_lint(str(tmp_path / "vault"))
+    nofm_rules = {f["rule"] for f in findings if f["slug"] == "nofm"}
+    assert "missing_frontmatter" in nofm_rules
+    assert "orphan" not in nofm_rules  # B5：fm={} 跳过 orphan
+
+
+# ============================================================================
+# Phase III · M1 · F2 — summary 规则（has_wikilink 检测）
+# ============================================================================
+
+def test_lint_summary_wikilink_reported(tmp_path):
+    """summary 含 [[ ]] → 报 summary（warning）。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    fm = _fm("sumbad") + '\nsummary: "见 [[retrieval-augmented-generation]]"'
+    _write_card(v, "concepts", "sumbad", fm, "# s\n")
+    findings = run_lint(str(tmp_path / "vault"))
+    assert any(f["rule"] == "summary" and f["slug"] == "sumbad" for f in findings)
+
+
+def test_lint_summary_clean_not_reported(tmp_path):
+    """summary 纯文本不含双链 → 不报 summary。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    fm = _fm("sumgood") + '\nsummary: 把检索与生成耦合的范式'
+    _write_card(v, "concepts", "sumgood", fm, "# s\n")
+    findings = run_lint(str(tmp_path / "vault"))
+    assert all(f["rule"] != "summary" for f in findings)
+
+
+def test_lint_summary_non_string_no_crash(tmp_path):
+    """#2：summary 非 str（list 异常 frontmatter）→ _check_summary isinstance 守卫跳过，
+    不报 summary、不抛 TypeError（None 缺字段分支由 missing_frontmatter 同路径覆盖）。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    fm = _fm("sumlist") + "\nsummary: [a, b]"   # list 覆盖模板里的 str summary
+    _write_card(v, "concepts", "sumlist", fm, "# s\n")
+    findings = run_lint(str(tmp_path / "vault"))   # 不抛异常即守卫生效
+    assert all(f["rule"] != "summary" for f in findings)
+
+
+# ============================================================================
+# Phase III · M1 · F1 — topic_structure 规则（type=topic 三区完整性）
+# ============================================================================
+
+def _topic_fm(slug="t1", title="T"):
+    """topic 卡完整 frontmatter（含 summary）。"""
+    return (f"id: {slug}\ntype: topic\ntitle: {title}\nsummary: 主题枢纽\n"
+            f"aliases: []\ntags: [domain/ai/rag]\ntag-of: domain/ai/rag\n"
+            f"status: stable\nconfidence: high\ncreated: 2026-07-13\n"
+            f'updated: 2026-07-13\nhash: ""')
+
+
+def _setup_topic_vault(tmp_path):
+    """建 lint vault + 一张 concept 卡 a（供 topic 测试的 [[a]] / ![[a]] 命中，免 broken_link 噪音）。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_card(v, "concepts", "a", _fm("a"), "# a\n")
+    return v
+
+
+def test_topic_structure_missing_dataview(tmp_path):
+    """缺 Dataview 围栏块 → 报 topic_structure。"""
+    v = _setup_topic_vault(tmp_path)
+    body = "# T\n## 静态\n- [[a]]\n## 导读\n![[a]]\n"   # 有静态 [[]] + 嵌入，缺 ```dataview
+    _write_card(v, "topics", "t1", _topic_fm(), body)
+    findings = run_lint(str(tmp_path / "vault"))
+    assert any(f["rule"] == "topic_structure" and f["slug"] == "t1" for f in findings)
+
+
+def test_topic_structure_missing_embed(tmp_path):
+    """缺 ![[ ]] 嵌入 → 报 topic_structure。"""
+    v = _setup_topic_vault(tmp_path)
+    body = "# T\n## 静态\n- [[a]]\n```dataview\nTABLE title FROM #domain/ai/rag\n```\n"  # 缺嵌入
+    _write_card(v, "topics", "t2", _topic_fm("t2"), body)
+    findings = run_lint(str(tmp_path / "vault"))
+    assert any(f["rule"] == "topic_structure" and f["slug"] == "t2" for f in findings)
+
+
+def test_topic_structure_missing_static_link(tmp_path):
+    """缺非围栏区静态 [[ ]] → 报 topic_structure（![[ 不算静态列表链接）。"""
+    v = _setup_topic_vault(tmp_path)
+    body = "# T\n```dataview\nTABLE title FROM #domain/ai/rag\n```\n## 导读\n![[a]]\n"  # 缺静态 [[]]
+    _write_card(v, "topics", "t3", _topic_fm("t3"), body)
+    findings = run_lint(str(tmp_path / "vault"))
+    assert any(f["rule"] == "topic_structure" and f["slug"] == "t3" for f in findings)
+
+
+def test_topic_structure_compliant_not_reported(tmp_path):
+    """三区齐全 → 不报 topic_structure。"""
+    v = _setup_topic_vault(tmp_path)
+    body = ("# T\n## 静态\n- [[a]]\n"
+            "```dataview\nTABLE title FROM #domain/ai/rag\n```\n"
+            "## 导读\n![[a]]\n")
+    _write_card(v, "topics", "t4", _topic_fm("t4"), body)
+    findings = run_lint(str(tmp_path / "vault"))
+    assert all(not (f["rule"] == "topic_structure" and f["slug"] == "t4") for f in findings)
+
+
+# ============================================================================
+# Phase III · M2 · F4 — lint --refresh-topics 手动入口（调 compile 共享函数）
+# ============================================================================
+import hashlib as _hl2
+
+
+def _topic_card_fm(slug="t1", tag_of="domain/x"):
+    """topic 卡完整 frontmatter（含 summary / tag-of）。"""
+    return (f"id: {slug}\ntype: topic\ntitle: {slug.upper()}\nsummary: hub\n"
+            f"aliases: []\ntags: [{tag_of}]\ntag-of: {tag_of}\nstatus: stable\n"
+            f"confidence: high\ncreated: 2026-07-13\nupdated: 2026-07-13\nhash: \"\"")
+
+
+def test_refresh_topics_regens_zone1(tmp_path, monkeypatch):
+    """F4：--refresh-topics 重生 topic 卡 zone①（成员派生 summary）；rc=0。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_card(v, "concepts", "mem1",
+                _fm("mem1", tags="domain/x", summary="M1 摘要"), "# m1\n")
+    topic_body = ('# T1\n\nintro.\n\n## 静态\n- [[stale]] — old\n\n'
+                  '```dataview\nTABLE title FROM #domain/x\nWHERE file.name != "t1"\n```\n\n'
+                  '## 核心导读\n![[mem1]]\n')
+    _write_card(v, "topics", "t1", _topic_card_fm(), topic_body)
+    monkeypatch.chdir(tmp_path / "vault")
+    rc = lint.main(["--refresh-topics"])
+    assert rc == 0
+    after = (v / "wiki" / "topics" / "t1.md").read_text(encoding="utf-8")
+    assert "- [[mem1]] — M1 摘要" in after
+    assert "[[stale]]" not in after
+    assert "![[mem1]]" in after          # zone③ 保留
+
+
+def test_refresh_topics_syncs_manifest(tmp_path, monkeypatch):
+    """F4：--refresh-topics 改动 topic 卡 → manifest content_hash 同步到新磁盘字节。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_card(v, "concepts", "mem1", _fm("mem1", tags="domain/x", summary="M1"), "# m\n")
+    topic_body = ('# T1\n\n## 静态\n- [[stale]] — old\n\n'
+                  '```dataview\nTABLE title FROM #domain/x\nWHERE file.name != "t1"\n```\n\n'
+                  '## 核心导读\n![[mem1]]\n')
+    _write_card(v, "topics", "t1", _topic_card_fm(), topic_body)
+    _write_manifest(v, {
+        "t1": {"type": "topic", "origin": "manual", "raw_hashes": {},
+               "content_hash": "oldhash", "adapter_version": "",
+               "last_session": "", "updated": "2026-07-13"},
+    })
+    monkeypatch.chdir(tmp_path / "vault")
+    lint.main(["--refresh-topics"])
+    import json as _json
+    m = _json.loads((v / ".compile-manifest.json").read_text(encoding="utf-8"))
+    new_disk_hash = _hl2.sha256((v/"wiki"/"topics"/"t1.md").read_bytes()).hexdigest()
+    assert m["t1"]["content_hash"] == new_disk_hash
+    assert m["t1"]["content_hash"] != "oldhash"
+
+
+def test_refresh_topics_no_topics_rc0(tmp_path, monkeypatch):
+    """F4：无 topic 卡 → rc=0，不崩。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_card(v, "concepts", "c1", _fm("c1"), "# c\n")
+    monkeypatch.chdir(tmp_path / "vault")
+    assert lint.main(["--refresh-topics"]) == 0
+
+
+def test_refresh_topics_idempotent_manifest_unchanged(tmp_path, monkeypatch):
+    """F4：二次 --refresh-topics（已 canonical）→ manifest 内容不变。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_card(v, "concepts", "mem1", _fm("mem1", tags="domain/x", summary="M1"), "# m\n")
+    topic_body = ('# T1\n\n## 静态\n- [[mem1]] — M1\n\n'
+                  '```dataview\nTABLE title FROM #domain/x\nWHERE file.name != "t1"\n```\n\n'
+                  '## 核心导读\n![[mem1]]\n')
+    _write_card(v, "topics", "t1", _topic_card_fm(), topic_body)
+    monkeypatch.chdir(tmp_path / "vault")
+    lint.main(["--refresh-topics"])
+    m_after1 = (v / ".compile-manifest.json").read_bytes()
+    lint.main(["--refresh-topics"])
+    assert (v / ".compile-manifest.json").read_bytes() == m_after1
+
+
+# ============================================================================
+# Phase III · M4 · F3 — raw_lost / references_archived / broken_link-vs-archived
+# ============================================================================
+
+def test_lint_raw_lost_all_sources_lost(tmp_path):
+    """F3：单源卡 raw_hashes 所有源失联 → raw_lost（可归档候选）。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_card(v, "concepts", "ghost1", _fm("ghost1"), "# ghost\n")
+    _write_manifest(v, {
+        "ghost1": {"type": "concept", "origin": "raw/web/gone.md",
+                   "raw_hashes": {"raw/web/gone.md": "abc"}, "content_hash": "x",
+                   "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
+    })
+    # raw/web/gone.md 不存在 → 全源失联
+    findings = run_lint(str(v))
+    raw_lost = [f for f in findings if f["rule"] == "raw_lost"]
+    assert len(raw_lost) >= 1
+    assert raw_lost[0]["slug"] == "ghost1"
+
+
+def test_lint_raw_lost_partial_sources_warning(tmp_path):
+    """F3：多源卡部分源失联 → raw_lost（警告，部分失联）。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_card(v, "concepts", "multi", _fm("multi"), "# multi\n")
+    (v / "raw" / "web").mkdir(parents=True, exist_ok=True)
+    (v / "raw" / "web" / "exists.md").write_text("raw\n", encoding="utf-8")
+    _write_manifest(v, {
+        "multi": {"type": "concept", "origin": "raw/web/exists.md",
+                  "raw_hashes": {"raw/web/exists.md": "abc", "raw/web/gone.md": "def"},
+                  "content_hash": "x", "adapter_version": "",
+                  "last_session": "", "updated": "2026-07-13"},
+    })
+    findings = run_lint(str(v))
+    raw_lost = [f for f in findings if f["rule"] == "raw_lost" and f["slug"] == "multi"]
+    assert len(raw_lost) >= 1   # 部分失联也报
+
+
+def test_lint_raw_lost_all_present_no_finding(tmp_path):
+    """F3：单源卡 raw_hashes 所有源存在 → 不报 raw_lost。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_card(v, "concepts", "ok", _fm("ok"), "# ok\n")
+    (v / "raw" / "web").mkdir(parents=True, exist_ok=True)
+    (v / "raw" / "web" / "ok.md").write_text("raw\n", encoding="utf-8")
+    _write_manifest(v, {
+        "ok": {"type": "concept", "origin": "raw/web/ok.md",
+               "raw_hashes": {"raw/web/ok.md": "abc"}, "content_hash": "x",
+               "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
+    })
+    findings = run_lint(str(v))
+    assert not any(f["rule"] == "raw_lost" and f["slug"] == "ok" for f in findings)
+
+
+def test_lint_references_archived(tmp_path):
+    """F3：活跃卡 [[archived-slug]] 指向归档卡 → references_archived（非 broken_link）。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_card(v, "concepts", "active1", _fm("active1"),
+                "# active\n引用 [[archived-card]]\n")
+    _write_manifest(v, {
+        "active1": {"type": "concept", "origin": "manual", "raw_hashes": {},
+                    "content_hash": "x", "adapter_version": "",
+                    "last_session": "", "updated": "2026-07-13"},
+        "archived-card": {"type": "concept", "origin": "raw/web/gone.md",
+                          "raw_hashes": {"raw/web/gone.md": "abc"}, "content_hash": "y",
+                          "adapter_version": "", "last_session": "",
+                          "updated": "2026-07-13", "archived": True, "archived_at": "2026-07-13"},
+    })
+    findings = run_lint(str(v))
+    rules = {f["rule"] for f in findings if f["slug"] == "active1"}
+    assert "references_archived" in rules
+    assert "broken_link" not in rules   # 归档卡不报 broken_link
+    assert not any(f["rule"] == "raw_lost" and f["slug"] == "archived-card"
+                   for f in findings)   # F3：archived 卡即使 raw 全失联也不报 raw_lost
+
+
+def test_lint_archived_card_not_orphan(tmp_path):
+    """F3：归档卡（在 archive/ 不在 wiki/）不被 _iter_wiki_cards 扫到 → 不触发 orphan/missing。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    # archive/ 有一张卡（不在 wiki/，故 _iter_wiki_cards 不扫到）
+    (v / "archive" / "concepts").mkdir(parents=True, exist_ok=True)
+    (v / "archive" / "concepts" / "archived1.md").write_text(
+        f"---\n{_fm('archived1')}\n---\n# archived\n", encoding="utf-8")
+    _write_manifest(v, {
+        "archived1": {"type": "concept", "origin": "manual", "raw_hashes": {},
+                      "content_hash": "x", "adapter_version": "",
+                      "last_session": "", "updated": "2026-07-13",
+                      "archived": True, "archived_at": "2026-07-13"},
+    })
+    findings = run_lint(str(v))
+    # 归档卡不在 wiki/ → 不被扫到 → 不触发 orphan / manifest_missing / manifest_dangling
+    assert not any(f["slug"] == "archived1" and f["rule"] == "orphan" for f in findings)
+    assert not any(f["slug"] == "archived1" and f["rule"] == "manifest_missing_entry" for f in findings)
+    assert not any(f["slug"] == "archived1" and f["rule"] == "manifest_dangling_entry" for f in findings)
+
+
+def test_lint_broken_link_not_archived(tmp_path):
+    """F3：[[nonexistent]] 真·断链（非归档卡）→ 仍报 broken_link（不受 archived 影响）。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_card(v, "concepts", "card1", _fm("card1"),
+                "# c\n链到 [[truly-nonexistent]]\n")
+    _write_manifest(v, {
+        "card1": {"type": "concept", "origin": "manual", "raw_hashes": {},
+                  "content_hash": "x", "adapter_version": "",
+                  "last_session": "", "updated": "2026-07-13"},
+    })
+    findings = run_lint(str(v))
+    rules = {f["rule"] for f in findings if f["slug"] == "card1"}
+    assert "broken_link" in rules
+    assert "references_archived" not in rules
+
+
+# ============================================================================
+# 技术债 BL-1 — manifest_hash_stale（content_hash ≠ 磁盘字节 hash；warning）
+# ============================================================================
+
+def test_manifest_hash_stale(tmp_path):
+    """BL-1：卡存在 + manifest 有条目但 content_hash ≠ 磁盘字节 → 报 manifest_hash_stale
+    （warning）。hash 相等不报；manual 卡（raw_hashes={}）也查。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    p_ok = _write_card(v, "concepts", "ok", _fm("ok"), "# ok\n")
+    p_drift = _write_card(v, "concepts", "drift", _fm("drift"), "# drift\n")
+    _write_manifest(v, {
+        "ok": {"type": "concept", "content_hash": compute_raw_hash(p_ok), "raw_hashes": {}},
+        "drift": {"type": "concept", "content_hash": "0" * 64, "raw_hashes": {}},  # manual 卡，hash 漂移
+    })
+    findings = run_lint(str(v))
+    stale = {f["slug"] for f in findings if f["rule"] == "manifest_hash_stale"}
+    assert stale == {"drift"}                       # drift 报、ok 不报
+    assert all(f["severity"] == "warning"
+               for f in findings if f["rule"] == "manifest_hash_stale")

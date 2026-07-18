@@ -1,0 +1,1724 @@
+"""test_compile.py — compile.py 单元测试（T5a parse_card + T5b --plan/--sync）。
+
+测试经 tests/conftest.py 把 engine 目录入 sys.path，故 `from compile import ...` 直 import。
+- T5a：parse_card 8 个用例（含 1 个真实卡边界用例 colon-in-element）。
+- T5b：--plan 双比对 / alias 前置 / --sync / batch / journal 残留 / build_link_index，共 7 个
+  （brief §7 verbatim 意图，helper 落测试文件顶部）。
+"""
+
+import json
+import os
+from pathlib import Path
+
+import compile
+from compile import (
+    parse_card,
+    compute_raw_hash,
+    compute_adapter_version,
+    load_manifest,
+    build_link_index,
+    sync_manifest,
+    plan_compile,
+    regen_index,
+    commit_session,
+    PROTOCOL_DIR,
+)
+
+
+import datetime as _dt
+import hashlib as _hl
+
+
+def _staging_hash(root, slug):
+    """算 <vault>/.staging/<slug>.md 的真实 sha256（重算校验测试用）。"""
+    return _hl.sha256((root / ".staging" / f"{slug}.md").read_bytes()).hexdigest()
+
+
+def test_parse_card_round_trip(tmp_path):
+    p = tmp_path / "card.md"
+    p.write_text("---\nid: foo\ntype: concept\ntitle: Foo\naliases: [F]\n"
+                 "tags: [domain/x]\nstatus: draft\nconfidence: medium\n"
+                 "created: 2026-07-12\nupdated: 2026-07-12\nhash: abc\n---\n# Foo\nbody\n",
+                 encoding="utf-8")
+    fm, body = parse_card(str(p))
+    assert fm["id"] == "foo" and fm["type"] == "concept"
+    assert fm["tags"] == ["domain/x"] and fm["aliases"] == ["F"]
+    assert body.startswith("# Foo")
+
+
+def test_frontmatter_roundtrip_value_with_internal_quotes():
+    """F9·#5：_scalar_str 转义内部 " 为 ""，_parse_scalar 须还原 → serialize↔parse 对称。
+    值以引号开头（_needs_scalar_quote 触发双引号包裹 + 转义）是唯一咬人分支；
+    _serialize_frontmatter docstring 声明 round-trip == fm，此测钉死该不变量。"""
+    from compile import _serialize_frontmatter, _parse_card_text
+    fm = {"id": "x", "type": "concept", "title": '"quoted"'}
+    text = "---\n" + _serialize_frontmatter(fm) + "\n---\nbody"
+    parsed, _body = _parse_card_text(text)
+    assert parsed["title"] == '"quoted"'   # 转义须还原，不得残留 ""
+
+
+def test_parse_card_conflicts_array(tmp_path):   # 触发 R1 的结构（对象数组）
+    p = tmp_path / "card.md"
+    p.write_text("---\nconflicts:\n  - card: bar\n    claim: \"x\"\n---\nbody\n", encoding="utf-8")
+    fm, _ = parse_card(str(p))
+    assert fm["conflicts"][0]["card"] == "bar"
+    assert fm["conflicts"][0]["claim"] == "x"
+
+
+def test_parse_card_chinese_title_aliases(tmp_path):
+    p = tmp_path / "card.md"
+    p.write_text("---\nid: ctrag\ntype: concept\ntitle: 编译时RAG\naliases: [编译期RAG, 编译时检索]\n"
+                 "tags: [domain/ai/rag]\nstatus: stable\nconfidence: high\n"
+                 "created: 2026-07-12\nupdated: 2026-07-12\nhash: abc\n---\n# 编译时RAG\n正文\n",
+                 encoding="utf-8")
+    fm, body = parse_card(str(p))
+    assert fm["title"] == "编译时RAG"
+    assert fm["aliases"] == ["编译期RAG", "编译时检索"]
+    assert body.startswith("# 编译时RAG")
+
+
+def test_parse_card_block_list(tmp_path):   # 真实 comparison 卡格式
+    p = tmp_path / "card.md"
+    p.write_text("---\nid: ctrag-vs-rrag\ntype: comparison\ntitle: 对比\n"
+                 "aliases:\n  - alpha\n  - 贝塔\n"
+                 "compares:\n  - \"[[some-slug]]\"\n  - plain value\n"
+                 "status: stable\nconfidence: high\ncreated: 2026-07-13\nupdated: 2026-07-13\nhash: \"\"\n---\n# 对比\n",
+                 encoding="utf-8")
+    fm, _ = parse_card(str(p))
+    assert fm["aliases"] == ["alpha", "贝塔"]
+    assert fm["compares"] == ["[[some-slug]]", "plain value"]
+
+
+def test_parse_card_quoted_title_with_colon(tmp_path):   # 真实 source 卡格式
+    p = tmp_path / "card.md"
+    p.write_text('---\ntitle: "Lewis et al. 2020: RAG"\ntype: source\n---\n# T\n',
+                 encoding="utf-8")
+    fm, _ = parse_card(str(p))
+    assert fm["title"] == "Lewis et al. 2020: RAG"
+
+
+def test_parse_card_empty_hash_string(tmp_path):   # 衍生卡 hash:""
+    p = tmp_path / "card.md"
+    p.write_text('---\nid: x\nhash: ""\n---\n# x\n', encoding="utf-8")
+    fm, _ = parse_card(str(p))
+    assert fm["hash"] == ""
+
+
+def test_parse_card_no_frontmatter(tmp_path):   # 缺 frontmatter → ({}, 全文)
+    p = tmp_path / "card.md"
+    p.write_text("# 只是个 markdown\n正文\n", encoding="utf-8")
+    fm, body = parse_card(str(p))
+    assert fm == {}
+    assert "只是个 markdown" in body
+
+
+def test_parse_card_inline_list_with_colon_in_element(tmp_path):
+    """真实 source 卡 aliases：元素含 colon-in-element（arxiv:2005.11401）与括号。
+
+    区分点：colon-SPACE 是 YAML key 标志，colon-no-space（arxiv:xxxx）是标量。
+    """
+    p = tmp_path / "card.md"
+    p.write_text("---\naliases: [Lewis et al. 2020, RAG paper, arxiv:2005.11401, RAG (Lewis 2020)]\n---\n# T\n",
+                 encoding="utf-8")
+    fm, _ = parse_card(str(p))
+    assert fm["aliases"] == ["Lewis et al. 2020", "RAG paper", "arxiv:2005.11401", "RAG (Lewis 2020)"]
+
+
+def test_parse_card_inline_list_with_quoted_elements(tmp_path):
+    """B1：inline list 带引号元素 + A8 含逗号引号元素（quote-aware split）。"""
+    p = tmp_path / "card.md"
+    p.write_text('---\nid: q\ntype: concept\ntitle: Q\naliases: ["[[x]]", domain/y]\n'
+                 'tags: [domain/ai/rag, "literal, comma"]\nstatus: stable\nconfidence: high\n'
+                 'created: 2026-07-13\nupdated: 2026-07-13\nhash: ""\n---\n# Q\n',
+                 encoding="utf-8")
+    fm, _ = parse_card(str(p))
+    assert fm["aliases"] == ["[[x]]", "domain/y"]
+    assert fm["tags"] == ["domain/ai/rag", "literal, comma"]  # A8：含逗号引号元素不被 split 破坏
+
+
+# ============================================================================
+# T5b — --plan 双比对 + alias 前置 + --sync + batch + journal（brief §7）
+# ----------------------------------------------------------------------------
+# helper 约定（brief §7「测试基础设施约定」）：测试本地，落在 test 文件顶部，
+# 用 tmp_path 构造临时 vault。非被测接口。
+# ============================================================================
+
+_TYPE_DIRS = ("concepts", "entities", "sources", "topics", "comparisons",
+              "howtos", "decisions", "queries")
+
+
+def _setup_minimal_vault(root):
+    """建 vault 骨架：wiki/<8 目录>/、raw/{web,paper,code,chat}/、
+    .session/、wiki/INDEX.md（空）、wiki/log.md（空）。返回 root（Path）。
+    注：adapters 现住 Skill protocol/，测试需合成 adapter 时单独建并显式传 adapters_dir。"""
+    root = Path(root)
+    for t in _TYPE_DIRS:
+        (root / "wiki" / t).mkdir(parents=True, exist_ok=True)
+    for t in ("web", "paper", "code", "chat"):
+        (root / "raw" / t).mkdir(parents=True, exist_ok=True)
+    (root / ".session").mkdir(parents=True, exist_ok=True)
+    (root / "wiki" / "INDEX.md").write_text("# INDEX\n", encoding="utf-8")
+    (root / "wiki" / "log.md").write_text("# log\n", encoding="utf-8")
+    return root
+
+
+def _write_card(root, type_dir, slug, frontmatter_text, body="# t\n"):
+    """写一张卡到 wiki/<type_dir>/<slug>.md，frontmatter_text 是 --- 之间的 YAML 字符串。"""
+    p = root / "wiki" / type_dir / f"{slug}.md"
+    p.write_text(f"---\n{frontmatter_text}\n---\n{body}", encoding="utf-8")
+    return p
+
+
+def _write_raw(root, type_dir, name, content="raw content\n"):
+    """写 raw/<type_dir>/<name>.md，返回 (Path, 相对 vault 根路径)。"""
+    p = root / "raw" / type_dir / f"{name}.md"
+    p.write_text(content, encoding="utf-8")
+    rel = str(p.relative_to(root)).replace("\\", "/")
+    return p, rel
+
+
+def _write_manifest(root, manifest_dict):
+    """写 .compile-manifest.json。"""
+    p = root / ".compile-manifest.json"
+    p.write_text(json.dumps(manifest_dict, ensure_ascii=False, indent=2),
+                 encoding="utf-8")
+    return p
+
+
+def test_load_manifest_corrupt_json_returns_empty(tmp_path):
+    """B2：manifest 损坏 JSON → 返回 {}（A9 加 stderr 警告，但不抛）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    (v / ".compile-manifest.json").write_text("{这不是合法 json", encoding="utf-8")
+    assert load_manifest(vault_root=str(v)) == {}
+
+
+def test_compute_adapter_version_missing_file(tmp_path):
+    """B2：adapter 文件缺失 → 返回 ''。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    assert compute_adapter_version(v / "adapters", "nonexistent") == ""
+
+
+def test_unchanged_raw_skipped(tmp_path):
+    # 建卡 foo（origin=raw/web/foo.md, raw_hashes={raw/web/foo.md: <h>}, adapter_version=<av>）
+    # + raw/web/foo.md（内容算 h/av）+ manifest 登记此卡
+    # plan_compile → foo 的 raw 在 skipped，to_compile 为空
+    root = _setup_minimal_vault(tmp_path)
+    # 合成 adapter（adapters 现住 Skill protocol/，测试自建合成目录 + 显式传 adapters_dir）
+    (root / "adapters" / "web.md").parent.mkdir(parents=True, exist_ok=True)
+    (root / "adapters" / "web.md").write_text("adapter v1\n", encoding="utf-8")
+    _, raw_rel = _write_raw(root, "web", "foo", "raw body\n")
+    h = compute_raw_hash(root / raw_rel)
+    av = compute_adapter_version(root / "adapters", "web")
+    _write_card(root, "concepts", "foo",
+                f"id: foo\ntype: concept\naliases: []\nhash: {h}", "# foo\n")
+    _write_manifest(root, {
+        "foo": {"type": "concept", "origin": raw_rel,
+                "raw_hashes": {raw_rel: h}, "content_hash": "x",
+                "adapter_version": av, "last_session": "", "updated": "2026-07-13"},
+    })
+    result = plan_compile(root, adapters_dir=str(root / "adapters"))
+    assert raw_rel in result["skipped"]
+    assert result["to_compile"] == []
+    assert result["alias_conflicts"] == []
+
+
+def test_adapter_version_change_recompiles(tmp_path):
+    # 同上建好未变状态；改写 adapters/web.md（adapter_version 变）
+    # plan_compile → foo 的 raw 进 to_compile
+    root = _setup_minimal_vault(tmp_path)
+    # 合成 adapter（adapters 现住 Skill protocol/，测试自建合成目录 + 显式传 adapters_dir）
+    (root / "adapters" / "web.md").parent.mkdir(parents=True, exist_ok=True)
+    (root / "adapters" / "web.md").write_text("adapter v1\n", encoding="utf-8")
+    _, raw_rel = _write_raw(root, "web", "foo", "raw body\n")
+    h = compute_raw_hash(root / raw_rel)
+    av = compute_adapter_version(root / "adapters", "web")
+    _write_card(root, "concepts", "foo",
+                f"id: foo\ntype: concept\naliases: []\nhash: {h}", "# foo\n")
+    _write_manifest(root, {
+        "foo": {"type": "concept", "origin": raw_rel,
+                "raw_hashes": {raw_rel: h}, "content_hash": "x",
+                "adapter_version": av, "last_session": "", "updated": "2026-07-13"},
+    })
+    # 改写 adapter → adapter_version 变
+    (root / "adapters" / "web.md").write_text("adapter v2 CHANGED\n", encoding="utf-8")
+    result = plan_compile(root, adapters_dir=str(root / "adapters"))
+    assert raw_rel in result["to_compile"]
+    assert result["skipped"] == []
+
+
+def test_alias_conflict_excluded_rest_proceeds(tmp_path):
+    # 两卡同 alias（大小写不敏感，如 "RAG" vs "rag"）+ 一张干净卡
+    # （各有对应 raw + manifest origin=raw）
+    # plan_compile → alias_conflicts 非空；干净卡对应 raw 在 to_compile；冲突卡对应 raw 不在
+    root = _setup_minimal_vault(tmp_path)
+    _, ra = _write_raw(root, "web", "a", "body a\n")
+    _, rb = _write_raw(root, "web", "b", "body b\n")
+    _, rc = _write_raw(root, "web", "c", "body c\n")
+    # a、b 同 alias（大小写不敏感）；c 干净
+    _write_card(root, "concepts", "a",
+                'id: a\ntype: concept\naliases: [RAG]\nhash: ""', "# a\n")
+    _write_card(root, "concepts", "b",
+                'id: b\ntype: concept\naliases: [rag]\nhash: ""', "# b\n")
+    _write_card(root, "concepts", "c",
+                'id: c\ntype: concept\naliases: [clean]\nhash: ""', "# c\n")
+    # manifest origin=raw 但 raw_hashes 故意写错 → 三条 raw 初始均 to_compile
+    _write_manifest(root, {
+        "a": {"type": "concept", "origin": ra, "raw_hashes": {ra: "wrong"},
+              "content_hash": "x", "adapter_version": "", "last_session": "", "updated": ""},
+        "b": {"type": "concept", "origin": rb, "raw_hashes": {rb: "wrong"},
+              "content_hash": "x", "adapter_version": "", "last_session": "", "updated": ""},
+        "c": {"type": "concept", "origin": rc, "raw_hashes": {rc: "wrong"},
+              "content_hash": "x", "adapter_version": "", "last_session": "", "updated": ""},
+    })
+    result = plan_compile(root)
+    # alias 冲突非空，且涉及的两 slug 正是 a、b
+    assert len(result["alias_conflicts"]) >= 1
+    involved = set()
+    for s1, s2 in result["alias_conflicts"]:
+        involved.add(s1)
+        involved.add(s2)
+    assert involved == {"a", "b"}
+    # 干净卡 c 对应 raw 仍在 to_compile
+    assert rc in result["to_compile"]
+    # 冲突卡 a、b 对应 raw 被剔除
+    assert ra not in result["to_compile"]
+    assert rb not in result["to_compile"]
+
+
+def test_sync_registers_manual_card(tmp_path):
+    # 建一张 wiki 卡，无 manifest
+    # sync_manifest → 返回含该 slug；load_manifest → origin=="manual", raw_hashes=={}
+    root = _setup_minimal_vault(tmp_path)
+    _write_card(root, "concepts", "manual1",
+                'id: manual1\ntype: concept\naliases: []\nupdated: 2026-07-13\nhash: ""', "# m\n")
+    new_slugs = sync_manifest(root)
+    assert "manual1" in new_slugs
+    manifest = load_manifest(root)
+    entry = manifest["manual1"]
+    assert entry["origin"] == "manual"
+    assert entry["raw_hashes"] == {}
+
+
+def test_plan_batch_limit_exceeded(tmp_path):
+    # 建 >10 个 raw（每个对应未登记状态）→ plan_compile.batch_limit_exceeded is True
+    root = _setup_minimal_vault(tmp_path)
+    for i in range(11):
+        _write_raw(root, "web", f"r{i:02d}", f"body {i}\n")
+    result = plan_compile(root)
+    assert len(result["to_compile"]) == 11
+    assert result["batch_limit_exceeded"] is True
+
+
+def test_journal_residue_detected(tmp_path):
+    # .session/abc.jsonl 写一行非空 → plan_compile.journal_residue is True
+    # 空目录 / 空 journal → False
+    root = _setup_minimal_vault(tmp_path)
+    # 无 journal → False
+    assert plan_compile(root)["journal_residue"] is False
+    # 空 journal 文件（0 字节）→ False
+    (root / ".session" / "s1.jsonl").write_text("", encoding="utf-8")
+    assert plan_compile(root)["journal_residue"] is False
+    # 非空 journal → True
+    (root / ".session" / "s2.jsonl").write_text('{"card":"x"}\n', encoding="utf-8")
+    assert plan_compile(root)["journal_residue"] is True
+
+
+def test_build_link_index_collects_slugs_and_aliases(tmp_path):
+    # 建几张卡（含 alias）→ build_link_index 返回 slugs 含全部、alias_to_slug 含 alias（lower）
+    root = _setup_minimal_vault(tmp_path)
+    _write_card(root, "concepts", "rag",
+                "id: rag\ntype: concept\naliases: [RAG, RetrievAug]", "# rag\n")
+    _write_card(root, "entities", "karpathy",
+                "id: karpathy\ntype: entity\naliases: [Karpathy]", "# k\n")
+    slugs, alias_to_slug = build_link_index(root)
+    assert "rag" in slugs and "karpathy" in slugs
+    assert alias_to_slug.get("rag") == "rag"
+    assert alias_to_slug.get("retrievaug") == "rag"
+    assert alias_to_slug.get("karpathy") == "karpathy"
+
+
+# ============================================================================
+# T5c — regen_index 机械重组（M6 机械；brief §5）
+# ----------------------------------------------------------------------------
+# 4 测试：human-notes 守护 / 纯文本（不用 [[ ]]）/ type 固定序+slug 排序 / 空组存在。
+# 卡写入 wiki/<复数目录>/<slug>.md（SCHEMA §2 真实目录命名；_write_card 自动建父目录）。
+# ============================================================================
+
+def test_index_regen_preserves_human_notes(tmp_path):
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_card(v, "concepts", "alpha", "id: alpha\ntype: concept\ntitle: Alpha\nstatus: stable\n", "# Alpha\n")
+    _write_card(v, "concepts", "beta",  "id: beta\ntype: concept\ntitle: 贝塔\nstatus: draft\n",  "# 贝塔\n")
+    old = "# INDEX\n<!-- human-notes:start -->\n保留这段\n<!-- human-notes:end -->\n"
+    new = regen_index(str(v), old)
+    assert "保留这段" in new
+    assert "<!-- human-notes:start -->" in new and "<!-- human-notes:end -->" in new
+
+
+def test_index_uses_plain_text_not_wikilinks(tmp_path):
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_card(v, "concepts", "alpha", "id: alpha\ntype: concept\ntitle: Alpha\nstatus: stable\n", "# Alpha\n")
+    new = regen_index(str(v), "")
+    assert "[[" not in new              # C1 / §10.2：INDEX 不用双链
+    assert "alpha" in new and "Alpha" in new
+
+
+def test_index_type_fixed_order_and_slug_sort(tmp_path):
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_card(v, "queries", "zeta", "id: zeta\ntype: query\ntitle: Z\nstatus: stable\n", "# Z\n")
+    _write_card(v, "concepts", "alpha", "id: alpha\ntype: concept\ntitle: A\nstatus: stable\n", "# A\n")
+    new = regen_index(str(v), "")
+    # concept 组在 query 组之前（固定序）
+    assert new.index("## concept") < new.index("## query")
+
+
+def test_index_empty_group_present(tmp_path):
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_card(v, "concepts", "alpha", "id: alpha\ntype: concept\ntitle: A\nstatus: stable\n", "# A\n")
+    new = regen_index(str(v), "")
+    assert "## topic" in new            # 即使无 topic 卡，组标题仍在（固定 8 组）
+
+
+def test_index_regen_includes_summary(tmp_path):
+    """F2：regen_index 每条拼接 summary（有 summary 时追加 — {summary}）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_card(v, "concepts", "alpha",
+                "id: alpha\ntype: concept\ntitle: Alpha\nsummary: 一句话摘要\nstatus: stable\n",
+                "# Alpha\n")
+    new = regen_index(str(v), "")
+    assert "一句话摘要" in new
+    # 格式：- alpha — Alpha (stable) — 一句话摘要
+    assert "- alpha — Alpha (stable) — 一句话摘要" in new
+
+
+def test_index_regen_omits_summary_when_absent(tmp_path):
+    """F2：卡缺 summary 时条目不追加 — 后缀（防御；必填后此分支极少触发）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_card(v, "concepts", "beta",
+                "id: beta\ntype: concept\ntitle: Beta\nstatus: stable\n", "# Beta\n")
+    new = regen_index(str(v), "")
+    assert "- beta — Beta (stable)" in new      # 无 summary 后缀
+    assert "- beta — Beta (stable) —" not in new  # 不留尾随分隔符
+
+
+def test_index_regen_multi_card_mixed_summary(tmp_path):
+    """#3：同组多卡、summary 有无混合 → 各条目拼接互不干扰（现仅单卡覆盖）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_card(v, "concepts", "alpha",
+                "id: alpha\ntype: concept\ntitle: Alpha\nsummary: 有摘要\nstatus: stable\n",
+                "# A\n")
+    _write_card(v, "concepts", "beta",
+                "id: beta\ntype: concept\ntitle: Beta\nstatus: stable\n", "# B\n")  # 无 summary
+    new = regen_index(str(v), "")
+    assert "- alpha — Alpha (stable) — 有摘要" in new
+    assert "- beta — Beta (stable)" in new
+    assert "- beta — Beta (stable) —" not in new   # 无 summary 不留尾随分隔符
+
+
+# ============================================================================
+# T5d — commit_session 原子提交（M5 提交半；brief §8）
+# ----------------------------------------------------------------------------
+# 5 测试：happy path 原子 / 空 journal noop / 同卡取最后 / skipped 排除 /
+# manifest 自洽。helper：_write_journal / _write_staging_card / _journal_line_count。
+# 复用 T5b/T5c 的 _setup_minimal_vault / _write_card。
+# ============================================================================
+def _write_journal(root, sid, card, new_content_hash, tokens=100, model="m",
+                   raw=None, action="created"):
+    """写 .session/<sid>.jsonl 一行（append 模式；多卡调多次）。
+    返回该 jsonl 路径。"""
+    p = root / ".session" / f"{sid}.jsonl"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    entry = {"card": card, "action": action,
+             "baseline_content_hash": "base", "new_content_hash": new_content_hash,
+             "raw": raw, "tokens": tokens, "model": model}
+    with open(p, "a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    return p
+
+
+def _write_staging_card(root, slug, type="concept", title="T", status="stable",
+                        updated="2026-07-13", body="# T\n"):
+    """写 .staging/<slug>.md（含 minimal frontmatter）。"""
+    p = root / ".staging" / f"{slug}.md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fm = (f'id: {slug}\ntype: {type}\ntitle: {title}\nstatus: {status}\n'
+          f'updated: {updated}\nhash: ""')
+    p.write_text(f"---\n{fm}\n---\n{body}", encoding="utf-8")
+    return p
+
+
+def _journal_line_count(root, sid):
+    """返回 .session/<sid>.jsonl 的非空行数（验证清空）。"""
+    p = root / ".session" / f"{sid}.jsonl"
+    if not p.exists():
+        return 0
+    return sum(1 for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip())
+
+
+def test_commit_happy_path_atomic(tmp_path):
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_staging_card(v, "foo")
+    h_foo = _staging_hash(v, "foo")
+    _write_journal(v, sid="s1", card="foo", new_content_hash=h_foo, tokens=1234, model="m")
+    result = commit_session("s1", str(v))
+    assert "foo" in result["committed"]
+    m = load_manifest(vault_root=str(v))
+    assert m["foo"]["content_hash"] == h_foo
+    assert m["foo"]["last_session"] == "s1"
+    # staging 卡已落盘到 wiki/concepts/foo.md
+    assert (v / "wiki" / "concepts" / "foo.md").exists()
+    # INDEX 经 regen_index 重组（含 ## concept 组）
+    idx = (v / "wiki" / "INDEX.md").read_text(encoding="utf-8")
+    assert "## concept" in idx and "foo" in idx
+    # log append（含 sid + tokens）
+    log = (v / "wiki" / "log.md").read_text(encoding="utf-8")
+    assert "s1" in log and "1234" in log
+    # journal 清空
+    assert _journal_line_count(v, "s1") == 0
+
+
+def test_commit_empty_journal_noop(tmp_path):
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    # 记录盘状态（B3：验"盘未动"——early return 不写 manifest/INDEX/log）
+    idx_before = (v / "wiki" / "INDEX.md").read_text(encoding="utf-8")
+    log_before = (v / "wiki" / "log.md").read_text(encoding="utf-8")
+    man_path = v / ".compile-manifest.json"
+    man_before = man_path.read_bytes() if man_path.exists() else b""
+    result = commit_session("nonexistent", str(v))
+    assert result["committed"] == [] and result["skipped"] == [] and result["suspect"] == []
+    # 盘未动（B3）
+    assert (v / "wiki" / "INDEX.md").read_text(encoding="utf-8") == idx_before
+    assert (v / "wiki" / "log.md").read_text(encoding="utf-8") == log_before
+    assert (man_path.read_bytes() if man_path.exists() else b"") == man_before
+
+
+def test_commit_same_card_last_journal_wins(tmp_path):
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_staging_card(v, "foo")
+    h_foo = _staging_hash(v, "foo")
+    _write_journal(v, sid="s2", card="foo", new_content_hash="old", tokens=10, model="m")
+    _write_journal(v, sid="s2", card="foo", new_content_hash=h_foo, tokens=20, model="m")  # 同卡第二条（last wins）
+    commit_session("s2", str(v))
+    m = load_manifest(vault_root=str(v))
+    assert m["foo"]["content_hash"] == h_foo   # I5：取最后一条（== staging 真实 hash）
+
+
+def test_commit_skipped_conflict_excluded(tmp_path):
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_journal(v, sid="s3", card="bar", new_content_hash=None, action="skipped:conflict")
+    _write_staging_card(v, "baz")
+    h_baz = _staging_hash(v, "baz")
+    _write_journal(v, sid="s3", card="baz", new_content_hash=h_baz, action="created")
+    result = commit_session("s3", str(v))
+    assert "baz" in result["committed"] and "bar" in result["skipped"]
+    assert not (v / "wiki" / "concepts" / "bar.md").exists()   # skipped 不落盘
+
+
+def test_commit_manifest_atomic_last_write(tmp_path):
+    # 验证 manifest 最后写（regen/log 在前；本测试主要验 happy path 后 manifest 自洽）
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_staging_card(v, "foo")
+    h_foo = _staging_hash(v, "foo")
+    _write_journal(v, sid="s4", card="foo", new_content_hash=h_foo, tokens=5, model="m")
+    commit_session("s4", str(v))
+    m = load_manifest(vault_root=str(v))
+    assert "foo" in m and m["foo"]["content_hash"] == h_foo
+
+
+def test_commit_plan_roundtrip_skips_unchanged(tmp_path):
+    """Critical #1 防护：commit 写的 adapter_version 用 raw_type（非 card_type），
+    使后续 plan 对未变 raw 正确 skip（M5 跳过契约）。
+
+    修前 manifest 存 adapter_version=""（card_type concept 查不到 adapter 文件）→
+    plan 算实际 av=sha256(adapters/web.md)，"" == av False → 该 raw 总落 to_compile。
+
+    注：adapters 现住 Skill protocol/（commit_session 与 plan_compile 默认都读它）。
+    raw_type=web → 真 web.md adapter 存在 → av != ""；card_type=concept → concept.md
+    不存在。本测试仍能区分 raw_type/card_type 口径。
+    """
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _, raw_rel = _write_raw(v, "web", "foo", "raw body\n")
+    # journal raw=raw/web/foo.md（raw_type=web）；staging 卡 type=concept（≠raw_type）
+    _write_staging_card(v, "foo")
+    h_foo = _staging_hash(v, "foo")
+    _write_journal(v, sid="s1", card="foo", new_content_hash=h_foo, raw=raw_rel)
+    commit_session("s1", str(v))
+
+    m = load_manifest(vault_root=str(v))
+    av_expected = compute_adapter_version(PROTOCOL_DIR / "adapters", "web")
+    assert m["foo"]["adapter_version"] != ""                # Critical #1 修前为 ""
+    assert m["foo"]["adapter_version"] == av_expected       # == adapters/web.md 的 sha256
+
+    # plan：raw/web/foo.md 未变 + adapter_version 未变 → skipped（M5 跳过成立）
+    r = plan_compile(str(v))
+    assert raw_rel in r["skipped"]
+    assert raw_rel not in r["to_compile"]
+
+
+# ============================================================================
+# T5f — CLI main() 路由（brief §6）
+# ----------------------------------------------------------------------------
+# 5 测试：--plan 路由+退出码 / --sync / --commit / 无参用法 / 显式 vault_path。
+# main(argv) 的 argv = list[str]（不含脚本名，sys.argv[1:]）。退出码语义见模块 docstring：
+# 0=成功/无事；1=用法错误/未知/配套延期；2=batch 超限；3=journal 残留。
+# 复用 T5b/T5d helper：_setup_minimal_vault / _write_journal / _write_staging_card。
+# ============================================================================
+
+def test_cli_plan_routes_and_exit_code(tmp_path, monkeypatch):
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    monkeypatch.chdir(v)
+    rc = compile.main(["--plan"])            # 默认 cwd=vault
+    assert rc in (0, 2, 3)                    # 0=无事、2=batch、3=journal
+
+
+def test_cli_sync_routes(tmp_path, monkeypatch):
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    monkeypatch.chdir(v)
+    rc = compile.main(["--sync"])
+    assert rc == 0
+
+
+def test_cli_commit_routes(tmp_path, monkeypatch):
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_staging_card(v, "foo")
+    h_foo = _staging_hash(v, "foo")
+    _write_journal(v, sid="s1", card="foo", new_content_hash=h_foo)
+    monkeypatch.chdir(v)
+    rc = compile.main(["--commit", "s1"])
+    assert rc == 0
+    assert (v / "wiki" / "concepts" / "foo.md").exists()
+
+
+def test_cli_no_args_usage_exit1(tmp_path, monkeypatch):
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    monkeypatch.chdir(v)
+    rc = compile.main([])
+    assert rc == 1
+
+
+def test_cli_explicit_vault_path(tmp_path):
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    rc = compile.main(["--sync", str(v)])     # 显式 vault_path（最后一个非 flag 参数）
+    assert rc == 0
+
+
+# ============================================================================
+# Minor 清理 B4 / B6 — 延期 flag 退出码守护 + batch/journal 优先级固化
+# ============================================================================
+
+def test_cli_rename_nonexistent_exit1(tmp_path, monkeypatch):
+    """F6：--rename 不存在的 slug → rc=1（报错，不崩）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    monkeypatch.chdir(v)
+    assert compile.main(["--rename", "old", "new"]) == 1
+
+
+def test_cli_commit_no_sid_exit1(tmp_path, monkeypatch):
+    """B4：--commit 无 sid → rc=1。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    monkeypatch.chdir(v)
+    assert compile.main(["--commit"]) == 1
+
+
+def test_cli_plan_batch_and_journal_priority(tmp_path, monkeypatch):
+    """B6：batch + journal 同时为真 → batch 优先（rc=2，非 rc=3）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    for i in range(11):  # >10 raw → batch_limit_exceeded
+        _write_raw(v, "web", f"r{i}", f"raw {i}\n")
+    # 非空 journal → journal_residue
+    (v / ".session").mkdir(parents=True, exist_ok=True)
+    (v / ".session" / "residue.jsonl").write_text(
+        '{"card":"x","action":"created","new_content_hash":"h","tokens":1,"model":"m"}\n',
+        encoding="utf-8")
+    monkeypatch.chdir(v)
+    assert compile.main(["--plan"]) == 2  # batch 优先于 journal
+
+
+# ============================================================================
+# Phase III · M3 · F5 — commit_session 重算校验（附录 C2 v1.3 · suspect 真判）
+# ============================================================================
+
+def test_commit_suspect_on_hash_mismatch(tmp_path):
+    """F5：staging 重算 hash != journal new_content_hash → suspect（跳过提交、不落盘）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_journal(v, sid="s1", card="foo", new_content_hash="wronghash")
+    _write_staging_card(v, "foo")
+    result = commit_session("s1", str(v))
+    assert "foo" in result["suspect"]
+    assert "foo" not in result["committed"]
+    assert not (v / "wiki" / "concepts" / "foo.md").exists()   # suspect 不落盘
+    m = load_manifest(vault_root=str(v))
+    assert "foo" not in m                                       # suspect 不进 manifest
+
+
+def test_commit_suspect_on_staging_missing(tmp_path):
+    """F5：journal 有条目但 staging 文件缺失 → suspect（附录 C2 v1.3：文件须存在）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_journal(v, sid="s2", card="foo", new_content_hash="deadbeef")
+    # 不写 staging
+    result = commit_session("s2", str(v))
+    assert "foo" in result["suspect"]
+    assert result["committed"] == []
+
+
+def test_commit_suspect_on_staging_missing_leaves_manifest_unchanged(tmp_path):
+    """#4：staging 缺失→suspect 时 manifest 不更新该卡（已有条目 content_hash 原样保留）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_manifest(v, {"foo": {"type": "concept", "origin": "manual", "raw_hashes": {},
+                                "content_hash": "original-hash", "adapter_version": "",
+                                "last_session": "", "updated": "2026-07-13"}})
+    _write_journal(v, sid="s2", card="foo", new_content_hash="deadbeef")
+    # 不写 staging → suspect
+    commit_session("s2", str(v))
+    m = load_manifest(vault_root=str(v))
+    assert m["foo"]["content_hash"] == "original-hash"   # suspect 不更新 manifest
+
+
+def test_commit_recompute_match_passes(tmp_path):
+    """F5：staging 重算 hash == journal new_content_hash → 正常 committed（不误判 suspect）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_staging_card(v, "foo")
+    _write_journal(v, sid="s3", card="foo", new_content_hash=_staging_hash(v, "foo"))
+    result = commit_session("s3", str(v))
+    assert "foo" in result["committed"]
+    assert result["suspect"] == []
+    assert (v / "wiki" / "concepts" / "foo.md").exists()
+
+
+# ============================================================================
+# Phase III · M3 · F5 — updated bump（SCHEMA §14 · 实质变更才 bump）
+# ============================================================================
+from compile import _has_substantive_change
+
+
+def _write_staging_full(root, slug, fm_text, body="# T\n"):
+    """写完整 frontmatter + body 的 staging 卡（bump 测试用，控制 body 节内容）。"""
+    p = root / ".staging" / f"{slug}.md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(f"---\n{fm_text}\n---\n{body}", encoding="utf-8")
+    return p
+
+
+def _old_card(root, type_dir, slug, fm_text, body="# T\n"):
+    """预写一张旧 wiki 卡（模拟 commit 前已存在的卡，供 bump 比对）。"""
+    p = root / "wiki" / type_dir / f"{slug}.md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(f"---\n{fm_text}\n---\n{body}", encoding="utf-8")
+    return p
+
+
+def test_bump_on_substantive_body_change(tmp_path):
+    """F5：非 ##相关 节正文改 → bump updated=today。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    old_fm = 'id: foo\ntype: concept\ntitle: Foo\nstatus: stable\nupdated: 2026-01-01\nhash: ""'
+    _old_card(v, "concepts", "foo", old_fm, body="# Foo\n## 定义\n旧定义。\n")
+    new_fm = 'id: foo\ntype: concept\ntitle: Foo\nstatus: stable\nupdated: 2026-01-01\nhash: ""'
+    _write_staging_full(v, "foo", new_fm, body="# Foo\n## 定义\n新定义（实质改）。\n")
+    _write_journal(v, sid="sb1", card="foo", new_content_hash=_staging_hash(v, "foo"), action="updated")
+    commit_session("sb1", str(v))
+    today = _dt.date.today().isoformat()
+    m = load_manifest(vault_root=str(v))
+    assert m["foo"]["updated"] == today                       # bump
+    on_disk = (v / "wiki" / "concepts" / "foo.md").read_text(encoding="utf-8")
+    assert f"updated: {today}" in on_disk                     # 卡 frontmatter 也 bump
+
+
+def test_no_bump_on_related_only(tmp_path):
+    """F5：仅 ##相关 节追加链接 → 不 bump（SCHEMA §14）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    old_fm = 'id: foo\ntype: concept\ntitle: Foo\nstatus: stable\nupdated: 2026-01-01\nhash: ""'
+    _old_card(v, "concepts", "foo", old_fm, body="# Foo\n## 定义\n定义。\n## 相关\n- [[a]]\n")
+    new_fm = 'id: foo\ntype: concept\ntitle: Foo\nstatus: stable\nupdated: 2026-01-01\nhash: ""'
+    _write_staging_full(v, "foo", new_fm, body="# Foo\n## 定义\n定义。\n## 相关\n- [[a]]\n- [[b]]\n")
+    _write_journal(v, sid="sb2", card="foo", new_content_hash=_staging_hash(v, "foo"), action="updated")
+    commit_session("sb2", str(v))
+    m = load_manifest(vault_root=str(v))
+    assert m["foo"]["updated"] == "2026-01-01"                # 不 bump
+
+
+def test_no_bump_on_whitespace_only(tmp_path):
+    """F5：仅空白/空行差异 → 不 bump（_normalize_text 归一）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    old_fm = 'id: foo\ntype: concept\ntitle: Foo\nstatus: stable\nupdated: 2026-01-01\nhash: ""'
+    _old_card(v, "concepts", "foo", old_fm, body="# Foo\n## 定义\n定义。\n\n\n")
+    new_fm = 'id: foo\ntype: concept\ntitle: Foo\nstatus: stable\nupdated: 2026-01-01\nhash: ""'
+    _write_staging_full(v, "foo", new_fm, body="# Foo\n## 定义\n  定义。  \n")
+    _write_journal(v, sid="sb3", card="foo", new_content_hash=_staging_hash(v, "foo"), action="updated")
+    commit_session("sb3", str(v))
+    m = load_manifest(vault_root=str(v))
+    assert m["foo"]["updated"] == "2026-01-01"                # 不 bump
+
+
+def test_no_bump_on_created_action(tmp_path):
+    """F5：action=created（无旧卡）→ 不 bump（agent 已设 updated）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_staging_card(v, "foo", updated="2026-01-01")       # default action=created
+    _write_journal(v, sid="sb4", card="foo", new_content_hash=_staging_hash(v, "foo"), action="created")
+    commit_session("sb4", str(v))
+    m = load_manifest(vault_root=str(v))
+    assert m["foo"]["updated"] == "2026-01-01"                # 不 bump
+
+
+def test_bump_on_frontmatter_field_change(tmp_path):
+    """F5：frontmatter 实质字段（非 hash/updated）改 → bump。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    old_fm = 'id: foo\ntype: concept\ntitle: 旧标题\nstatus: stable\nupdated: 2026-01-01\nhash: ""'
+    _old_card(v, "concepts", "foo", old_fm, body="# Foo\n")
+    new_fm = 'id: foo\ntype: concept\ntitle: 新标题\nstatus: stable\nupdated: 2026-01-01\nhash: ""'
+    _write_staging_full(v, "foo", new_fm, body="# Foo\n")
+    _write_journal(v, sid="sb5", card="foo", new_content_hash=_staging_hash(v, "foo"), action="updated")
+    commit_session("sb5", str(v))
+    today = _dt.date.today().isoformat()
+    m = load_manifest(vault_root=str(v))
+    assert m["foo"]["updated"] == today                       # title 改 = 实质 → bump
+
+
+# ============================================================================
+# Phase III · M3 · F5 — log 轮转（SCHEMA §12 · >1000 行归档 log-YYYY-MM.md）
+# ============================================================================
+
+def test_log_rotates_over_1000_lines(tmp_path):
+    """F5：log.md >1000 行 → append session 前归档到 log-YYYY-MM.md，log.md 重置。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    # 预写 1001 行 log
+    (v / "wiki" / "log.md").write_text("\n".join(f"line {i}" for i in range(1001)) + "\n", encoding="utf-8")
+    _write_staging_card(v, "foo")
+    _write_journal(v, sid="sr1", card="foo", new_content_hash=_staging_hash(v, "foo"))
+    commit_session("sr1", str(v))
+    ym = _dt.date.today().strftime("%Y-%m")
+    archive = v / "wiki" / f"log-{ym}.md"
+    assert archive.exists()                          # 归档生成
+    assert "line 0" in archive.read_text(encoding="utf-8")   # 旧内容进归档
+    log_after = (v / "wiki" / "log.md").read_text(encoding="utf-8")
+    assert "line 0" not in log_after                 # log.md 已重置
+    assert "sr1" in log_after                        # 新 session 在重置后的 log.md
+
+
+def test_log_no_rotate_under_threshold(tmp_path):
+    """F5：log.md ≤1000 行 → 不轮转，session 直接 append。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    (v / "wiki" / "log.md").write_text("\n".join(f"line {i}" for i in range(500)) + "\n", encoding="utf-8")
+    _write_staging_card(v, "foo")
+    _write_journal(v, sid="sr2", card="foo", new_content_hash=_staging_hash(v, "foo"))
+    commit_session("sr2", str(v))
+    ym = _dt.date.today().strftime("%Y-%m")
+    assert not (v / "wiki" / f"log-{ym}.md").exists()   # 无归档
+    log_after = (v / "wiki" / "log.md").read_text(encoding="utf-8")
+    assert "line 0" in log_after and "sr2" in log_after  # 原内容 + 新 session 共在
+
+
+def test_log_rotate_appends_to_existing_archive(tmp_path):
+    """F5：archive 已存在 → 同月二次轮转 append（不覆盖预置内容）。
+
+    _rotate_log_if_needed 的 archive append 分支（SCHEMA §12）：log.md >1000 行且
+    当月 archive 已存在 → 把旧 log.md 内容 append 到 archive（rstrip + \\n\\n 分隔），
+    而非覆盖。预置 archive 含 PRESET_ARCHIVE_MARKER，轮转后该标记须仍在 + 旧 log
+    内容也并入；log.md 重置为 header（'# log\\n'）。
+    """
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    # 预写 >1000 行 log（含标记行 line 0，供断言 append 进 archive）
+    (v / "wiki" / "log.md").write_text("\n".join(f"line {i}" for i in range(1001)) + "\n",
+                                       encoding="utf-8")
+    # 预置当月 archive（模拟同月早先已轮转过一次）
+    ym = _dt.date.today().strftime("%Y-%m")
+    archive = v / "wiki" / f"log-{ym}.md"
+    archive.write_text("PRESET_ARCHIVE_MARKER\n", encoding="utf-8")
+    # 直接触发轮转（聚焦 _rotate_log_if_needed 的 append 分支）
+    compile._rotate_log_if_needed(v / "wiki" / "log.md")
+    # ① archive 仍含预置标记（未被覆盖）+ 旧 log.md 内容 append 进来
+    archive_text = archive.read_text(encoding="utf-8")
+    assert "PRESET_ARCHIVE_MARKER" in archive_text
+    assert "line 0" in archive_text
+    # ② log.md 重置为 header
+    assert (v / "wiki" / "log.md").read_text(encoding="utf-8") == "# log\n"
+
+
+# ============================================================================
+# Phase III · M3 · F9 — _serialize_frontmatter（与 parse_card round-trip）
+# ============================================================================
+from compile import _serialize_frontmatter, _parse_card_text
+
+
+def _round_trip(fm, body="# T\n"):
+    """serialize fm → 包围栏 → parse_card → 返回解析后的 fm。"""
+    text = f"---\n{_serialize_frontmatter(fm)}\n---\n{body}"
+    return _parse_card_text(text)[0]
+
+
+def test_serialize_round_trip_scalars(tmp_path):
+    fm = {"id": "foo", "type": "concept", "title": "编译时 RAG",
+          "status": "stable", "created": "2026-07-12", "hash": "abc123"}
+    assert _round_trip(fm) == fm
+
+
+def test_serialize_round_trip_inline_list(tmp_path):
+    fm = {"id": "foo", "aliases": ["Compile-Time RAG", "编译期RAG", "ctrag"],
+          "tags": ["domain/ai/rag", "domain/architecture"]}
+    out = _round_trip(fm)
+    assert out["aliases"] == fm["aliases"]
+    assert out["tags"] == fm["tags"]
+
+
+def test_serialize_round_trip_conflicts_object_array(tmp_path):
+    """对象数组（conflicts）block 序列化 → parse 回 list[dict]。"""
+    fm = {"id": "foo", "conflicts": [
+        {"card": "bar", "claim": "x: y", "source": "raw/web/a.md", "note": "n"}]}
+    out = _round_trip(fm)
+    assert out["conflicts"] == fm["conflicts"]
+
+
+def test_serialize_round_trip_empty_string_and_empty_list(tmp_path):
+    fm = {"id": "foo", "hash": "", "aliases": [], "tags": []}
+    out = _round_trip(fm)
+    assert out["hash"] == ""
+    assert out["aliases"] == []
+    assert out["tags"] == []
+
+
+def test_serialize_quotes_colon_space_value(tmp_path):
+    """含 ': ' 的标量 → 双引号（避免被当 YAML key）。"""
+    fm = {"id": "foo", "title": "Lewis et al. 2020: RAG"}
+    text = _serialize_frontmatter(fm)
+    assert 'title: "Lewis et al. 2020: RAG"' in text
+    assert _round_trip(fm)["title"] == fm["title"]
+
+
+def test_serialize_quotes_wikilink_element(tmp_path):
+    """[[wikilink]] 以 [ 开头 → 引号（避免被当 inline list）。"""
+    fm = {"id": "foo", "aliases": ["[[x]]", "domain/y"]}
+    text = _serialize_frontmatter(fm)
+    assert '"[[x]]"' in text
+    out = _round_trip(fm)
+    assert out["aliases"] == ["[[x]]", "domain/y"]
+
+
+def test_serialize_canonical_field_order(tmp_path):
+    """已知字段按 _FM_FIELD_ORDER 输出（id 在前，conflicts 在后）。"""
+    fm = {"conflicts": [{"card": "b"}], "hash": "", "id": "foo", "type": "concept",
+          "title": "T", "updated": "2026-07-12", "created": "2026-07-12"}
+    text = _serialize_frontmatter(fm)
+    # id 在 type 前，type 在 title 前，...，hash 在 conflicts 前
+    assert text.index("id:") < text.index("type:") < text.index("title:")
+    assert text.index("hash:") < text.index("conflicts:")
+    # created 在 updated 前（canonical 序）
+    assert text.index("created:") < text.index("updated:")
+
+
+# ============================================================================
+# Phase III · M2 · F4 — topic zone 构造纯函数（_build_topic_static_list / _build_topic_dataview）
+# ============================================================================
+from compile import _build_topic_static_list, _build_topic_dataview
+
+
+def test_build_topic_static_list_with_summaries(tmp_path):
+    """F4：zone① 全量成员，每行 [[slug]] — summary。"""
+    members = [("zeta", "Z 摘要"), ("alpha", "A 摘要"), ("mid", "M 摘要")]
+    out = _build_topic_static_list(members)
+    assert out.startswith("## 成员卡（静态列表 · Agent 可读，编译期双写 · 全量）")
+    assert "- [[zeta]] — Z 摘要" in out
+    assert "- [[alpha]] — A 摘要" in out
+
+
+def test_build_topic_static_list_empty_members(tmp_path):
+    """F4：无成员 → 占位行（暂无成员卡）。"""
+    out = _build_topic_static_list([])
+    assert "（暂无成员卡）" in out
+
+
+def test_build_topic_static_list_member_without_summary(tmp_path):
+    """F4：成员缺 summary → 行不追加 — 后缀（防御；M1 后 summary 必填此分支极少）。"""
+    members = [("nosum", "")]
+    out = _build_topic_static_list(members)
+    assert "- [[nosum]]" in out
+    assert "- [[nosum]] —" not in out   # 不留尾随分隔符
+
+
+def test_build_topic_dataview_canonical_format(tmp_path):
+    """F4：zone② = canonical header + TABLE title,status,confidence FROM #tag WHERE!=slug SORT。"""
+    out = _build_topic_dataview("domain-ai-rag", "domain/ai/rag")
+    assert out.startswith("## 成员卡（Dataview 表 · 人类扫全貌，实时刷新）")
+    assert "```dataview" in out and "```" in out
+    assert "TABLE title, status, confidence" in out
+    assert "FROM #domain/ai/rag" in out
+    assert 'WHERE file.name != "domain-ai-rag"' in out
+    assert "SORT file.name ASC" in out
+
+
+# ============================================================================
+# Phase III · M2 · F4 — topic body 重建（_regen_topic_body · 以 Dataview 块为锚点）
+# ============================================================================
+from compile import _regen_topic_body
+
+
+def _topic_body_with(dv_block, static_section="", embed_section="## 核心导读\n\n![[keep-a]]\n"):
+    """组装 topic body 测试骨架：intro + 可选 zone① + zone②(DV) + zone③(embed)。"""
+    intro = "# T\n\nintro para.\n"
+    parts = [intro]
+    if static_section:
+        parts.append(static_section)
+    parts.append("## 成员卡（Dataview 表）\n\n" + dv_block)
+    if embed_section:
+        parts.append(embed_section)
+    return "\n\n".join(parts) + "\n"
+
+
+def test_regen_topic_body_replaces_zone1_and_preserves_zone3(tmp_path):
+    """F4：重生替换 zone①（含旧成员）+ zone②，zone③嵌入原样保留。"""
+    dv = '```dataview\nTABLE title\nFROM #domain/x\nWHERE file.name != "t1"\n```'
+    old_static = "## 静态成员卡\n\n- [[old]] — stale text\n- [[gone]] — removed\n"
+    body = _topic_body_with(dv, static_section=old_static)
+    members = [("alpha", "A 摘要"), ("beta", "B 摘要")]
+    new_body = _regen_topic_body("t1", "domain/x", members, body)
+    assert "- [[alpha]] — A 摘要" in new_body
+    assert "- [[beta]] — B 摘要" in new_body
+    assert "stale text" not in new_body
+    assert "[[gone]]" not in new_body
+    assert "TABLE title, status, confidence" in new_body
+    assert "FROM #domain/x" in new_body
+    assert "## 核心导读" in new_body
+    assert "![[keep-a]]" in new_body
+
+
+def test_regen_topic_body_canonical_zone_headers(tmp_path):
+    """F4：重生后 zone①② header 归一到 SCHEMA §6.4 canonical（即便旧 header 不同名）。"""
+    dv = "```dataview\nTABLE title FROM #domain/x\n```"
+    old_static = "## 静态成员卡（编译期双写，Agent 可读）\n\n- [[a]] — x\n"
+    body = _topic_body_with(dv, static_section=old_static)
+    new_body = _regen_topic_body("t1", "domain/x", [("a", "x")], body)
+    assert "## 成员卡（静态列表 · Agent 可读，编译期双写 · 全量）" in new_body
+    assert "## 成员卡（Dataview 表 · 人类扫全貌，实时刷新）" in new_body
+
+
+def test_regen_topic_body_inserts_zone1_when_missing(tmp_path):
+    """F4：缺 zone①（intro 直接接 DV）→ 重生补 zone①。"""
+    dv = "```dataview\nTABLE title FROM #domain/x\n```"
+    body = _topic_body_with(dv, static_section="")
+    new_body = _regen_topic_body("t1", "domain/x", [("a", "A 摘要")], body)
+    assert "- [[a]] — A 摘要" in new_body
+    assert "## 核心导读" in new_body
+
+
+def test_regen_topic_body_no_dataview_returns_unchanged(tmp_path):
+    """F4：无 Dataview 锚点 → body 原样返回（不重生；lint topic_structure 另报缺区）。"""
+    body = "# T\n\nintro\n\n## 静态\n- [[a]]\n\n## 导读\n![[a]]\n"
+    new_body = _regen_topic_body("t1", "domain/x", [("a", "A")], body)
+    assert new_body == body
+
+
+def test_regen_topic_body_preserves_intro_paragraphs(tmp_path):
+    """F4：intro（# title + 段落，无 ## ）原样保留。"""
+    dv = "```dataview\nTABLE title FROM #domain/x\n```"
+    body = ("# T\n\n这是 intro 第一段。\n\n这是 intro 第二段。\n\n"
+            "## 静态\n- [[a]] — x\n\n## 成员卡（Dataview 表）\n\n" + dv + "\n\n## 导读\n![[a]]\n")
+    new_body = _regen_topic_body("t1", "domain/x", [("a", "x")], body)
+    assert "这是 intro 第一段。" in new_body
+    assert "这是 intro 第二段。" in new_body
+
+
+# ============================================================================
+# Phase III · M2 · F4 — 成员反查 + 共享重生函数（_find_topic_members / _regen_topics_two_zones）
+# ============================================================================
+from compile import _find_topic_members, _regen_topics_two_zones
+
+# _fm helper：brief T5 测试假定存在但 test_compile.py 原无；对齐 test_lint.py 的
+# _FM_TEMPLATE / _fm 签名（同一 frontmatter 模板，避免两测试文件 helper 漂移）。
+_FM_TEMPLATE = (
+    "id: {slug}\n"
+    "type: {type}\n"
+    "title: {title}\n"
+    "summary: {summary}\n"
+    "aliases: []\n"
+    "tags: [{tags}]\n"
+    "status: {status}\n"
+    "confidence: {confidence}\n"
+    "created: 2026-07-13\n"
+    "updated: {updated}\n"
+    'hash: ""'
+)
+
+
+def _fm(slug, type="concept", tags="domain/x", status="stable",
+        confidence="high", updated="2026-07-13", title=None, summary="测试摘要"):
+    """生成完整通用 frontmatter 文本（含 summary 共 10 必填字段齐）。
+    与 test_lint.py._fm 同模板；不生成 type=topic / tag-of 等专属字段（brief §57）。"""
+    return _FM_TEMPLATE.format(
+        slug=slug, type=type, title=title or slug, tags=tags,
+        status=status, confidence=confidence, updated=updated,
+        summary=summary,
+    )
+
+
+def test_find_topic_members_exact_and_subtag(tmp_path):
+    """F4：成员 = tags 含 tag-of 或其子 tag（tag-of/...）；排除 topic 自身。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_card(v, "concepts", "exact", _fm("exact", tags="domain/x"), "# e\n")
+    _write_card(v, "concepts", "sub", _fm("sub", tags="domain/x/sub"), "# s\n")
+    _write_card(v, "concepts", "unrelated", _fm("unrelated", tags="domain/y"), "# u\n")
+    members = _find_topic_members(str(v), "domain/x", exclude_slug="t1")
+    slugs = [s for s, _ in members]
+    assert "exact" in slugs and "sub" in slugs
+    assert "unrelated" not in slugs
+    assert "t1" not in slugs
+
+
+def test_find_topic_members_sorted_by_slug(tmp_path):
+    """F4：成员按 slug 字典序（确定性，与 Dataview SORT 一致）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_card(v, "concepts", "zeta", _fm("zeta", tags="domain/x"), "# z\n")
+    _write_card(v, "concepts", "alpha", _fm("alpha", tags="domain/x"), "# a\n")
+    members = _find_topic_members(str(v), "domain/x", exclude_slug="t1")
+    assert [s for s, _ in members] == ["alpha", "zeta"]
+
+
+def test_find_topic_members_carries_summary(tmp_path):
+    """F4：成员 tuple 含 summary（供 zone① 派生定位句）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_card(v, "concepts", "m1",
+                _fm("m1", tags="domain/x", summary="成员摘要文本"), "# m\n")
+    members = _find_topic_members(str(v), "domain/x", exclude_slug="t1")
+    assert members[0][1] == "成员摘要文本"
+
+
+def test_regen_topics_two_zones_writes_and_returns_hashes(tmp_path):
+    """F4：扫 topic 卡，重生 zone①②，写回磁盘，返回 {slug: new_hash}。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_card(v, "concepts", "mem1",
+                _fm("mem1", tags="domain/x", summary="M1 摘要"), "# m1\n")
+    topic_fm = ('id: t1\ntype: topic\ntitle: T1\nsummary: hub\naliases: []\n'
+                'tags: [domain/x]\ntag-of: domain/x\nstatus: stable\n'
+                'confidence: high\ncreated: 2026-07-13\nupdated: 2026-07-13\nhash: ""')
+    topic_body = ('# T1\n\nintro.\n\n## 静态\n- [[stale]] — old\n\n'
+                  '```dataview\nTABLE title FROM #domain/x\nWHERE file.name != "t1"\n```\n\n'
+                  '## 核心导读\n![[mem1]]\n')
+    _write_card(v, "topics", "t1", topic_fm, topic_body)
+    old_text = (v / "wiki" / "topics" / "t1.md").read_text(encoding="utf-8")
+    changed = _regen_topics_two_zones(str(v))
+    assert "t1" in changed
+    new_text = (v / "wiki" / "topics" / "t1.md").read_text(encoding="utf-8")
+    assert new_text != old_text
+    assert "- [[mem1]] — M1 摘要" in new_text
+    assert "[[stale]]" not in new_text
+    assert "![[mem1]]" in new_text
+    assert changed["t1"] == _hl.sha256((v / "wiki" / "topics" / "t1.md").read_bytes()).hexdigest()
+
+
+def test_regen_topics_two_zones_idempotent(tmp_path):
+    """F4：二次重生无改动（已 canonical）→ 返回空 dict。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_card(v, "concepts", "mem1", _fm("mem1", tags="domain/x", summary="M1"), "# m\n")
+    topic_fm = ('id: t1\ntype: topic\ntitle: T1\nsummary: hub\naliases: []\n'
+                'tags: [domain/x]\ntag-of: domain/x\nstatus: stable\n'
+                'confidence: high\ncreated: 2026-07-13\nupdated: 2026-07-13\nhash: ""')
+    topic_body = ('# T1\n\nintro.\n\n## 成员卡（静态列表 · Agent 可读，编译期双写 · 全量）\n\n'
+                  '- [[mem1]] — M1\n\n'
+                  '```dataview\nTABLE title, status, confidence\nFROM #domain/x\n'
+                  'WHERE file.name != "t1"\nSORT file.name ASC\n```\n\n'
+                  '## 核心导读\n![[mem1]]\n')
+    _write_card(v, "topics", "t1", topic_fm, topic_body)
+    _regen_topics_two_zones(str(v))
+    changed2 = _regen_topics_two_zones(str(v))
+    assert changed2 == {}
+
+
+def test_regen_topics_two_zones_skips_no_tagof(tmp_path):
+    """F4：topic 无 tag-of → 跳过（不重生、不报错）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    topic_fm = ('id: t1\ntype: topic\ntitle: T1\nsummary: hub\naliases: []\n'
+                'tags: [domain/x]\nstatus: stable\nconfidence: high\n'
+                'created: 2026-07-13\nupdated: 2026-07-13\nhash: ""')
+    _write_card(v, "topics", "t1", topic_fm,
+                '# T1\n\n```dataview\nTABLE title FROM #domain/x\n```\n')
+    assert _regen_topics_two_zones(str(v)) == {}
+
+
+def test_regen_topics_two_zones_skips_non_topic_and_no_dir(tmp_path):
+    """F4：非 topic 卡不扫；wiki/topics/ 不存在 → 空（不崩）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_card(v, "concepts", "c1", _fm("c1", tags="domain/x"), "# c\n")
+    assert _regen_topics_two_zones(str(v)) == {}   # 无 topic 卡
+    import shutil
+    shutil.rmtree(v / "wiki" / "topics")
+    assert _regen_topics_two_zones(str(v)) == {}   # 目录不存在
+
+
+def test_regen_topics_two_zones_skips_non_topic_card_in_topics_dir(tmp_path):
+    """#8：topics/ 下混入非 topic 卡（type != topic）→ continue 跳过，不出现在 changed、不崩。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_card(v, "topics", "stray", _fm("stray", type="concept", tags="domain/x"), "# stray\n")
+    assert _regen_topics_two_zones(str(v)) == {}
+
+
+# ============================================================================
+# Phase III · M2 · F4 — commit_session 集成 compile 期入口（--commit 后自动重生 topic）
+# ============================================================================
+
+def test_commit_regens_topic_after_member_committed(tmp_path):
+    """F4：commit 一张成员卡 → topic 卡 zone① 自动重生（含新成员 + 派生 summary）。
+    topic 卡 content_hash 同步进 manifest；updated 不 bump。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_card(v, "concepts", "old-mem",
+                _fm("old-mem", tags="domain/x", summary="老成员摘要"), "# old\n")
+    topic_fm = ('id: t1\ntype: topic\ntitle: T1\nsummary: hub\naliases: []\n'
+                'tags: [domain/x]\ntag-of: domain/x\nstatus: stable\n'
+                'confidence: high\ncreated: 2026-07-13\nupdated: 2026-07-13\nhash: ""')
+    topic_body = ('# T1\n\nintro.\n\n## 静态\n- [[old-mem]] — stale text\n\n'
+                  '```dataview\nTABLE title FROM #domain/x\nWHERE file.name != "t1"\n```\n\n'
+                  '## 核心导读\n![[old-mem]]\n')
+    _write_card(v, "topics", "t1", topic_fm, topic_body)
+    _write_manifest(v, {
+        "old-mem": {"type": "concept", "origin": "manual", "raw_hashes": {},
+                    "content_hash": _hl.sha256((v/"wiki"/"concepts"/"old-mem.md").read_bytes()).hexdigest(),
+                    "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
+        "t1": {"type": "topic", "origin": "manual", "raw_hashes": {},
+               "content_hash": _hl.sha256((v/"wiki"/"topics"/"t1.md").read_bytes()).hexdigest(),
+               "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
+    })
+    new_fm = ('id: member-a\ntype: concept\ntitle: Member A\nsummary: 新成员摘要\n'
+              'aliases: []\ntags: [domain/x]\nstatus: stable\n'
+              'created: 2026-07-13\nupdated: 2026-07-13\nhash: ""')
+    _write_staging_full(v, "member-a", new_fm, body="# Member A\n")
+    _write_journal(v, sid="cm1", card="member-a",
+                   new_content_hash=_staging_hash(v, "member-a"), action="created")
+    commit_session("cm1", str(v))
+    topic_after = (v / "wiki" / "topics" / "t1.md").read_text(encoding="utf-8")
+    assert "- [[old-mem]] — 老成员摘要" in topic_after
+    assert "- [[member-a]] — 新成员摘要" in topic_after
+    assert "stale text" not in topic_after
+    assert "![[old-mem]]" in topic_after
+    m = load_manifest(vault_root=str(v))
+    new_t1_hash = _hl.sha256((v/"wiki"/"topics"/"t1.md").read_bytes()).hexdigest()
+    assert m["t1"]["content_hash"] == new_t1_hash
+    assert m["t1"]["updated"] == "2026-07-13"      # 不 bump
+
+
+def test_commit_no_topics_noop(tmp_path):
+    """F4：vault 无 topic 卡时 commit → 不崩、正常提交。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_staging_card(v, "foo")
+    _write_journal(v, sid="cn1", card="foo", new_content_hash=_staging_hash(v, "foo"))
+    result = commit_session("cn1", str(v))
+    assert "foo" in result["committed"]
+
+
+def test_commit_topic_member_change_reflected(tmp_path):
+    """F4：commit 新增一张 domain/x 成员卡 → topic 静态列表随之含新成员。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    topic_fm = ('id: t1\ntype: topic\ntitle: T1\nsummary: hub\naliases: []\n'
+                'tags: [domain/x]\ntag-of: domain/x\nstatus: stable\n'
+                'confidence: high\ncreated: 2026-07-13\nupdated: 2026-07-13\nhash: ""')
+    topic_body = ('# T1\n\nintro.\n\n## 静态\n（暂无）\n\n'
+                  '```dataview\nTABLE title FROM #domain/x\nWHERE file.name != "t1"\n```\n\n'
+                  '## 核心导读\n![[switcher]]\n')
+    _write_card(v, "topics", "t1", topic_fm, topic_body)
+    _write_manifest(v, {
+        "t1": {"type": "topic", "origin": "manual", "raw_hashes": {},
+               "content_hash": _hl.sha256((v/"wiki"/"topics"/"t1.md").read_bytes()).hexdigest(),
+               "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
+    })
+    new_fm = ('id: switcher\ntype: concept\ntitle: Switcher\nsummary: 切换者\n'
+              'aliases: []\ntags: [domain/x]\nstatus: stable\n'
+              'created: 2026-07-13\nupdated: 2026-07-13\nhash: ""')
+    _write_staging_full(v, "switcher", new_fm, body="# S\n")
+    _write_journal(v, sid="cs1", card="switcher",
+                   new_content_hash=_staging_hash(v, "switcher"), action="created")
+    commit_session("cs1", str(v))
+    topic_after = (v / "wiki" / "topics" / "t1.md").read_text(encoding="utf-8")
+    assert "- [[switcher]] — 切换者" in topic_after
+
+
+# ============================================================================
+# Phase III · M4 · F3 — compile.py --archive / --restore（TDD RED）
+# ============================================================================
+from compile import archive_cards, restore_card
+
+
+def _write_card_with_raw(root, type_dir, slug, raw_type, raw_name,
+                         fm_extra="", body="# t\n"):
+    """建卡 + 对应 raw + manifest 条目（origin=raw, raw_hashes={raw: hash}）。返回 raw_rel。"""
+    _write_card(root, type_dir, slug,
+                f'id: {slug}\ntype: {type_dir[:-1]}\n{fm_extra}hash: ""', body)
+    _, raw_rel = _write_raw(root, raw_type, raw_name, f"raw for {slug}\n")
+    h = compute_raw_hash(root / raw_rel)
+    _write_manifest(root, {
+        slug: {"type": type_dir[:-1], "origin": raw_rel,
+               "raw_hashes": {raw_rel: h}, "content_hash": "x",
+               "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
+    })
+    return raw_rel
+
+
+def test_archive_dry_run_lists_candidates(tmp_path):
+    """F3：--archive（无 --apply）→ 列候选 + 不移文件 + manifest 不改。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    raw_rel = _write_card_with_raw(v, "concepts", "ghost", "web", "ghost-raw")
+    (v / raw_rel).unlink()   # 删 raw → 全源失联
+    result = archive_cards(str(v), apply=False)
+    assert "ghost" in result["candidates"]
+    assert result["archived"] == []
+    # 文件未移
+    assert (v / "wiki" / "concepts" / "ghost.md").exists()
+    assert not (v / "archive" / "concepts" / "ghost.md").exists()
+    # manifest 未改
+    m = load_manifest(vault_root=str(v))
+    assert m["ghost"].get("archived") is not True
+
+
+def test_archive_apply_moves_and_marks_manifest(tmp_path):
+    """F3：--archive --apply → 移卡到 archive/ + manifest 标 archived + INDEX 排除。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    raw_rel = _write_card_with_raw(v, "concepts", "ghost", "web", "ghost-raw")
+    (v / raw_rel).unlink()
+    result = archive_cards(str(v), apply=True)
+    assert "ghost" in result["archived"]
+    # 文件已移
+    assert not (v / "wiki" / "concepts" / "ghost.md").exists()
+    assert (v / "archive" / "concepts" / "ghost.md").exists()
+    # manifest 标 archived
+    m = load_manifest(vault_root=str(v))
+    assert m["ghost"]["archived"] is True
+    assert m["ghost"]["archived_at"] is not None
+    # INDEX 排除归档卡
+    idx = (v / "wiki" / "INDEX.md").read_text(encoding="utf-8")
+    assert "ghost" not in idx
+
+
+def test_restore_moves_back_and_clears_archived(tmp_path):
+    """F3：--restore <slug> → 移回 wiki/ + 清 archived + INDEX 重新包含。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    raw_rel = _write_card_with_raw(v, "concepts", "ghost", "web", "ghost-raw")
+    (v / raw_rel).unlink()
+    archive_cards(str(v), apply=True)
+    # restore
+    result = restore_card(str(v), "ghost")
+    assert "ghost" in result["restored"]
+    assert (v / "wiki" / "concepts" / "ghost.md").exists()
+    assert not (v / "archive" / "concepts" / "ghost.md").exists()
+    m = load_manifest(vault_root=str(v))
+    assert m["ghost"].get("archived") is not True
+    assert m["ghost"].get("archived_at") is None
+    idx = (v / "wiki" / "INDEX.md").read_text(encoding="utf-8")
+    assert "ghost" in idx
+
+
+def test_archive_skips_multi_source_partial_loss(tmp_path):
+    """F3：多源卡部分失联 → 不归档（仅 lint 警告）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _, raw1 = _write_raw(v, "web", "r1", "raw1\n")
+    _, raw2 = _write_raw(v, "web", "r2", "raw2\n")
+    _write_card(v, "concepts", "multi", 'id: multi\ntype: concept\nhash: ""', "# m\n")
+    _write_manifest(v, {
+        "multi": {"type": "concept", "origin": raw1,
+                  "raw_hashes": {raw1: "a", raw2: "b"}, "content_hash": "x",
+                  "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
+    })
+    (v / raw2).unlink()   # 部分失联
+    result = archive_cards(str(v), apply=True)
+    assert "multi" not in result["archived"]
+    assert (v / "wiki" / "concepts" / "multi.md").exists()   # 未移
+
+
+def test_archive_atomic_rollback_on_failure(tmp_path):
+    """F3：--apply 移文件中途失败 → 已移的回滚 + manifest 不写。
+    模拟：第一张卡移成功后第二张卡 src 不存在 → 回滚第一张。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    # 卡 a：有 raw 失联
+    raw_a = _write_card_with_raw(v, "concepts", "a", "web", "ra")
+    (v / raw_a).unlink()
+    # 卡 b：manifest 有条目但 wiki 卡文件不存在（模拟损坏）→ os.replace 失败
+    _, raw_b = _write_raw(v, "web", "rb", "rb\n")
+    (v / raw_b).unlink()
+    _write_manifest(v, {
+        "a": {"type": "concept", "origin": raw_a, "raw_hashes": {raw_a: "a"},
+              "content_hash": "x", "adapter_version": "",
+              "last_session": "", "updated": "2026-07-13"},
+        "b": {"type": "concept", "origin": raw_b, "raw_hashes": {raw_b: "b"},
+              "content_hash": "x", "adapter_version": "",
+              "last_session": "", "updated": "2026-07-13"},
+    })
+    # b 的 wiki 卡不存在 → os.replace 失败 → 回滚 a
+    try:
+        archive_cards(str(v), apply=True)
+    except OSError:
+        pass
+    # a 回滚（仍在 wiki/）
+    assert (v / "wiki" / "concepts" / "a.md").exists()
+    # manifest 未改
+    m = load_manifest(vault_root=str(v))
+    assert m["a"].get("archived") is not True
+
+
+def test_archive_no_candidates_returns_empty(tmp_path):
+    """F3：无可归档卡 → 返回空。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_card(v, "concepts", "ok", 'id: ok\ntype: concept\nhash: ""', "# ok\n")
+    _write_manifest(v, {
+        "ok": {"type": "concept", "origin": "manual", "raw_hashes": {},
+               "content_hash": "x", "adapter_version": "",
+               "last_session": "", "updated": "2026-07-13"},
+    })
+    result = archive_cards(str(v), apply=True)
+    assert result["archived"] == []
+
+
+# ============================================================================
+# Phase III · M4 · F6 — compile.py --rename（TDD）
+# ============================================================================
+from compile import rename_card
+
+
+def test_rename_migrates_manifest_and_replaces_links(tmp_path):
+    """F6：--rename old→new → manifest 迁移 + 全库 [[old]]→[[new]] + 旧 slug 入 aliases。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_card(v, "concepts", "old-slug", _fm("old-slug", title="Old"),
+                "# Old\n正文 [[other]]\n")
+    _write_card(v, "concepts", "referrer", _fm("referrer"),
+                "# R\n引用 [[old-slug]]\n")
+    _write_manifest(v, {
+        "old-slug": {"type": "concept", "origin": "manual", "raw_hashes": {},
+                     "content_hash": _hl.sha256((v/"wiki"/"concepts"/"old-slug.md").read_bytes()).hexdigest(),
+                     "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
+        "referrer": {"type": "concept", "origin": "manual", "raw_hashes": {},
+                     "content_hash": "x", "adapter_version": "",
+                     "last_session": "", "updated": "2026-07-13"},
+    })
+    result = rename_card(str(v), "old-slug", "new-slug")
+    assert "new-slug" in result["renamed"]
+    # 旧卡删除，新卡存在
+    assert not (v / "wiki" / "concepts" / "old-slug.md").exists()
+    assert (v / "wiki" / "concepts" / "new-slug.md").exists()
+    # manifest 迁移
+    m = load_manifest(vault_root=str(v))
+    assert "old-slug" not in m
+    assert "new-slug" in m
+    # 旧 slug 入 aliases
+    new_fm, _ = parse_card(str(v / "wiki" / "concepts" / "new-slug.md"))
+    assert "old-slug" in new_fm.get("aliases", [])
+    # 全库 [[old-slug]] → [[new-slug]]
+    ref_text = (v / "wiki" / "concepts" / "referrer.md").read_text(encoding="utf-8")
+    assert "[[new-slug]]" in ref_text
+    assert "[[old-slug]]" not in ref_text
+
+
+def test_rename_updates_index(tmp_path):
+    """F6：--rename 后 INDEX 含 new-slug、不含 old-slug。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_card(v, "concepts", "old-slug", _fm("old-slug", title="Old Title"), "# O\n")
+    _write_manifest(v, {
+        "old-slug": {"type": "concept", "origin": "manual", "raw_hashes": {},
+                     "content_hash": "x", "adapter_version": "",
+                     "last_session": "", "updated": "2026-07-13"},
+    })
+    rename_card(str(v), "old-slug", "new-slug")
+    idx = (v / "wiki" / "INDEX.md").read_text(encoding="utf-8")
+    assert "new-slug" in idx
+    assert "old-slug" not in idx
+
+
+def test_rename_nonexistent_returns_error(tmp_path):
+    """F6：--rename 不存在的 slug → 报错 rc=1（不崩）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_manifest(v, {})
+    result = rename_card(str(v), "nonexistent", "new")
+    assert result["renamed"] == []
+
+
+def test_rename_new_slug_collision_returns_error(tmp_path):
+    """F6：--rename old→new 但 new 已存在 → 报错（不覆盖）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_card(v, "concepts", "old", _fm("old"), "# o\n")
+    _write_card(v, "concepts", "new", _fm("new"), "# n\n")
+    _write_manifest(v, {
+        "old": {"type": "concept", "origin": "manual", "raw_hashes": {},
+                "content_hash": "x", "adapter_version": "",
+                "last_session": "", "updated": "2026-07-13"},
+        "new": {"type": "concept", "origin": "manual", "raw_hashes": {},
+                "content_hash": "y", "adapter_version": "",
+                "last_session": "", "updated": "2026-07-13"},
+    })
+    result = rename_card(str(v), "old", "new")
+    assert result["renamed"] == []
+    # old 未删
+    assert (v / "wiki" / "concepts" / "old.md").exists()
+
+
+def test_rename_replaces_heading_link(tmp_path):
+    """F6：rename 替换 [[old#heading]] → [[new#heading]]（块引用双链，M4 review Y1）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_card(v, "concepts", "old-slug", _fm("old-slug", title="Old"), "# Old\n")
+    _write_card(v, "concepts", "referrer", _fm("referrer"),
+                "# R\n引用 [[old-slug#section]]\n")
+    _write_manifest(v, {
+        "old-slug": {"type": "concept", "origin": "manual", "raw_hashes": {},
+                     "content_hash": "x", "adapter_version": "",
+                     "last_session": "", "updated": "2026-07-13"},
+        "referrer": {"type": "concept", "origin": "manual", "raw_hashes": {},
+                     "content_hash": "y", "adapter_version": "",
+                     "last_session": "", "updated": "2026-07-13"},
+    })
+    rename_card(str(v), "old-slug", "new-slug")
+    ref_text = (v / "wiki" / "concepts" / "referrer.md").read_text(encoding="utf-8")
+    assert "[[new-slug#section]]" in ref_text
+    assert "[[old-slug#section]]" not in ref_text
+
+
+# ============================================================================
+# Phase III · M4 · F7 — compile.py --recover 崩溃恢复（TDD · 方案三 journal 反演）
+# ============================================================================
+from compile import recover
+
+
+def test_recover_window_a_staging_residue_journal_nonempty(tmp_path):
+    """F7 窗口 A：staging 残留 + journal 非空 + wiki 卡=baseline → MAINTAIN + 删 staging + 清 journal。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    # wiki 有一张卡（baseline hash）
+    _write_card(v, "concepts", "foo",
+                'id: foo\ntype: concept\nupdated: 2026-07-13\nhash: ""', "# foo\n")
+    foo_disk_hash = _hl.sha256((v/"wiki"/"concepts"/"foo.md").read_bytes()).hexdigest()
+    _write_manifest(v, {
+        "foo": {"type": "concept", "origin": "manual", "raw_hashes": {},
+                "content_hash": foo_disk_hash, "adapter_version": "",
+                "last_session": "", "updated": "2026-07-13"},
+    })
+    # staging 残留（未落盘）+ journal 非空
+    _write_staging_card(v, "foo")
+    staging_h = _staging_hash(v, "foo")
+    _write_journal(v, sid="crash1", card="foo", new_content_hash=staging_h,
+                   action="updated")
+    result = recover(str(v))
+    # wiki 卡未变（baseline）
+    assert _hl.sha256((v/"wiki"/"concepts"/"foo.md").read_bytes()).hexdigest() == foo_disk_hash
+    # staging 删除
+    assert not (v / ".staging" / "foo.md").exists()
+    # journal 清空
+    assert _journal_line_count(v, "crash1") == 0
+    # manifest 保 baseline
+    m = load_manifest(vault_root=str(v))
+    assert m["foo"]["content_hash"] == foo_disk_hash
+
+
+def test_recover_window_b_partial_replace_manifest_converges(tmp_path):
+    """F7 窗口 B：部分卡已 os.replace 到 wiki（new hash），manifest 仍旧 → FORWARD 已落盘卡。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    # wiki 卡 = new hash（已被 os.replace 覆盖）
+    new_fm = 'id: foo\ntype: concept\ntitle: New\nupdated: 2026-07-13\nhash: ""'
+    _write_card(v, "concepts", "foo", new_fm, "# foo new\n")
+    new_disk_hash = _hl.sha256((v/"wiki"/"concepts"/"foo.md").read_bytes()).hexdigest()
+    # manifest 仍记旧 hash（baseline）
+    _write_manifest(v, {
+        "foo": {"type": "concept", "origin": "manual", "raw_hashes": {},
+                "content_hash": "old_baseline_hash", "adapter_version": "",
+                "last_session": "", "updated": "2026-07-13"},
+    })
+    # journal 记 new_content_hash（= staging 的 hash，staging 已被 os.replace 走 → 不在）
+    _write_journal(v, sid="crash2", card="foo", new_content_hash=new_disk_hash,
+                   action="updated")
+    result = recover(str(v))
+    # manifest 收敛到磁盘 hash
+    m = load_manifest(vault_root=str(v))
+    assert m["foo"]["content_hash"] == new_disk_hash
+    # journal 清空
+    assert _journal_line_count(v, "crash2") == 0
+
+
+def test_recover_window_c_manifest_already_converged(tmp_path):
+    """F7 窗口 C：manifest 已新（=磁盘）+ journal 未清 → 幂等（再写一遍 + 清 journal）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_card(v, "concepts", "foo",
+                'id: foo\ntype: concept\nupdated: 2026-07-13\nhash: ""', "# foo\n")
+    disk_hash = _hl.sha256((v/"wiki"/"concepts"/"foo.md").read_bytes()).hexdigest()
+    _write_manifest(v, {
+        "foo": {"type": "concept", "origin": "manual", "raw_hashes": {},
+                "content_hash": disk_hash, "adapter_version": "",
+                "last_session": "", "updated": "2026-07-13"},
+    })
+    _write_journal(v, sid="crash3", card="foo", new_content_hash=disk_hash,
+                   action="updated")
+    result = recover(str(v))
+    m = load_manifest(vault_root=str(v))
+    assert m["foo"]["content_hash"] == disk_hash   # 幂等
+    assert _journal_line_count(v, "crash3") == 0
+
+
+def test_recover_created_card_not_landed_rollback(tmp_path):
+    """F7：created 卡未落盘（staging 在、wiki 无、manifest 无）→ ROLLBACK（删 staging）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_staging_card(v, "newcard")
+    staging_h = _staging_hash(v, "newcard")
+    _write_journal(v, sid="crash4", card="newcard", new_content_hash=staging_h,
+                   action="created")
+    # manifest 无 newcard 条目
+    _write_manifest(v, {})
+    result = recover(str(v))
+    # staging 删除
+    assert not (v / ".staging" / "newcard.md").exists()
+    # wiki 无 newcard
+    assert not (v / "wiki" / "concepts" / "newcard.md").exists()
+    # manifest 不建条目
+    m = load_manifest(vault_root=str(v))
+    assert "newcard" not in m
+    assert _journal_line_count(v, "crash4") == 0
+
+
+def test_recover_idempotent(tmp_path):
+    """F7 幂等：recover 后再 recover → 结果一致（无 suspect、无变化）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_card(v, "concepts", "foo",
+                'id: foo\ntype: concept\nupdated: 2026-07-13\nhash: ""', "# foo\n")
+    disk_hash = _hl.sha256((v/"wiki"/"concepts"/"foo.md").read_bytes()).hexdigest()
+    _write_manifest(v, {
+        "foo": {"type": "concept", "origin": "manual", "raw_hashes": {},
+                "content_hash": "old", "adapter_version": "",
+                "last_session": "", "updated": "2026-07-13"},
+    })
+    _write_journal(v, sid="crash5", card="foo", new_content_hash=disk_hash,
+                   action="updated")
+    recover(str(v))
+    # 二次 recover（journal 已清 → 无事）
+    result2 = recover(str(v))
+    assert result2["recovered"] == []
+    assert result2["suspect"] == []
+    m = load_manifest(vault_root=str(v))
+    assert m["foo"]["content_hash"] == disk_hash   # 仍一致
+
+
+def test_recover_created_no_suspect_when_staging_cleaned(tmp_path):
+    """F7 幂等修正：created 卡 staging 已被上次 recover 删 + journal 未清 → 重跑不报 SUSPECT。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    # 模拟首次 recover 删了 created staging 后崩在清 journal 前：staging 无、wiki 无、manifest 无、journal 还在
+    _write_journal(v, sid="crash6", card="ghost", new_content_hash="abc",
+                   action="created")
+    _write_manifest(v, {})
+    result = recover(str(v))
+    assert result["suspect"] == []           # created 不在磁盘 = ROLLBACK，不误报 SUSPECT
+    m = load_manifest(vault_root=str(v))
+    assert "ghost" not in m                  # manifest 不建条目
+    assert _journal_line_count(v, "crash6") == 0
+
+
+def test_recover_updated_rescue_from_staging(tmp_path):
+    """F7 选项 A：updated 卡旧版被外部删 + staging 新版在 → RECOVER 落盘救数据 + manifest=new。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_staging_card(v, "foo")            # staging 新版（updated 的 agent 重写产物）
+    staging_h = _staging_hash(v, "foo")
+    _write_manifest(v, {                      # wiki 无 foo.md（旧卡被外部删）+ manifest 记 baseline
+        "foo": {"type": "concept", "origin": "manual", "raw_hashes": {},
+                "content_hash": "old_baseline", "adapter_version": "",
+                "last_session": "", "updated": "2026-07-13"},
+    })
+    _write_journal(v, sid="crash7", card="foo", new_content_hash=staging_h,
+                   action="updated")
+    result = recover(str(v))
+    # 救数据：staging 落盘到 wiki
+    assert (v / "wiki" / "concepts" / "foo.md").exists()
+    assert _hl.sha256((v/"wiki"/"concepts"/"foo.md").read_bytes()).hexdigest() == staging_h
+    m = load_manifest(vault_root=str(v))
+    assert m["foo"]["content_hash"] == staging_h   # manifest 收敛到 new（=磁盘）
+    assert not (v / ".staging" / "foo.md").exists()
+    assert _journal_line_count(v, "crash7") == 0
+
+
+def test_recover_no_residue_noop(tmp_path):
+    """F7：无 journal 残留 + 无 staging → 无事（rc=0）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    result = recover(str(v))
+    assert result["recovered"] == []
+    assert result["suspect"] == []
+
+
+def test_cli_recover_routes(tmp_path, monkeypatch):
+    """F7：--recover 路由 → rc=0（无残留时）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    monkeypatch.chdir(v)
+    assert compile.main(["--recover"]) == 0
+
+
+def test_rename_replaces_links_and_skips_old(tmp_path):
+    """BL-13：rename 端到端——old 卡含 [[old]] 自引用 + 他卡引用 [[old]]，改名后：
+    new 卡 body 自引用替换为 [[new]]、aliases 含 old、他卡引用替换、old 卡删除、manifest 迁移。
+    锁 rename 功能防回归（BL-13 skip 无独立可观测行为，此测验证整体正确性）。"""
+    v = tmp_path / "vault"
+    (v / "wiki" / "concepts").mkdir(parents=True)
+    # old 卡：body 含 [[old]] 自引用
+    old = v / "wiki" / "concepts" / "old.md"
+    old.write_text("---\nid: old\ntype: concept\ntitle: Old\naliases: []\n"
+                   "tags: [domain/x]\nstatus: stable\nconfidence: high\n"
+                   "created: 2026-07-18\nupdated: 2026-07-18\nhash: \"\"\n---\n"
+                   "# Old\n自引用 [[old]]\n", encoding="utf-8")
+    # 他卡引用 [[old]]
+    other = v / "wiki" / "concepts" / "other.md"
+    other.write_text("---\nid: other\ntype: concept\ntitle: Other\naliases: []\n"
+                     "tags: [domain/x]\nstatus: stable\nconfidence: high\n"
+                     "created: 2026-07-18\nupdated: 2026-07-18\nhash: \"\"\n---\n"
+                     "# Other\n引用 [[old]] 和 [[old|显示]]\n", encoding="utf-8")
+    (v / "wiki" / "INDEX.md").write_text("# INDEX\n", encoding="utf-8")
+    # manifest 注册 old
+    (v / ".compile-manifest.json").write_text(
+        json.dumps({"old": {"type": "concept", "content_hash":
+            _hl.sha256(old.read_bytes()).hexdigest()}}), encoding="utf-8")
+
+    result = compile.rename_card(str(v), "old", "new")
+
+    assert result == {"renamed": ["new"]}
+    new = v / "wiki" / "concepts" / "new.md"
+    assert new.exists() and not old.exists()              # 新建 + 旧删
+    new_text = new.read_text(encoding="utf-8")
+    assert "[[new]]" in new_text and "[[old]]" not in new_text   # 自引用替换
+    assert "old" in compile.parse_card(str(new))[0]["aliases"]   # 旧 slug 入 aliases
+    other_text = other.read_text(encoding="utf-8")
+    assert "[[new]]" in other_text and "[[new|显示]]" in other_text  # 他卡引用替换（保留 display）
+    assert "[[old]]" not in other_text
+    man = compile.load_manifest(vault_root=str(v))
+    assert "new" in man and "old" not in man             # manifest 迁移
+
+
+def test_recover_registers_raw_hashes(tmp_path):
+    """BL-11：recover created 注册块须推导 raw_hashes（与 commit_session 同口径），
+    不再恒 {}。raw 存在 → {规范路径: hash}；raw 缺 → {}。"""
+    v = tmp_path / "vault"
+    (v / "wiki" / "concepts").mkdir(parents=True)
+    (v / ".session").mkdir(parents=True)
+    (v / "wiki" / "INDEX.md").write_text("# INDEX\n", encoding="utf-8")
+
+    # raw 文件存在
+    raw_rel = "raw/web/r1.md"
+    raw_path = v / raw_rel.replace("/", os.sep)
+    raw_path.parent.mkdir(parents=True, exist_ok=True)
+    raw_path.write_text("# raw\n正文", encoding="utf-8")
+
+    # created 卡：已落盘（FORWARD 分支：actual_hash == new_hash）
+    slug = "newcard"
+    card = v / "wiki" / "concepts" / f"{slug}.md"
+    card.write_text("---\nid: newcard\ntype: concept\n---\n# new\n", encoding="utf-8")
+    card_hash = compute_raw_hash(card)
+
+    # journal：created + raw（用反斜杠写，验证 helper 规范化）
+    (v / ".session" / "s1.jsonl").write_text(
+        json.dumps({"card": slug, "action": "created",
+                    "baseline_content_hash": None, "new_content_hash": card_hash,
+                    "raw": raw_rel.replace("/", "\\"), "tokens": 100, "model": "haiku"}) + "\n",
+        encoding="utf-8")
+    # manifest 无 newcard 条目（created，待注册）
+    (v / ".compile-manifest.json").write_text("{}", encoding="utf-8")
+
+    compile.recover(str(v))
+    man = compile.load_manifest(v)
+    # raw_hashes 推导：key 规范化（\→/）
+    assert man[slug]["raw_hashes"] == {raw_rel: compute_raw_hash(raw_path)}
+
+
+def test_recover_raw_hashes_empty_when_raw_missing(tmp_path):
+    """BL-11：raw 路径文件不存在 → raw_hashes == {}。"""
+    v = tmp_path / "vault"
+    (v / "wiki" / "concepts").mkdir(parents=True)
+    (v / ".session").mkdir(parents=True)
+    (v / "wiki" / "INDEX.md").write_text("# INDEX\n", encoding="utf-8")
+    slug = "newcard2"
+    card = v / "wiki" / "concepts" / f"{slug}.md"
+    card.write_text("---\nid: newcard2\ntype: concept\n---\n# n\n", encoding="utf-8")
+    (v / ".session" / "s2.jsonl").write_text(
+        json.dumps({"card": slug, "action": "created", "baseline_content_hash": None,
+                    "new_content_hash": compute_raw_hash(card),
+                    "raw": "raw/web/gone.md", "tokens": 50, "model": "haiku"}) + "\n",
+        encoding="utf-8")
+    (v / ".compile-manifest.json").write_text("{}", encoding="utf-8")
+    compile.recover(str(v))
+    assert compile.load_manifest(v)[slug]["raw_hashes"] == {}

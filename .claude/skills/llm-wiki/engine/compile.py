@@ -1,0 +1,1618 @@
+#!/usr/bin/env python3
+"""compile.py — vault 编译器胶水脚本（T5 实现：薄胶水函数 + CLI 路由）。
+
+由 the agent（Claude Code / Codex / openclaw 等）按 vault/AGENTS.md 四段工作流调用；
+负责 sha256 增量、待编译清单生成、alias 预检、原子提交（manifest / INDEX / log）。
+
+**实现进度**：`parse_card`（T5a，frontmatter 解析，stdlib 极简 YAML）+ `--plan`/`--sync` 双比对
+核心（T5b：compute_raw_hash / compute_adapter_version / load_manifest / build_link_index /
+sync_manifest / plan_compile）+ `regen_index`（T5c）+ `commit_session`（T5d）+ CLI `main`（T5f，
+路由 + 退出码）均已实现。结构层 lint 在独立 `lint.py`（T5e，run_lint + 15 rule）。
+
+CLI（spec 附录 C7 / SCHEMA §8）：
+    compile.py --plan [path]            # 算每 raw 的 sha256 + adapter_version，与 manifest 比对输出待编译清单；alias 唯一性预检（SCHEMA §4.4）
+    compile.py --commit <sid>           # 读 session journal 作变更集；提交校验通过后原子更新 manifest/INDEX/log，清空 journal
+    compile.py --sync                   # 新出现的 wiki 卡注册进 manifest（origin=manual，raw_hashes={}）
+    compile.py --archive [--apply]      # 归档 raw 失联的单源卡到 archive/（F3 · dry-run / --apply 执行）
+    compile.py --restore <slug>         # 恢复归档卡到 wiki/（F3）
+    compile.py --recover [path]         # 崩溃恢复：收敛 manifest 到与磁盘一致态（附录 C2 v1.6 · F7 · 实现中，main 友好提示）
+    compile.py --rename <old> <new>     # slug 改名：迁移 manifest 条目 + 全库替换双链 + 旧 slug 入 aliases（SCHEMA §4.2 · F6 · 实现中，main 友好提示）
+
+退出码：0=成功/无事；1=用法错误/未知/配套延期；2=batch 超限；3=journal 残留。
+
+约定：相对 vault 根执行（`python .scripts/compile.py ...`）。
+真相源：vault/AGENTS.md（协议）+ vault/wiki/SCHEMA.md（卡片契约）+ spec v1.3。
+"""
+
+from pathlib import Path
+import datetime
+import hashlib
+import itertools
+import json
+import os
+import re
+import sys
+
+
+# ---- Skill 内路径常量（cwd 无关，相对 __file__）------------------------------
+# engine 在 .claude/skills/llm-wiki/engine/；protocol/ 与 templates/ 是其兄弟目录。
+_ENGINE_DIR = Path(__file__).resolve().parent
+PROTOCOL_DIR = _ENGINE_DIR.parent / "protocol"     # AGENTS.md / SCHEMA.md / adapters/
+TEMPLATES_DIR = _ENGINE_DIR.parent / "templates"   # config.example 等 bootstrap 种子
+
+
+# ---- parse_card（T5a）-----------------------------------------------------------
+# 极简 YAML frontmatter 解析（stdlib，runtime 零依赖）。
+# 覆盖 SCHEMA §5/§6 真实卡 frontmatter 子集：标量 / 带引号标量（含冒号）/
+# inline 列表 / block 列表（标量或对象元素）/ 对象数组（conflicts）/ 中文值 / 空字符串。
+# key 判据用 colon-SPACE（YAML 标准），故 `arxiv:2005.11401`（无空格）正确判为标量。
+# --------------------------------------------------------------------------------
+
+# YAML key 标志：标识符 + colon + 空格（区分 `card: bar` 与 `arxiv:2005.11401`）。
+_MAP_KEY_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_\-]*: ")
+
+
+def parse_card(path) -> tuple[dict, str]:
+    """解析 Markdown 卡：返回 (frontmatter_dict, body_str)。
+
+    frontmatter 在首对 --- 之间（YAML）；body 是其后的正文（含标题行）。
+    path: 卡文件路径（str 或 Path）。
+    无 frontmatter 的文件返回 ({}, 全文)。
+    """
+    text = Path(path).read_text(encoding="utf-8-sig")  # utf-8-sig 自动剥 BOM
+    return _parse_card_text(text)
+
+
+def _parse_card_text(text) -> tuple[dict, str]:
+    """解析 Markdown 卡文本（不含文件 IO）→ (frontmatter_dict, body_str)。
+    被 parse_card 与 _has_substantive_change（F5 bump diff）复用。"""
+    lines = text.split("\n")
+
+    # 首个非空行必须是 ---
+    start = 0
+    while start < len(lines) and lines[start].strip() == "":
+        start += 1
+    if start >= len(lines) or lines[start].strip() != "---":
+        return ({}, text)
+
+    # 闭合 ---
+    end = None
+    for idx in range(start + 1, len(lines)):
+        if lines[idx].strip() == "---":
+            end = idx
+            break
+    if end is None:  # 无闭合 → 视为缺 frontmatter
+        return ({}, text)
+
+    fm_lines = lines[start + 1:end]
+    body = "\n".join(lines[end + 1:]).lstrip()  # strip 首部换行，保证 body.startswith("# ")
+    return (_parse_frontmatter(fm_lines), body)
+
+
+def _parse_frontmatter(lines) -> dict:
+    """逐行解析 frontmatter（顶层 mapping）为 dict。"""
+    result = {}
+    i = 0
+    n = len(lines)
+    while i < n:
+        line = lines[i]
+        if line.strip() == "" or line.lstrip().startswith("#"):
+            i += 1
+            continue
+        stripped = line.lstrip()
+        if len(line) - len(stripped) != 0:
+            # 顶层只接 indent 0；越界缩进跳过（防御）
+            i += 1
+            continue
+        key, sep, val = stripped.partition(":")
+        if sep != ":":
+            i += 1
+            continue
+        # colon-SPACE 判定（与 _MAP_KEY_RE 一致）：val 须为空（block list 前缀 `key:`）
+        # 或以空格开头（`key: value`）；拒绝 `arxiv:2005.11401`（colon-no-space，非顶层 key）。
+        if val and not val.startswith(" "):
+            i += 1
+            continue
+        key = key.strip()
+        val = val.strip()
+        if val == "":
+            # 空值 → 后接 block 列表？peek 下一非空行
+            j = i + 1
+            while j < n and lines[j].strip() == "":
+                j += 1
+            if j < n:
+                nxt = lines[j]
+                nxt_stripped = nxt.lstrip()
+                nxt_indent = len(nxt) - len(nxt_stripped)
+                if nxt_indent > 0 and nxt_stripped.startswith("- "):
+                    items, i = _parse_block_list(lines, j, nxt_indent)
+                    result[key] = items
+                    continue
+            result[key] = ""
+            i += 1
+            continue
+        result[key] = _parse_value(val)
+        i += 1
+    return result
+
+
+def _parse_block_list(lines, i, indent):
+    """解析 block 列表（元素为标量 或 对象）。返回 (list, next_i)。"""
+    items = []
+    n = len(lines)
+    while i < n:
+        line = lines[i]
+        if line.strip() == "":
+            i += 1
+            continue
+        stripped = line.lstrip()
+        cur_indent = len(line) - len(stripped)
+        if cur_indent != indent or not stripped.startswith("- "):
+            break
+        content = stripped[2:].strip()
+        if _MAP_KEY_RE.match(content):  # `- key: value` → 对象元素
+            obj, i = _parse_block_map_item(lines, i, indent, content)
+            items.append(obj)
+        else:                           # 标量元素
+            items.append(_parse_value(content))
+            i += 1
+    return items, i
+
+
+def _parse_block_map_item(lines, i, list_indent, first_content):
+    """解析 block 列表里的一个对象元素（如 conflicts 的 - card: bar）。返回 (dict, next_i)。"""
+    obj = {}
+    map_indent = list_indent + 2  # key 在 `- ` 之后两列
+    k, _, v = first_content.partition(":")
+    obj[k.strip()] = _parse_value(v.strip())
+    i += 1
+    n = len(lines)
+    while i < n:
+        line = lines[i]
+        if line.strip() == "":
+            i += 1
+            continue
+        stripped = line.lstrip()
+        if len(line) - len(stripped) == map_indent and ":" in stripped:
+            k2, _, v2 = stripped.partition(":")
+            obj[k2.strip()] = _parse_value(v2.strip())
+            i += 1
+        else:
+            break
+    return obj, i
+
+
+def _parse_value(val):
+    """标量 或 inline 列表。"""
+    val = val.strip()
+    if val.startswith("[") and val.endswith("]"):
+        inner = val[1:-1].strip()
+        if inner == "":
+            return []
+        return [_parse_scalar(part.strip()) for part in _split_inline_list(inner)]
+    return _parse_scalar(val)
+
+
+def _split_inline_list(inner):
+    """quote-aware split：仅引号外逗号分割（容忍元素内含逗号，如 ["hello, world", foo]）。
+    简单状态机：遍历 inner，跟踪引号（" / '），仅引号外逗号分割。各元素再由调用方 _parse_scalar 剥引号。"""
+    parts = []
+    cur = []
+    in_quote = None  # None / '"' / "'"
+    for ch in inner:
+        if in_quote:
+            cur.append(ch)
+            if ch == in_quote:
+                in_quote = None
+        elif ch in ('"', "'"):
+            in_quote = ch
+            cur.append(ch)
+        elif ch == ",":
+            parts.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    parts.append("".join(cur))
+    return parts
+
+
+def _parse_scalar(s):
+    """剥离首尾匹配的单/双引号；双引号串还原 "" 转义（与 _scalar_str 对称，round-trip 不变量）。
+    单引号串仅剥外层——_scalar_str 从不产单引号串（需引号时一律双引号），故单引号无转义须还原。"""
+    s = s.strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in ('"', "'"):
+        inner = s[1:-1]
+        if s[0] == '"':
+            inner = inner.replace('""', '"')   # YAML 双引号转义还原（_scalar_str 的逆）
+        return inner
+    return s
+
+
+# ---- F5 updated bump diff（SCHEMA §14）----------------------------------------
+# 实质变更判定（updated bump 用）：frontmatter 逐字段比（排除 hash/updated）+
+# 正文按 ## 顶级节分段比（排除 ## 相关）；_normalize_text 归一纯空白差异。
+# 与 parse_card 对称（复用 _parse_card_text）。truth: SCHEMA §14（T2 精化后）。
+# ------------------------------------------------------------------------------
+
+_RELATED_SECTION = "## 相关"
+
+
+def _normalize_text(s):
+    """规范化文本用于实质比对：去每行尾空白 + 去空行 + 去首尾空白。
+    纯空白/空行差异经此归一后相等 → 不计实质（SCHEMA §14 单字符阈值）。"""
+    lines = [ln.rstrip() for ln in str(s).split("\n")]
+    lines = [ln for ln in lines if ln.strip()]
+    return "\n".join(lines).strip()
+
+
+def _split_body_sections(body):
+    """按顶级 `## ` 节切分 body → dict[section_title, section_text]。
+    节标题 = `## xxx` 行；节内容 = 标题行到下一 `## ` 或文末。
+    非 `## ` 开头的内容（首 `# title` 行、引言段）归哨兵键 '<intro>'。"""
+    sections = {}
+    current_key = "<intro>"
+    current_lines = []
+    for line in body.split("\n"):
+        if line.startswith("## "):
+            sections.setdefault(current_key, []).append("\n".join(current_lines))
+            current_key = line.strip()
+            current_lines = []
+        else:
+            current_lines.append(line)
+    sections.setdefault(current_key, []).append("\n".join(current_lines))
+    return {k: v[0] for k, v in sections.items()}
+
+
+def _has_substantive_change(old_text, new_text):
+    """SCHEMA §14 实质变更判定（updated bump 用）。
+    (1) frontmatter 逐字段比（排除 hash/updated；值经 _normalize_text 规范）；
+    (2) 正文按 ## 节分段比（排除 ## 相关 节）；任一非相关节规范化后不同 → 实质。
+    纯空白/空行/##相关 追加 → 非实质（不 bump）。"""
+    old_fm, old_body = _parse_card_text(old_text)
+    new_fm, new_body = _parse_card_text(new_text)
+    # (1) frontmatter 字段比（排除 hash/updated）
+    old_keys = {k for k in old_fm.keys() if k not in ("hash", "updated")}
+    new_keys = {k for k in new_fm.keys() if k not in ("hash", "updated")}
+    if old_keys != new_keys:
+        return True
+    for k in old_keys:
+        if _normalize_text(old_fm[k]) != _normalize_text(new_fm[k]):
+            return True
+    # (2) body 节比（排除 ## 相关）
+    old_secs = _split_body_sections(old_body)
+    new_secs = _split_body_sections(new_body)
+    non_rel_old = {k: v for k, v in old_secs.items() if k != _RELATED_SECTION}
+    non_rel_new = {k: v for k, v in new_secs.items() if k != _RELATED_SECTION}
+    if set(non_rel_old.keys()) != set(non_rel_new.keys()):
+        return True
+    for k in non_rel_old:
+        if _normalize_text(non_rel_old[k]) != _normalize_text(non_rel_new[k]):
+            return True
+    return False
+
+
+def _bump_updated_inplace(staging_path):
+    """读 staging 卡 → 把 frontmatter updated 改为 today → 写回。
+    供 commit_session updated bump 用（SCHEMA §14）。today = datetime.date.today().isoformat()。
+    无 frontmatter / 无 updated 字段 → 防御性不动（missing_frontmatter lint 另报）。"""
+    text = staging_path.read_text(encoding="utf-8-sig")
+    lines = text.split("\n")
+    end = None
+    for idx in range(1, len(lines)):
+        if lines[idx].strip() == "---":
+            end = idx
+            break
+    if end is None:
+        return
+    today = datetime.date.today().isoformat()
+    bumped = False
+    for idx in range(0, end):
+        if lines[idx].startswith("updated:"):
+            lines[idx] = f"updated: {today}"
+            bumped = True
+            break
+    if not bumped:
+        lines.insert(end, f"updated: {today}")
+    staging_path.write_text("\n".join(lines), encoding="utf-8")
+
+
+# ---- F9 frontmatter 序列化器（与 parse_card 对称 · SCHEMA §5.1）-----------------
+# 手写（守 runtime 零依赖，不加 pyyaml）。canonical 风格：标量按需引号 / 标量列表 inline /
+# 对象数组（conflicts）block / canonical 字段顺序。round-trip：parse_card(serialize(fm)) == fm。
+# ------------------------------------------------------------------------------
+
+# canonical 字段顺序（SCHEMA §5 / §6 模板）。未知字段原序追加末尾。
+_FM_FIELD_ORDER = (
+    "id", "type", "title", "summary", "aliases", "tags",
+    "sources", "entity-type", "tag-of", "compares",
+    "decision-status", "question",
+    "status", "confidence", "created", "updated", "hash", "conflicts",
+)
+
+# 标量需引号的前缀（flow/block 指示符；[[wikilink]] 以 [ 开头落此）。
+_FM_SCALAR_QUOTE_PREFIXES = ("[", "{", "-", '"', "'")
+
+
+def _needs_scalar_quote(s):
+    """标量是否需双引号（与 parse_card 对称：避免被误解析）。
+    空 / 首尾空白 / 含 ': ' / 以 flow-block 指示符开头 → 引。"""
+    if s == "":
+        return True
+    if s != s.strip():
+        return True
+    if ": " in s:
+        return True
+    if s.startswith(_FM_SCALAR_QUOTE_PREFIXES):
+        return True
+    return False
+
+
+def _scalar_str(val):
+    """标量 → YAML 文本片段（按需双引号，内嵌双引号转义为 ""）。非 str → str(val)。"""
+    s = val if isinstance(val, str) else str(val)
+    if _needs_scalar_quote(s):
+        return '"' + s.replace('"', '""') + '"'
+    return s
+
+
+def _ordered_items(fm):
+    """按 _FM_FIELD_ORDER yield 已知字段；未知字段按原序追加（reformat 保未知字段）。"""
+    seen = set()
+    for k in _FM_FIELD_ORDER:
+        if k in fm:
+            seen.add(k)
+            yield k, fm[k]
+    for k, v in fm.items():
+        if k not in seen:
+            yield k, v
+
+
+def _serialize_value_block(key, value):
+    """对象数组（list[dict]）→ block YAML 文本（含 key: 行 + 缩进项）。conflicts 走此。"""
+    lines = [f"{key}:"]
+    for obj in value:
+        if not isinstance(obj, dict):
+            lines.append(f"  - {_scalar_str(obj)}")
+            continue
+        first = True
+        for ok, ov in obj.items():
+            prefix = "  - " if first else "    "
+            lines.append(f"{prefix}{ok}: {_scalar_str(ov)}")
+            first = False
+    return "\n".join(lines)
+
+
+def _serialize_frontmatter(fm):
+    """dict → 极简 YAML frontmatter 文本（--- 之间，不含 --- 围栏）。
+    与 parse_card 对称：_parse_card_text("---\n"+_serialize_frontmatter(fm)+"\n---\n"+body)[0] == fm。
+    规范（SCHEMA §5.1）：标量按需引号；标量列表 inline `[a, b]`（空 `[]`）；
+    对象数组 block `- key: value`；字段顺序 _FM_FIELD_ORDER（未知字段原序追加）。"""
+    out = []
+    for key, value in _ordered_items(fm):
+        if isinstance(value, list) and value and all(isinstance(e, dict) for e in value):
+            out.append(_serialize_value_block(key, value))
+        elif isinstance(value, list):
+            if not value:
+                out.append(f"{key}: []")
+            else:
+                items = ", ".join(_scalar_str(e) for e in value)
+                out.append(f"{key}: [{items}]")
+        else:
+            sval = "" if value is None else value
+            out.append(f"{key}: {_scalar_str(sval)}")
+    return "\n".join(out)
+
+
+# ---- F4 topic 前两区机械重生（spec §F4 / SCHEMA §6.4）------------------------
+# compile 期（--commit 后）自动 + lint.py --refresh-topics 手动，两入口复用同一函数（DRY）。
+# zone ①静态列表 + ②Dataview 机械生；zone ③导读嵌入 agent 手编，重生不触碰。
+# 成员按 tag-of 反查（含子 tag）；定位句派生成员卡 summary。不 bump updated（机械重组）。
+# ------------------------------------------------------------------------------
+
+# zone canonical 标题（SCHEMA §6.4）。
+_ZONE1_HEADER = "## 成员卡（静态列表 · Agent 可读，编译期双写 · 全量）"
+_ZONE2_HEADER = "## 成员卡（Dataview 表 · 人类扫全貌，实时刷新）"
+
+
+def _build_topic_static_list(members):
+    """构造 zone① 静态成员列表文本（SCHEMA §6.4）。
+    members: list[(slug, summary)]（已按 slug 字典序；调用方 sort）。
+    每行 `- [[slug]] — <summary>`（em dash U+2014，与 regen_index 一致）；
+    成员缺 summary → `- [[slug]]`（不留尾随分隔符）；空列表 → 占位「（暂无成员卡）」。"""
+    lines = [_ZONE1_HEADER, ""]
+    for slug, summary in members:
+        summary = (summary or "").strip()
+        if summary:
+            lines.append(f"- [[{slug}]] — {summary}")
+        else:
+            lines.append(f"- [[{slug}]]")
+    if not members:
+        lines.append("（暂无成员卡）")
+    return "\n".join(lines)
+
+
+def _build_topic_dataview(topic_slug, tag_of):
+    """构造 zone② Dataview TABLE 文本（SCHEMA §6.4）。
+    `TABLE title, status, confidence FROM #<tag-of> WHERE file.name != "<slug>" SORT file.name ASC`。"""
+    return "\n".join([
+        _ZONE2_HEADER, "",
+        "```dataview",
+        "TABLE title, status, confidence",
+        f"FROM #{tag_of}",
+        f'WHERE file.name != "{topic_slug}"',
+        "SORT file.name ASC",
+        "```",
+    ])
+
+
+# Dataview 围栏块（zone② 锚点）：匹配 ```dataview ... ``` ，非贪婪到首个闭合三反引号。
+# IGNORECASE 容忍 ```dataviewjs（topic 卡用 ```dataview，防御性放宽）。
+_DATAVIEW_BLOCK_RE = re.compile(r"```dataview[\s\S]*?```", re.IGNORECASE)
+# 静态成员列表链接 [[slug]]（负向后顾排除 ![[嵌入]]；与 lint._STATIC_LINK_RE 同义）。
+_STATIC_LINK_RE = re.compile(r"(?<!!)\[\[")
+
+
+def _strip_trailing_static_section(head):
+    """从 head（Dataview 块之前的文本）剥除末尾的 zone①② `## ` 节，只留 intro。
+    head = DV 块之前的全部 = intro + 旧 zone① + 旧 zone② 标题（DV 标题行紧邻围栏，亦落 head）。
+    intro 按定义不含 `## `（只有 `# title` + 段落，SCHEMA §6.4），故 head 中首个 `## ` 行起
+    全部均为旧 zone①② 残留 → 剥其及之后即得 intro。无 `## ` 行 → 原样返回（不误伤 intro）。
+    返回剥除后的 head（rstrip 尾空白）。
+
+    注：brief 原判据「末 ## 节含静态 [[ ]] 链接才剥」会漏剥紧邻 DV 块的 zone② 标题节
+    （不含静态链接），致旧 zone① 残留；故改为剥首个 `## ` 行起全部。`_STATIC_LINK_RE`
+    保留定义，与 lint._STATIC_LINK_RE 语义同源（静态链接判据，本函数不再依赖）。"""
+    lines = head.split("\n")
+    for i, line in enumerate(lines):
+        if line.startswith("## "):
+            return "\n".join(lines[:i]).rstrip()
+    return head
+
+
+def _regen_topic_body(topic_slug, tag_of, members, old_body):
+    """重写 topic 卡 body 的 zone①②，保留 intro + zone③（SCHEMA §6.4 / spec §F4）。
+    以 Dataview 围栏块为唯一锚点：tail=DV 块之后（zone③ + 余，原样）；head=DV 块之前，
+    剥其末尾 zone① 节得 intro。重组 = intro + zone① + zone② + tail。
+    无 Dataview 锚点 → 返回 old_body 不变（不重生；lint topic_structure 另报）。"""
+    zone1 = _build_topic_static_list(members)
+    zone2 = _build_topic_dataview(topic_slug, tag_of)
+    dv = _DATAVIEW_BLOCK_RE.search(old_body)
+    if not dv:
+        return old_body
+    tail = old_body[dv.end():].strip("\n")
+    head = old_body[:dv.start()].rstrip()
+    intro = _strip_trailing_static_section(head).rstrip()
+    parts = [p for p in (intro, zone1, zone2, tail) if p]
+    return "\n\n".join(parts) + "\n"
+
+
+def _find_topic_members(vault_root, tag_of, exclude_slug):
+    """按 tag-of 反查全库成员卡（spec §F4 / SCHEMA §6.4）。
+    成员 = 任一 tag 等于 tag-of 或以其为前缀（tag-of/...子 tag，对齐 Dataview FROM #tag 语义）。
+    排除 topic 自身（exclude_slug）。返回 list[(slug, summary)]，按 slug 字典序。
+    summary 取成员卡 frontmatter（缺 → ""）。"""
+    if not tag_of:
+        return []
+    prefix = tag_of + "/"
+    members = []
+    for slug, _tdir, fm in _iter_wiki_cards(vault_root):
+        if slug == exclude_slug:
+            continue
+        tags = fm.get("tags", [])
+        if isinstance(tags, str):
+            tags = [tags]
+        hit = False
+        for t in tags:
+            t = str(t)
+            if t == tag_of or t.startswith(prefix):
+                hit = True
+                break
+        if hit:
+            summary = fm.get("summary", "")
+            summary = summary if isinstance(summary, str) else str(summary)
+            members.append((slug, summary))
+    members.sort(key=lambda m: m[0])
+    return members
+
+
+def _replace_body_preserving_fm(text, new_body):
+    """重组卡文本：保留 frontmatter（首对 --- 之间，含围栏）原样，替换其后的 body。
+    无 frontmatter → 返回 new_body（防御，topic 卡恒有 fm）。"""
+    lines = text.split("\n")
+    close_idx = None
+    seen_open = False
+    for i, ln in enumerate(lines):
+        if ln.strip() == "---":
+            if not seen_open:
+                seen_open = True
+            else:
+                close_idx = i
+                break
+    if close_idx is None:
+        return new_body
+    fm_block = "\n".join(lines[:close_idx + 1])
+    return fm_block + "\n" + new_body
+
+
+def _regen_topics_two_zones(vault_root):
+    """扫全库 topic 卡（wiki/topics/），重生 zone①②，写回改动的卡（spec §F4）。
+    返回 {slug: new_content_hash}（仅改动的卡）。**不动 manifest**——manifest 同步由调用方负责
+    （commit_session 合并进内存 manifest；lint --refresh-topics 自行 load+write）。
+    topic 无 tag-of / 无 Dataview 锚点 → 跳过。幂等（二次调用对已 canonical 卡无改动）。"""
+    root = Path(vault_root)
+    changed = {}
+    topics_dir = root / "wiki" / "topics"
+    if not topics_dir.exists():
+        return changed
+    for card in sorted(topics_dir.glob("*.md")):
+        slug = card.stem
+        text = card.read_text(encoding="utf-8-sig")
+        fm, old_body = _parse_card_text(text)
+        if fm.get("type") != "topic":
+            continue
+        tag_of = fm.get("tag-of", "")
+        if not tag_of or not isinstance(tag_of, str):
+            continue
+        members = _find_topic_members(root, tag_of, exclude_slug=slug)
+        new_body = _regen_topic_body(slug, tag_of, members, old_body)
+        if new_body == old_body:
+            continue
+        new_text = _replace_body_preserving_fm(text, new_body)
+        card.write_text(new_text, encoding="utf-8")
+        changed[slug] = hashlib.sha256(card.read_bytes()).hexdigest()
+    return changed
+
+
+# ---- T5b：--plan 双比对 + alias 前置 + --sync + batch + journal --------------
+# 增量编译核心（M5）。stdlib 优先（hashlib/json/pathlib/re/os/itertools），复用 parse_card。
+# 真相源：SCHEMA §8（manifest 结构 + 跳过判定）、§4.4（alias 唯一性）、§5（frontmatter）。
+# L4 裁决（brief §5）：sync_manifest 对所有未登记卡一律 origin=manual / raw_hashes={}，
+# 不为 source 卡读 sources 建 raw 关联（预期后果：T4 raw 在真实 --plan 会标 to_compile）。
+# ----------------------------------------------------------------------------
+
+# wiki/ 下 8 种 type 子目录（SCHEMA §2）。build_link_index / sync_manifest / _iter_wiki_cards
+# 只扫这 8 个。(type 单数, 落盘目录复数) 按 SCHEMA §2 / §11 固定序：
+# concept→entity→source→topic→comparison→howto→decision→query。勿改序。
+# _INDEX_TYPE_ORDER 是单一源；_TYPE_DIRS / _TYPE_TO_DIR 派生（A3 DRY，避免三套常量漂移）。
+_INDEX_TYPE_ORDER = (
+    ("concept", "concepts"),
+    ("entity", "entities"),
+    ("source", "sources"),
+    ("topic", "topics"),
+    ("comparison", "comparisons"),
+    ("howto", "howtos"),
+    ("decision", "decisions"),
+    ("query", "queries"),
+)
+_TYPE_DIRS = tuple(dir_name for _, dir_name in _INDEX_TYPE_ORDER)   # _iter_wiki_cards 用
+_TYPE_TO_DIR = dict(_INDEX_TYPE_ORDER)                             # commit_session 用
+
+# manifest 文件名（vault 根，committed）。
+_MANIFEST_NAME = ".compile-manifest.json"
+
+
+def compute_raw_hash(path) -> str:
+    """raw 文件字节的 sha256（hex）。path: raw/<type>/<id>.md。"""
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _derive_raw_hashes(root, raw):
+    """raw_hashes 推导（BL-11）：raw 文件存在 → {规范路径: compute_raw_hash}；否则 {}。
+    commit_session 与 recover 注册块共用，保证 raw_hashes 口径一致。
+    origin / adapter_version 由调用方按各自语义处理（commit：文件不在=manual；
+    recover：保留 raw 路径 / adapter_version 下次 commit 重建）——本 helper 只管 raw_hashes。"""
+    if raw and (Path(root) / raw).exists():
+        return {raw.replace("\\", "/"): compute_raw_hash(Path(root) / raw)}
+    return {}
+
+
+def compute_adapter_version(adapters_dir, type) -> str:
+    """adapters/<type>.md 文件内容的 sha256（hex）。若无该 adapter 文件，返回 ""。"""
+    ap = Path(adapters_dir) / f"{type}.md"
+    if not ap.exists():
+        return ""
+    return hashlib.sha256(ap.read_bytes()).hexdigest()
+
+
+def load_manifest(vault_root=None) -> dict:
+    """读 vault/.compile-manifest.json（card-slug 主键，结构见 SCHEMA §8.1）。
+    vault_root=None → 用 cwd 作 fallback（测试一律显式传 vault_root）。
+    文件不存在 / JSON 损坏 → 返回 {}（不抛）。"""
+    root = Path(vault_root) if vault_root is not None else Path.cwd()
+    path = root / _MANIFEST_NAME
+    if not path.exists():
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError) as e:
+        sys.stderr.write(f"warning: .compile-manifest.json 损坏（{e}），当作空 manifest 处理\n")
+        return {}
+
+
+def _write_manifest(vault_root, manifest: dict) -> None:
+    """原子写 manifest（write-temp + os.replace，同卷安全；UTF-8，缩进 2）。"""
+    path = Path(vault_root) / _MANIFEST_NAME
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    os.replace(tmp, path)
+
+
+def _iter_wiki_cards(vault_root):
+    """扫 wiki/<8 目录>/*.md，yield (slug, type_dir, frontmatter)。
+    复用 parse_card 读 frontmatter；解析异常 → frontmatter={}。"""
+    wiki = Path(vault_root) / "wiki"
+    for tdir in _TYPE_DIRS:
+        d = wiki / tdir
+        if not d.exists():
+            continue
+        for card in sorted(d.glob("*.md")):
+            try:
+                fm, _ = parse_card(str(card))
+            except Exception:
+                fm = {}
+            yield card.stem, tdir, fm
+
+
+def _card_aliases(frontmatter):
+    """从 frontmatter 取 aliases（list）；容忍标量 / 缺失 → list[str]。"""
+    aliases = frontmatter.get("aliases", [])
+    if isinstance(aliases, str):
+        return [aliases]
+    if isinstance(aliases, list):
+        return [str(a) for a in aliases]
+    return []
+
+
+def _collect_alias_owners(vault_root):
+    """扫 _iter_wiki_cards + _card_aliases，返回 owners: alias_lower -> list[slug]。
+    build_link_index 与 _alias_conflict_pairs 共用（A2 DRY，避免两处重复构建 owners dict）。"""
+    owners = {}
+    for slug, _tdir, fm in _iter_wiki_cards(vault_root):
+        for al in _card_aliases(fm):
+            owners.setdefault(al.lower(), []).append(slug)
+    return owners
+
+
+def build_link_index(vault_root) -> tuple[set, dict]:
+    """扫 wiki/<8 目录>/*.md 全部卡，返回 (slugs, alias_to_slug)：
+    - slugs: set[str]——全库卡 slug（文件名 stem）。
+    - alias_to_slug: dict[alias_lower -> slug]；单卡声明 → 其 slug；
+      多卡声明（冲突）→ None 哨兵（调用方 plan_compile 另扫冲突对）。
+    复用 parse_card 读 frontmatter（aliases 字段，大小写不敏感）。"""
+    slugs = set()
+    for slug, _tdir, _fm in _iter_wiki_cards(vault_root):
+        slugs.add(slug)
+    owners = _collect_alias_owners(vault_root)
+    alias_to_slug = {}
+    for al_lower, owner_list in owners.items():
+        alias_to_slug[al_lower] = owner_list[0] if len(owner_list) == 1 else None
+    return slugs, alias_to_slug
+
+
+def sync_manifest(vault_root) -> list[str]:
+    """扫 wiki/ 找 manifest 未登记的卡，注册（origin='manual', raw_hashes={}），
+    写回 .compile-manifest.json，返回新登记的 slug 列表。
+
+    L4 裁决（brief §5）：一律 manual，不为 source 卡读 sources 建 raw 关联。
+    其他字段：type（frontmatter）、content_hash（卡字节 sha256）、adapter_version=""、
+    last_session=""、updated（frontmatter，缺则 ""，不造日期）。"""
+    root = Path(vault_root)
+    manifest = load_manifest(root)
+    new_slugs = []
+    for slug, tdir, fm in _iter_wiki_cards(root):
+        if slug in manifest:
+            continue
+        card_path = root / "wiki" / tdir / f"{slug}.md"
+        manifest[slug] = {
+            "type": fm.get("type", ""),
+            "origin": "manual",
+            "raw_hashes": {},
+            "content_hash": hashlib.sha256(card_path.read_bytes()).hexdigest(),
+            "adapter_version": "",
+            "last_session": "",
+            "updated": fm.get("updated", "") or "",
+        }
+        new_slugs.append(slug)
+    if new_slugs:
+        _write_manifest(root, manifest)
+    return new_slugs
+
+
+def _load_config(vault_root) -> dict:
+    """读 <vault>/config（committed，partial override），无则 templates/config.example。
+    极简 `key: value` 解析（顶层、行首无缩进）；值纯数字 → int，否则 str。
+    失败 / 无文件 → {}（调用方用默认值；DEFAULTS 合并在 Task 4）。"""
+    root = Path(vault_root)
+    cfg = root / "config"
+    if not cfg.exists():
+        cfg = TEMPLATES_DIR / "config.example"
+    if not cfg.exists():
+        return {}
+    result = {}
+    for line in cfg.read_text(encoding="utf-8").splitlines():
+        m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*):\s*(\S.*)?$", line)
+        if not m:
+            continue
+        key, val = m.group(1), (m.group(2) or "").strip()
+        val = val.split(" #")[0].rstrip()  # 去行内注释（# 前须有空格，避免误伤值内 #，A10）
+        if re.fullmatch(r"\d+", val):
+            val = int(val)
+        result[key] = val
+    return result
+
+
+def _has_journal_residue(vault_root) -> bool:
+    """<vault>/.session/ 下存在任一非空（st_size>0）.jsonl → True。"""
+    session_dir = Path(vault_root) / ".session"
+    if not session_dir.exists():
+        return False
+    return any(jf.stat().st_size > 0 for jf in session_dir.glob("*.jsonl"))
+
+
+def _alias_conflict_pairs(vault_root):
+    """扫全库 aliases，返回 (conflict_pairs, conflicted_slugs)：
+    - conflict_pairs: list[(slug_a, slug_b)]——每个被多卡声明的 alias 的 2-combinations。
+    - conflicted_slugs: set[str]——所有卷入冲突的 slug。"""
+    owners = _collect_alias_owners(vault_root)
+    pairs, conflicted = [], set()
+    for owner_list in owners.values():
+        unique = sorted(set(owner_list))
+        if len(unique) >= 2:
+            for a, b in itertools.combinations(unique, 2):
+                pairs.append((a, b))
+                conflicted.add(a)
+                conflicted.add(b)
+    return pairs, conflicted
+
+
+def plan_compile(vault_root, raw_dir=None, adapters_dir=None) -> dict:
+    """核心：算每 raw 的 sha256+adapter_version 与 manifest 双比对，输出待编译清单；
+    alias 前置预检（冲突卡对应 raw 剔除）；batch 超限检测；journal 残留检测。
+
+    返回 PlanResult（dict，字段名锁定，brief §2）：
+        to_compile, skipped, alias_conflicts, batch_limit_exceeded, journal_residue。
+    raw_dir 默认 vault_root/raw；adapters_dir 默认 PROTOCOL_DIR/adapters。"""
+    root = Path(vault_root)
+    raw_root = Path(raw_dir) if raw_dir is not None else root / "raw"
+    adapters = Path(adapters_dir) if adapters_dir is not None else PROTOCOL_DIR / "adapters"
+    manifest = load_manifest(root)
+
+    # 反向索引：raw 相对路径 → 依赖它的卡 slug 列表（raw_hashes 含之 或 origin==之）。
+    raw_to_slugs = {}
+    for slug, entry in manifest.items():
+        for rp in entry.get("raw_hashes", {}).keys():
+            raw_to_slugs.setdefault(rp, []).append(slug)
+        origin = entry.get("origin")
+        if origin and origin != "manual":
+            raw_to_slugs.setdefault(origin, []).append(slug)
+
+    # --- 逐 raw 双比对（sha256 + adapter_version，两者皆未变才 skipped）---
+    to_compile, skipped = [], []
+    if raw_root.exists():
+        for raw_path in sorted(raw_root.rglob("*.md")):
+            rel = str(raw_path.relative_to(root)).replace("\\", "/")
+            h = compute_raw_hash(raw_path)
+            parts = raw_path.relative_to(raw_root).parts
+            rtype = parts[0] if parts else ""
+            av = compute_adapter_version(adapters, rtype)
+            matched = False
+            for slug in raw_to_slugs.get(rel, []):
+                entry = manifest[slug]
+                if (entry.get("raw_hashes", {}).get(rel) == h
+                        and entry.get("adapter_version", "") == av):
+                    matched = True
+                    break
+            (skipped if matched else to_compile).append(rel)
+
+    # --- alias 前置预检（SCHEMA §4.4）---
+    # 冲突对由 _alias_conflict_pairs 扫描（brief §4 step3 允许）。build_link_index 不在此跑
+    # （lint 自行调；plan_compile 不读其返回值——原 _slugs/_alias_to_slug 未用，A1 删死代码）。
+    alias_conflicts, conflicted_slugs = _alias_conflict_pairs(root)
+    # 冲突卡对应的 raw 从 to_compile 剔除（首轮 1:1：冲突卡先不重编，待人工归一）
+    excluded_raws = set()
+    for slug in conflicted_slugs:
+        entry = manifest.get(slug, {})
+        excluded_raws.update(entry.get("raw_hashes", {}).keys())
+        origin = entry.get("origin")
+        if origin and origin != "manual":
+            excluded_raws.add(origin)
+    to_compile = [r for r in to_compile if r not in excluded_raws]
+
+    # --- batch 超限（config compile_batch_limit，默认 10）---
+    batch_limit = _load_config(root).get("compile_batch_limit", 10)
+    batch_limit_exceeded = len(to_compile) > batch_limit
+
+    # --- journal 残留（.session/ 下非空 .jsonl）---
+    journal_residue = _has_journal_residue(root)
+
+    return {
+        "to_compile": to_compile,
+        "skipped": skipped,
+        "alias_conflicts": alias_conflicts,
+        "batch_limit_exceeded": batch_limit_exceeded,
+        "journal_residue": journal_residue,
+    }
+
+
+# ---- regen_index（T5c）--------------------------------------------------------
+# M6 机械层：读全库卡 frontmatter 的 slug/title/status，按 type 固定序机械重组
+# INDEX.md 全文（**不写盘**——写盘由 commit_session 负责，5d）。保留人工批注（human-notes
+# 标记对）。不调 LLM；只读 wiki/ 卡（SCHEMA §11 / §10.2）。stdlib 优先。
+# _INDEX_TYPE_ORDER（上方已定义，单一源）提供 (type, dir) 映射 + 固定序；regen_index 用其
+# 单数 type 作 INDEX 组标题。不复用 _iter_wiki_cards（后者只 yield 复数目录名）。
+# ------------------------------------------------------------------------------
+
+_HN_START = "<!-- human-notes:start -->"
+_HN_END = "<!-- human-notes:end -->"
+
+
+def _extract_human_notes(old_text):
+    """从旧 INDEX 文本抽取成对的 human-notes 标记块（含标记本身，原样）。
+    标记不成对（仅 start 或仅 end）或无标记 → 返回 ""（不注回，SCHEMA §11）。
+    SCHEMA §11 暗示单 human-notes 块；若 old_text 含多块，只保第一个（find 首个 start→end，C3）。"""
+    if not old_text:
+        return ""
+    i = old_text.find(_HN_START)
+    if i < 0:
+        return ""
+    j = old_text.find(_HN_END, i + len(_HN_START))
+    if j < 0:
+        return ""
+    return old_text[i:j + len(_HN_END)]
+
+
+def regen_index(vault_root, old_index_text) -> str:
+    """机械重组 INDEX.md 全文（返回新文本，**不写盘**——写盘由调用方 commit_session 负责，5d）。
+
+    - vault_root: vault 根路径。
+    - old_index_text: 旧 INDEX.md 全文（str）；从其抽取 human-notes 标记对内容注回。可为 ""。
+    返回：新 INDEX.md 全文（str）。
+
+    规则（SCHEMA §11 + §2 + §10.2）：
+    - 按 8 type 固定序分组（concept→entity→source→topic→comparison→howto→decision→query）；
+      组内按 slug 字典序（确定重组，同输入同输出，避免无意义 git diff，I3）。
+    - 每条纯文本一行：`- {slug} — {title} ({status})`（与现有 INDEX.md 一致；**不用 [[ ]]**，
+      §10.2 孤儿规则——避免每卡被计 1 入链）。
+    - 空组仍输出组标题 + `（暂无 {type} 卡）`（固定 8 组恒在）。
+    - 固定简短 header（不依赖 old，最小 diff 与确定性）。
+    - human-notes 标记对（成对）原样注回到末尾（type 分组之后）。
+    """
+    wiki = Path(vault_root) / "wiki"
+    out = ["# INDEX", "",
+           "> 由 compile.py 机械重组（slug/title/status，不走 LLM）；保留下方 human-notes。", ""]
+
+    for type_name, dir_name in _INDEX_TYPE_ORDER:
+        out.append(f"## {type_name}")
+        out.append("")
+        entries = []
+        d = wiki / dir_name
+        if d.exists():
+            for card in d.glob("*.md"):
+                try:
+                    fm, _ = parse_card(str(card))
+                except Exception:
+                    fm = {}
+                slug = card.stem
+                title = fm.get("title") or slug
+                status = fm.get("status") or "?"  # 缺失/空 → "?"（避免空括号 "()"，A12）
+                summary = fm.get("summary") or ""
+                entries.append((slug, title, status, summary))
+        entries.sort(key=lambda e: e[0])
+        if entries:
+            for slug, title, status, summary in entries:
+                line = f"- {slug} — {title} ({status})"
+                if summary:
+                    line += f" — {summary}"
+                out.append(line)
+        else:
+            out.append(f"（暂无 {type_name} 卡）")
+        out.append("")
+
+    hn = _extract_human_notes(old_index_text)
+    if hn:
+        out.append(hn)
+
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
+# ---- commit_session（T5d）-----------------------------------------------------
+# M5 提交半：读 session journal 作变更集（不靠 git diff），staging 卡原子落盘到 wiki/，
+# 更新 manifest + INDEX + log，清空 journal。复用 T5b（_write_manifest / compute_raw_hash /
+# compute_adapter_version / load_manifest / parse_card）+ T5c（regen_index）。
+# 真相源：AGENTS §1④（--commit 流程）+ SCHEMA §8（manifest）+ §12（log）+ §2（type→目录）。
+# 配套延期（brief §7）：--recover 不做（重算校验 T3 / updated bump T4 / log 轮转 T5 已实现）。
+# _TYPE_TO_DIR（上方已定义，单一源派生）提供 type→复数目录映射；commit_session 用之。
+# ------------------------------------------------------------------------------
+
+
+def commit_session(sid, vault_root) -> dict:
+    """读 .scripts/.session/<sid>.jsonl 作变更集（AGENTS §1④，不靠 git diff）；
+    同 card 多条 journal 取最后一条（I5，new_content_hash 最新）；staging 卡逐个
+    os.replace 到 wiki/<复数目录>/<slug>.md；regen_index 重组 INDEX.md 并写盘；append
+    log.md（tokens/model 取自 journal）；write-temp+rename 原子写 manifest（manifest/hash
+    正本**最后写**）；清空 journal（最终门控）。返回 CommitResult。
+
+    CommitResult = {"committed": [slug], "skipped": [slug], "suspect": [slug]}；
+    suspect = staging 缺失 / 重算 hash != journal 的卡（附录 C2 v1.3，F5）。"""
+    root = Path(vault_root)
+    journal_path = root / ".session" / f"{sid}.jsonl"
+
+    # journal 不存在 / 空（0 行）→ 无事可提交，不写盘（brief §3）
+    if not journal_path.exists():
+        return {"committed": [], "skipped": [], "suspect": []}
+    raw_lines = [ln for ln in journal_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    if not raw_lines:
+        return {"committed": [], "skipped": [], "suspect": []}
+
+    # 按 card 去重，取最后一条（I5：同卡多次改取最新 new_content_hash）
+    by_card = {}
+    for ln in raw_lines:
+        e = json.loads(ln)
+        by_card[e["card"]] = e
+
+    committed, skipped, suspect = [], [], []
+    staging_dir = root / ".staging"
+    manifest = load_manifest(root)
+    manifest_updates = {}
+    log_raw_to_sha = {}   # raw 相对路径 → sha256（保序去重；文件不存在 → None）
+    total_tokens = 0
+    log_models = []       # 去重 model（保序）
+
+    for slug, entry in by_card.items():
+        # session 级 log 聚合：tokens 含 skipped 卡的编译尝试开销（session 级总开销，非仅 committed，C1）
+        total_tokens += entry.get("tokens") or 0
+        raw = entry.get("raw") or ""
+        if raw and raw not in log_raw_to_sha:
+            log_raw_to_sha[raw] = (compute_raw_hash(root / raw)
+                                   if (root / raw).exists() else None)
+        model = entry.get("model") or ""
+        if model and model not in log_models:
+            log_models.append(model)
+
+        # skipped:conflict 或 new_content_hash=null → 入 skipped（brief §3）
+        new_hash = entry.get("new_content_hash")
+        if entry.get("action") == "skipped:conflict" or new_hash is None:
+            skipped.append(slug)
+            continue
+
+        # F5 提交校验（附录 C2 v1.3）：重算 staging 卡 content_hash == journal new_content_hash
+        # 且文件存在；缺失 / 不一致 → suspect（跳过提交、报告），不提交损坏卡。
+        staging_path = staging_dir / f"{slug}.md"
+        if not staging_path.exists():
+            suspect.append(slug)
+            continue
+        disk_hash = hashlib.sha256(staging_path.read_bytes()).hexdigest()
+        if disk_hash != new_hash:
+            suspect.append(slug)
+            continue
+
+        # 读 staging frontmatter：type（→复数目录）+ updated（不造日期）
+        fm, _ = parse_card(str(staging_path))
+        card_type = fm.get("type", "")
+        dir_name = _TYPE_TO_DIR.get(card_type)
+        if dir_name is None:          # type 无效 → skipped（不阻塞其余卡）
+            skipped.append(slug)
+            continue
+
+        # F5 updated bump（SCHEMA §14）：action=updated 且旧 wiki 卡存在 → 比对；
+        # 实质变更 → _bump_updated_inplace 改写 staging updated=today + 重算 final_hash。
+        # 否则 final_hash = disk_hash（T3 重算通过的值）。created / 旧卡缺失 → 不 bump。
+        final_hash = disk_hash
+        if entry.get("action") != "created":
+            old_path = root / "wiki" / dir_name / f"{slug}.md"
+            if old_path.exists():
+                old_text = old_path.read_text(encoding="utf-8")
+                new_text = staging_path.read_text(encoding="utf-8")
+                if _has_substantive_change(old_text, new_text):
+                    _bump_updated_inplace(staging_path)
+                    final_hash = hashlib.sha256(staging_path.read_bytes()).hexdigest()
+
+        # bump 后 updated 值（final_hash != disk_hash 当作 bump 发生 → today；否则原 fm updated）
+        updated_val = (datetime.date.today().isoformat()
+                       if final_hash != disk_hash
+                       else (fm.get("updated", "") or ""))
+
+        # os.replace 原子落盘（staging 先落盘；同卷，R3）
+        dest = root / "wiki" / dir_name / f"{slug}.md"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(staging_path, dest)
+
+        # manifest 字段裁决（brief §5）：origin 据 journal raw + 文件存在性
+        # adapter_version 用 raw_type（raw 路径首段：web/paper/code/chat/video），
+        # 非 card_type（concept/.../query）——adapter 文件以 raw 类型为 key（SCHEMA §4.1/§8.1，
+        # 与 plan_compile 的 rtype 派生一致；M5 两者皆未变才跳过）。
+        raw_hashes, origin, adapter_version = {}, "manual", ""
+        if raw and (root / raw).exists():
+            origin = raw.replace("\\", "/")
+            raw_hashes = _derive_raw_hashes(root, raw)   # BL-11：与 recover 共用 helper
+            raw_type = ""
+            raw_parts = Path(raw).as_posix().replace("\\", "/").split("/")
+            if len(raw_parts) > 1 and raw_parts[0] == "raw":
+                raw_type = raw_parts[1]
+            adapter_version = (compute_adapter_version(PROTOCOL_DIR / "adapters", raw_type)
+                               if raw_type else "")
+
+        manifest_updates[slug] = {
+            "type": card_type,
+            "origin": origin,
+            "raw_hashes": raw_hashes,
+            "content_hash": final_hash,       # F5：bump 改写 staging 则用 final_hash
+            "adapter_version": adapter_version,
+            "last_session": sid,
+            "updated": updated_val,            # F5：实质变更 bump 到 today，否则原值
+        }
+        committed.append(slug)
+
+    # 原子提交流程（brief §4 step4-6）：staging 落盘（上方循环）→ regen INDEX 写盘 →
+    # append log → manifest/hash 正本**最后写** → 清空 journal（最终门控）。
+    # 仅当有 committed 卡才写 INDEX/log/manifest（无 committed = 无产出，只清空 journal）。
+    if committed:
+        manifest.update(manifest_updates)
+
+        index_path = root / "wiki" / "INDEX.md"
+        old_index = index_path.read_text(encoding="utf-8") if index_path.exists() else ""
+        index_path.write_text(regen_index(str(root), old_index), encoding="utf-8")
+
+        _append_session_log(root / "wiki" / "log.md", sid, log_raw_to_sha,
+                            committed, total_tokens, log_models)
+
+        # F4 topic 前两区机械重生（compile 期入口 · spec §F4）：扫全库 topic 卡，
+        # 重生 zone①静态列表 + zone②Dataview（成员按 tag-of 反查，定位句派生 summary），
+        # 写回 wiki/topics/。改动的 topic 卡 content_hash 同步进 manifest（updated / last_session
+        # 不改——机械重组非语义编辑）。此时 journal'd 卡已落盘，成员反查读到最新。
+        topic_changes = _regen_topics_two_zones(str(root))
+        for tslug, new_hash in topic_changes.items():
+            if tslug in manifest:
+                manifest[tslug]["content_hash"] = new_hash
+
+        _write_manifest(root, manifest)                       # manifest/hash 正本最后写
+
+    # 清空 journal（brief §4 step7；最终门控；截断 0 字节，plan_compile.journal_residue 不误报）
+    journal_path.write_bytes(b"")
+
+    return {"committed": committed, "skipped": skipped, "suspect": suspect}
+
+
+_LOG_ROTATE_LINES = 1000
+
+
+def _rotate_log_if_needed(log_path):
+    """F5 log 轮转（SCHEMA §12）：log.md 行数 > 1000 → 内容并入 log-YYYY-MM.md（当月），
+    log.md 重置为 header（'# log'）。archive 已存在 → append（同月多次轮转不覆盖）；
+    不存在 → 新建。log_path 不存在 → 空操作（_append_session_log 会创建）。"""
+    if not log_path.exists():
+        return
+    n = len(log_path.read_text(encoding="utf-8").splitlines())
+    if n <= _LOG_ROTATE_LINES:
+        return
+    archive_path = log_path.parent / f"log-{datetime.date.today().strftime('%Y-%m')}.md"
+    old_content = log_path.read_text(encoding="utf-8")
+    if archive_path.exists():
+        archive_path.write_text(
+            archive_path.read_text(encoding="utf-8").rstrip("\n") + "\n\n" + old_content,
+            encoding="utf-8")
+    else:
+        archive_path.write_text(old_content, encoding="utf-8")
+    log_path.write_text("# log\n", encoding="utf-8")
+
+
+def _append_session_log(log_path, sid, raw_to_sha, card_ids, tokens, models):
+    """append 一条 session 记录到 log.md（SCHEMA §12 / 现有 log.md 风格）。
+    append-only（不重写历史）；append 前先 _rotate_log_if_needed：log.md >1000 行则归档
+    （F5，SCHEMA §12）。date 用 datetime.date.today().isoformat()
+    （log date = 提交时间，非"造日期"——与 sync_manifest 的 updated 不造日期原则不冲突）。"""
+    _rotate_log_if_needed(log_path)
+    date_str = datetime.date.today().isoformat()
+    raws = list(raw_to_sha.keys())
+    if raws:
+        raw_line = ", ".join(raws)
+        sha_line = ", ".join(raw_to_sha[r] or "?" for r in raws)
+    else:
+        raw_line = "无"
+        sha_line = "-"
+    model_line = ", ".join(models) if models else ""
+    entry = (
+        f"\n\n### session: {sid}\n\n"
+        f"- date: {date_str}\n"
+        f"- sid: {sid}\n"
+        f"- raw: {raw_line}\n"
+        f"- sha256: {sha_line}\n"
+        f"- card_ids: [{', '.join(card_ids)}]\n"
+        f"- tokens: {tokens}\n"
+        f"- model: {model_line}\n"
+    )
+    with open(log_path, "a", encoding="utf-8") as f:
+        f.write(entry)
+
+
+# ---- F3 库管理命令（归档/恢复 · SCHEMA §8.5 · 不走 staging/journal）------------
+# raw 失联的单源卡移 archive/ + manifest 标 archived；原子（逐个 os.replace +
+# 失败回滚 + manifest 最后写）。归档卡移出活跃集（INDEX 自动排除）。
+# ------------------------------------------------------------------------------
+
+def archive_cards(vault_root, apply=False) -> dict:
+    """F3：扫 raw_hashes 全源失联的单源卡，归档至 archive/<type>/<slug>.md（SCHEMA §8.5）。
+    apply=False → dry-run（列候选，不移文件；archive 后 lint references_archived 自然报引用影响）；
+    apply=True → 移文件 + manifest 标 archived/archived_at + regen INDEX + _write_manifest 最后写。
+    多源卡部分失联不归档；manual 卡（raw_hashes={}）不涉及；已归档卡跳过。
+    原子：逐个 os.replace(wiki→archive)，任一失败 → 已移的 os.replace 回 wiki + manifest 不写。
+    返回：apply → {"archived": [slug]}；dry-run → {"candidates": [slug], "archived": []}；
+    无可归档 → {"archived": []}（两键恒在，dry-run / 空时 archived 为空列表）。"""
+    root = Path(vault_root)
+    manifest = load_manifest(root)
+    candidates = []
+    for slug, entry in manifest.items():
+        if not isinstance(entry, dict) or entry.get("archived"):
+            continue
+        raw_hashes = entry.get("raw_hashes", {})
+        if not raw_hashes:
+            continue  # manual 卡不涉及
+        lost = [rp for rp in raw_hashes.keys() if not (root / rp).exists()]
+        if lost and len(lost) == len(raw_hashes):
+            candidates.append(slug)
+    if not candidates:
+        print("无可归档卡（raw_hashes 全源失联的单源卡）。")
+        return {"archived": []}
+    if not apply:
+        print(f"将归档 {len(candidates)} 卡（dry-run，--apply 执行）:")
+        for slug in candidates:
+            print(f"  - {slug}")
+        return {"candidates": candidates, "archived": []}
+    # apply：原子移动
+    moved = []  # [(slug, src, dst)]
+    try:
+        for slug in candidates:
+            entry = manifest[slug]
+            dir_name = _TYPE_TO_DIR.get(entry.get("type", ""))
+            if not dir_name:
+                continue
+            src = root / "wiki" / dir_name / f"{slug}.md"
+            dst = root / "archive" / dir_name / f"{slug}.md"
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(src, dst)   # 原子移动
+            moved.append((slug, src, dst))
+            entry["archived"] = True
+            entry["archived_at"] = datetime.date.today().isoformat()
+    except OSError as e:
+        # 回滚：已移的移回 wiki/
+        for slug, src, dst in moved:
+            os.replace(dst, src)
+            manifest[slug]["archived"] = False
+            manifest[slug].pop("archived_at", None)
+        print(f"归档失败（{e}），已回滚 {len(moved)} 卡。manifest 未改。")
+        raise
+    # 全部移动成功 → regen INDEX + manifest 最后写
+    index_path = root / "wiki" / "INDEX.md"
+    old_index = index_path.read_text(encoding="utf-8") if index_path.exists() else ""
+    index_path.write_text(regen_index(str(root), old_index), encoding="utf-8")
+    _write_manifest(root, manifest)
+    print(f"归档 {len(moved)} 卡：{', '.join(s for s, _, _ in moved)}")
+    return {"archived": [s for s, _, _ in moved]}
+
+
+def restore_card(vault_root, slug) -> dict:
+    """F3：从 archive/<type>/<slug>.md 恢复到 wiki/<type>/<slug>.md（SCHEMA §8.5）。
+    清 manifest archived/archived_at + regen INDEX + _write_manifest 最后写。
+    raw 仍缺则保留 raw_hashes（lint 重报 raw_lost 提醒）。返回 {"restored": [slug]}。"""
+    root = Path(vault_root)
+    manifest = load_manifest(root)
+    entry = manifest.get(slug)
+    if not entry or not isinstance(entry, dict):
+        print(f"{slug} 不在 manifest。")
+        return {"restored": []}
+    if not entry.get("archived"):
+        print(f"{slug} 未归档（archived != true）。")
+        return {"restored": []}
+    dir_name = _TYPE_TO_DIR.get(entry.get("type", ""))
+    if not dir_name:
+        print(f"{slug} type 无效：{entry.get('type', '')}")
+        return {"restored": []}
+    src = root / "archive" / dir_name / f"{slug}.md"
+    dst = root / "wiki" / dir_name / f"{slug}.md"
+    if not src.exists():
+        print(f"归档卡文件不存在：{src}")
+        return {"restored": []}
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    os.replace(src, dst)
+    entry["archived"] = False
+    entry["archived_at"] = None
+    index_path = root / "wiki" / "INDEX.md"
+    old_index = index_path.read_text(encoding="utf-8") if index_path.exists() else ""
+    index_path.write_text(regen_index(str(root), old_index), encoding="utf-8")
+    _write_manifest(root, manifest)
+    print(f"恢复 {slug} → wiki/{dir_name}/。")
+    return {"restored": [slug]}
+
+
+def rename_card(vault_root, old, new) -> dict:
+    """F6：slug 改名（SCHEMA §4.2）——迁移 manifest 条目 + 全库替换 [[old]]→[[new]] +
+    旧 slug 入新卡 aliases。不走 staging/journal（运维命令）。
+    流程：① 查 old 存在 + new 不冲突 → ② 读旧卡 + 加 old 到 aliases + 改 id → 写新卡 →
+    ③ 全库替换 [[old]]→[[new]]（含 [[old|display]] 保留 display）→ ④ 删旧卡 →
+    ⑤ manifest 迁移（del old, add new）+ regen INDEX + _write_manifest 最后写。
+    返回 {"renamed": [new]} 或 {"renamed": []}（old 不存在 / new 已存在）。"""
+    root = Path(vault_root)
+    manifest = load_manifest(root)
+    if old not in manifest:
+        print(f"{old} 不在 manifest。")
+        return {"renamed": []}
+    if new in manifest:
+        print(f"{new} 已存在（slug 碰撞），不覆盖。")
+        return {"renamed": []}
+
+    entry = manifest[old]
+    dir_name = _TYPE_TO_DIR.get(entry.get("type", ""))
+    if not dir_name:
+        print(f"{old} type 无效：{entry.get('type', '')}")
+        return {"renamed": []}
+
+    old_path = root / "wiki" / dir_name / f"{old}.md"
+    new_path = root / "wiki" / dir_name / f"{new}.md"
+    if not old_path.exists():
+        print(f"旧卡文件不存在：{old_path}")
+        return {"renamed": []}
+
+    # ① 读旧卡 + 加 old 到 aliases + 改 id
+    fm, body = parse_card(str(old_path))
+    aliases = fm.get("aliases", [])
+    if isinstance(aliases, str):
+        aliases = [aliases]
+    if old not in aliases:
+        aliases = list(aliases) + [old]
+    fm["aliases"] = aliases
+    fm["id"] = new
+    # 用 _serialize_frontmatter 重写（canonical 风格）
+    new_text = f"---\n{_serialize_frontmatter(fm)}\n---\n{body}"
+
+    # ② 写新卡
+    new_path.parent.mkdir(parents=True, exist_ok=True)
+    new_path.write_text(new_text, encoding="utf-8")
+
+    # ③ 全库替换 [[old]]→[[new]]（含 [[old|display]]，保留 display）
+    _WIKILINK_OLD_RE = re.compile(r"\[\[" + re.escape(old) + r"([#|][^\]]*)?\]\]")
+    for slug, tdir, _fm in _iter_wiki_cards(root):
+        if slug == old:
+            continue  # BL-13：旧卡 ④ 才删，③ 跳过避免多一次写-删往返
+        card_path = root / "wiki" / tdir / f"{slug}.md"
+        text = card_path.read_text(encoding="utf-8-sig")
+        if _WIKILINK_OLD_RE.search(text):
+            new_card_text = _WIKILINK_OLD_RE.sub(
+                lambda m: f"[[{new}{m.group(1) or ''}]]", text)
+            card_path.write_text(new_card_text, encoding="utf-8")
+
+    # ④ 删旧卡
+    old_path.unlink()
+
+    # ⑤ manifest 迁移 + regen INDEX + _write_manifest 最后写
+    new_hash = hashlib.sha256(new_path.read_bytes()).hexdigest()
+    manifest[new] = dict(entry)
+    manifest[new]["content_hash"] = new_hash
+    del manifest[old]
+
+    index_path = root / "wiki" / "INDEX.md"
+    old_index = index_path.read_text(encoding="utf-8") if index_path.exists() else ""
+    index_path.write_text(regen_index(str(root), old_index), encoding="utf-8")
+    _write_manifest(root, manifest)
+    print(f"改名 {old} → {new}（旧 slug 入 aliases，全库双链已替换）。")
+    return {"renamed": [new]}
+
+
+# ---- F7 崩溃恢复（--recover · 方案三 session journal 反演 · SCHEMA 附录 C2 v1.6）--------
+# 按磁盘实际状态 + journal 意图，逐卡收敛 manifest 到与磁盘一致态。
+# 四态判定：FORWARD（已落盘）/ MAINTAIN（未触及）/ ROLLBACK（未落盘）/ SUSPECT（损坏）。
+# 全基于磁盘真值裁决 → 幂等。manifest 最后写（_write_manifest）。
+# ---------------------------------------------------------------------------------------
+
+def recover(vault_root) -> dict:
+    """F7：检测 staging 残留 / 非空 session journal，按磁盘实际状态 + journal 意图
+    收敛 manifest 到与磁盘一致态（附录 C2 v1.6）。已落盘卡前进、未落盘卡回退。
+    清理 staging 残留、清空 journal。幂等（全基于磁盘真值裁决）。
+    返回 {"recovered": [slug], "suspect": [slug], "staging_cleaned": int}。"""
+    root = Path(vault_root)
+    session_dir = root / ".session"
+    staging_dir = root / ".staging"
+
+    # 1. 收集所有非空 journal，by_card 去重（last wins，按文件名排序）
+    by_card = {}
+    journal_files = []
+    if session_dir.exists():
+        for jf in sorted(session_dir.glob("*.jsonl")):
+            lines = [ln for ln in jf.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            if lines:
+                journal_files.append(jf)
+                for ln in lines:
+                    e = json.loads(ln)
+                    by_card[e["card"]] = e
+
+    # 无 journal 残留 → 检查 staging 残留
+    if not journal_files:
+        staging_cleaned = 0
+        if staging_dir.exists():
+            for sf in staging_dir.glob("*.md"):
+                sf.unlink()
+                staging_cleaned += 1
+        if staging_cleaned:
+            print(f"清理 {staging_cleaned} 个 staging 残留（无 journal）。")
+        else:
+            print("无崩溃残留（journal 空 + staging 空），无事可做。")
+        return {"recovered": [], "suspect": [], "staging_cleaned": staging_cleaned}
+
+    # 2. load_manifest + 构建 wiki slug→dir 映射（created 卡找 type 用）
+    manifest = load_manifest(root)
+    wiki_card_dirs = {}
+    for slug, tdir, _fm in _iter_wiki_cards(root):
+        wiki_card_dirs[slug] = tdir
+
+    recovered = []
+    suspect = []
+
+    # 3. 逐卡四态判定
+    for slug, entry in by_card.items():
+        new_hash = entry.get("new_content_hash")
+        baseline = entry.get("baseline_content_hash")
+        action = entry.get("action", "")
+
+        # skipped:conflict → 未写 → 跳过
+        if new_hash is None:
+            staging_path = staging_dir / f"{slug}.md"
+            if staging_path.exists():
+                staging_path.unlink()
+            continue
+
+        # 确定 type → dir
+        man_entry = manifest.get(slug)
+        if isinstance(man_entry, dict):
+            card_type = man_entry.get("type", "")
+            dir_name = _TYPE_TO_DIR.get(card_type, "")
+        else:
+            dir_name = wiki_card_dirs.get(slug, "")
+
+        # 确定磁盘状态
+        card_path = root / "wiki" / dir_name / f"{slug}.md" if dir_name else None
+        actual_hash = None
+        if card_path and card_path.exists():
+            actual_hash = hashlib.sha256(card_path.read_bytes()).hexdigest()
+
+        staging_path = staging_dir / f"{slug}.md"
+        staging_exists = staging_path.exists()
+
+        if actual_hash is not None:
+            # 卡在磁盘
+            if actual_hash == new_hash:
+                # FORWARD：已落盘 → manifest content_hash = new_hash
+                if isinstance(man_entry, dict):
+                    man_entry["content_hash"] = new_hash
+                else:
+                    # created 卡已落盘但 manifest 无条目 → 注册
+                    manifest[slug] = {
+                        "type": _dir_to_type(dir_name),
+                        "origin": entry.get("raw") or "manual",
+                        "raw_hashes": _derive_raw_hashes(root, entry.get("raw")),  # BL-11
+                        "content_hash": actual_hash,
+                        "adapter_version": "",
+                        "last_session": "",
+                        "updated": "",
+                    }
+                recovered.append(slug)
+            elif baseline and actual_hash == baseline:
+                # MAINTAIN：未触及 → manifest 保 baseline，不动
+                pass
+            else:
+                # DEGRADE：baseline 缺失 → 信磁盘（卡在磁盘，manifest 对齐 actual_hash）
+                if isinstance(man_entry, dict):
+                    man_entry["content_hash"] = actual_hash
+                else:
+                    manifest[slug] = {
+                        "type": _dir_to_type(dir_name),
+                        "origin": entry.get("raw") or "manual",
+                        "raw_hashes": _derive_raw_hashes(root, entry.get("raw")),  # BL-11
+                        "content_hash": actual_hash,
+                        "adapter_version": "",
+                        "last_session": "",
+                        "updated": "",
+                    }
+                recovered.append(slug)
+        else:
+            # 卡不在磁盘（正常窗口下 updated 卡永在磁盘；此分支=异常：旧卡被外部删）
+            if action == "created":
+                # ROLLBACK：created 未落盘（无旧版可丢）→ 删 staging 若有，manifest 不建
+                # 幂等：staging 已删也无妨（action=created 恒 ROLLBACK，不误报 SUSPECT）
+                if staging_exists:
+                    staging_path.unlink()
+            elif staging_exists:
+                # RECOVER：updated/source 旧版被外部删、staging 新版是唯一副本 → 救数据
+                # os.replace(staging→wiki) 落盘新版 + manifest=new（与 commit_session 同构）
+                if not dir_name:
+                    suspect.append(slug)        # type 无效无法落盘 → SUSPECT
+                else:
+                    dest = root / "wiki" / dir_name / f"{slug}.md"
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(staging_path, dest)
+                    if isinstance(man_entry, dict):
+                        man_entry["content_hash"] = new_hash
+                    recovered.append(slug)
+            else:
+                # SUSPECT：非 created 卡不在磁盘 + staging 不在 → 真损坏（新旧版都没了）
+                suspect.append(slug)
+
+    # 4. 清所有 staging 残留（含 skipped:conflict 的 + 四态判定中未删的）
+    staging_cleaned = 0
+    if staging_dir.exists():
+        for sf in staging_dir.glob("*.md"):
+            sf.unlink()
+            staging_cleaned += 1
+
+    # 5. regen INDEX
+    index_path = root / "wiki" / "INDEX.md"
+    old_index = index_path.read_text(encoding="utf-8") if index_path.exists() else ""
+    index_path.write_text(regen_index(str(root), old_index), encoding="utf-8")
+
+    # 6. _write_manifest（收敛后 manifest · 最后写 · 原子）
+    _write_manifest(root, manifest)
+
+    # 7. 清空所有 journal
+    for jf in journal_files:
+        jf.write_bytes(b"")
+
+    print(f"recover 完成：recovered {len(recovered)}，suspect {len(suspect)}，"
+          f"staging cleaned {staging_cleaned}。")
+    return {"recovered": recovered, "suspect": suspect,
+            "staging_cleaned": staging_cleaned}
+
+
+def _dir_to_type(dir_name):
+    """复数目录名 → 单数 type（_TYPE_TO_DIR 逆映射）。无匹配 → ""。"""
+    for type_name, dn in _INDEX_TYPE_ORDER:
+        if dn == dir_name:
+            return type_name
+    return ""
+
+
+def main(argv) -> int:
+    """CLI 路由：--plan / --commit <sid> / --sync（+ 可选 [vault_path]）。
+    调 5b/5d 已测函数；输出走 stdout；退出码见模块 docstring 退出码总表。
+
+    argv = list[str]（不含脚本名，sys.argv[1:]）。
+    vault_root 推断：最后一个非 flag 位置参数；缺省 = cwd（假定在 vault 内执行）。"""
+    flags, positionals, commit_sid, rename_old, rename_new, restore_slug = _parse_argv(list(argv))
+    vault_root = positionals[-1] if positionals else str(Path.cwd())
+
+    if "--archive" in flags:
+        archive_cards(vault_root, apply=("--apply" in flags))
+        return 0
+
+    if "--restore" in flags:
+        if restore_slug is None:
+            print("--restore 需要一个 <slug> 参数。")
+            print(_USAGE)
+            return 1
+        restore_card(vault_root, restore_slug)
+        return 0
+
+    if "--recover" in flags:
+        recover(vault_root)
+        return 0
+
+    if "--rename" in flags:
+        if not rename_old or not rename_new:
+            print("--rename 需要 <old> <new> 两个参数。")
+            print(_USAGE)
+            return 1
+        result = rename_card(vault_root, rename_old, rename_new)
+        return 0 if result["renamed"] else 1
+
+    if "--plan" in flags:
+        result = plan_compile(vault_root)
+        _print_plan(result)
+        if result["batch_limit_exceeded"]:
+            print(f"\n待编译 {len(result['to_compile'])} 条超上限，请分批提交（C7）。")
+            return 2
+        if result["journal_residue"]:
+            print("\n检测到非空 session journal 残留；请用 --recover 清理（配套延期）。")
+            return 3
+        return 0
+
+    if "--commit" in flags:
+        if commit_sid is None:
+            print("--commit 需要一个 <sid> 参数。")
+            print(_USAGE)
+            return 1
+        result = commit_session(commit_sid, vault_root)
+        _print_commit(result, commit_sid)
+        return 0
+
+    if "--sync" in flags:
+        new_slugs = sync_manifest(vault_root)
+        _print_sync(new_slugs)
+        return 0
+
+    # 无 flag / 未知 flag → 用法
+    print(_USAGE)
+    return 1
+
+
+_USAGE = """\
+用法: compile.py [--plan | --commit <sid> | --sync | --archive [--apply] | --restore <slug>] [vault_path]
+  --plan [vault]            算 raw sha256+adapter_version 与 manifest 双比对，输出待编译清单
+  --commit <sid> [vault]    读 session journal 作变更集，原子提交
+  --sync [vault]            新出现的 wiki 卡注册进 manifest（origin=manual）
+  --archive [--apply] [vault]  归档 raw 失联的单源卡到 archive/（dry-run / --apply 执行）
+  --restore <slug> [vault]  恢复归档卡到 wiki/
+  --recover [vault]         崩溃恢复：收敛 manifest 到与磁盘一致态 + 清 staging/journal
+  --rename <old> <new> [vault]  slug 改名：迁移 manifest + 全库替换双链 + 旧 slug 入 aliases
+vault_path 缺省 = 当前目录（假定在 vault 内执行）。
+退出码：0=成功/无事；1=用法错误/未知/未实现；2=batch 超限；3=journal 残留。"""
+
+
+def _parse_argv(args):
+    """拆 argv 为 (flags, positionals, commit_sid, rename_old, rename_new, restore_slug)。
+    --commit 吞下一个非 flag 参数作 sid；--rename 吞两个（old/new）；
+    --restore 吞一个（slug）；其余 --xxx 入 flags；非 flag 入 positionals。"""
+    flags, positionals, commit_sid = [], [], None
+    rename_old = rename_new = None
+    restore_slug = None
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--commit":
+            flags.append("--commit")
+            if i + 1 < len(args) and not args[i + 1].startswith("--"):
+                commit_sid = args[i + 1]
+                i += 1
+        elif a == "--rename":
+            flags.append("--rename")
+            if i + 1 < len(args) and not args[i + 1].startswith("--"):
+                rename_old = args[i + 1]
+                i += 1
+            if i + 1 < len(args) and not args[i + 1].startswith("--"):
+                rename_new = args[i + 1]
+                i += 1
+        elif a == "--restore":
+            flags.append("--restore")
+            if i + 1 < len(args) and not args[i + 1].startswith("--"):
+                restore_slug = args[i + 1]
+                i += 1
+        elif a.startswith("--"):
+            flags.append(a)
+        else:
+            positionals.append(a)
+        i += 1
+    return flags, positionals, commit_sid, rename_old, rename_new, restore_slug
+
+
+def _print_list(title, items):
+    print(f"{title} ({len(items)}):")
+    for it in items:
+        if isinstance(it, tuple):       # alias_conflicts 元组对
+            print(f"  - {it[0]} <-> {it[1]}")
+        else:
+            print(f"  - {it}")
+
+
+def _print_plan(result):
+    print("== plan 结果 ==")
+    _print_list("to_compile", result["to_compile"])
+    _print_list("skipped", result["skipped"])
+    _print_list("alias_conflicts", result["alias_conflicts"])
+    print(f"batch_limit_exceeded: {result['batch_limit_exceeded']}")
+    print(f"journal_residue: {result['journal_residue']}")
+
+
+def _print_commit(result, sid):
+    print(f"== commit {sid} 结果 ==")
+    _print_list("committed", result["committed"])
+    _print_list("skipped", result["skipped"])
+    _print_list("suspect", result["suspect"])
+
+
+def _print_sync(new_slugs):
+    print("== sync 结果 ==")
+    _print_list("新登记", new_slugs)
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(main(sys.argv[1:]))

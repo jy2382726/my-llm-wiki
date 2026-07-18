@@ -1,0 +1,24 @@
+# config.example — vault 编译运行配置模板（committed）。
+#
+# 用法：复制为 .scripts/config 并填值；config 由 .gitignore 忽略（运行期文件，含 endpoint）。
+# 键清单（spec 附录 C7 / SCHEMA §13）。
+
+# 编译模型名（the agent 编译时所用 LLM；按 your agent 实际填）。
+model: <your-compile-model>
+
+# API 端点（从环境变量取，不硬编码；此处仅占位，运行期由 env 注入）。
+api_endpoint: ${LLM_API_ENDPOINT}
+
+# 单次 --commit 的 raw 上限。超限 --plan 退出码非零 + 提示分批（不自动切）。
+# session 可跨多个 batch（每 batch 后落 checkpoint 支持续编）。
+# batch = commit 粒度、session = 续编粒度，二者不同（附录 C7）。
+compile_batch_limit: 10
+
+# stale 阈值默认天数（自 updated 起 > 此值 → status=stale，纯时间驱动，附录 C3）。
+stale_days_default: 90
+
+# stale 阈值按 tag 通配覆盖（键=tag 通配，值=天数）。卡的 tags 命中某 override 用其值，
+# 否则 fallback stale_days_default。
+# 首轮初值（T4 · RAG 主题）：AI 领域变化快，缩短 stale 阈值；其余 fallback stale_days_default(90)。
+domain_overrides:
+  "domain/ai/*": 60

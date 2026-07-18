@@ -5,3 +5,7 @@
 
 # superpowers SDD scratch（task brief / report / progress ledger / review diff；本地产物）
 /.superpowers/
+
+# Python 字节码缓存（engine + tests 跑 pytest 产生，不入仓）
+__pycache__/
+*.py[cod]

@@ -1,0 +1,604 @@
+#!/usr/bin/env python3
+"""lint.py — vault 结构层 lint 脚本（T5e）。
+
+由 the agent 或用户手动调用；负责可机器判别的**结构层**检查（Python 字符串能力范围内），
+**以报告为主**（不阻断编译、不改卡 / raw / manifest）。**语义判断**（术语归一 / tag 合并建议 /
+语义近重复 / stale 复查）由 the agent 周期性跑（AGENTS §6）。
+
+**实现进度**：`run_lint`（16 类结构 Finding）已实现（T5e + M1 summary/topic_structure + M4 raw_lost/references_archived）；CLI `main`
+已实现（T5f，默认跑 run_lint 报告 + 汇总）。`--refresh-topics`（F4）已实现：重生全库 topic 卡前两区
+（显式写动作，调 compile._regen_topics_two_zones）。配套延期：`--fix`（破坏性自动修，首交付仅报告）。
+语义层（术语归一 / tag 合并 / 语义近重复 / stale 复查）由 the agent 周期性跑（AGENTS §6），不在本脚本。
+
+复用 compile（同目录 import）：build_link_index（broken_link 解析）/ parse_card /
+load_manifest / _iter_wiki_cards。stdlib 优先（pathlib/re/datetime/fnmatch），runtime 零依赖。
+
+检查清单（16 rule，SCHEMA §7 / §10.2 / §9 / §8 / §5.3 / 附录 C3/C6）：
+    - orphan（0 入链 = 缺陷；topic/source 豁免；只计静态 [[wikilink]]）
+    - broken_link（[[x]] 经 slug 精确或 alias 大小写不敏感未命中）
+    - missing_frontmatter（卡无 frontmatter 或通用必填字段缺）
+    - summary（summary 含 [[ ]] 双链；缺 summary 由 missing_frontmatter 查）
+    - tag_near_dup（全库 tags 大小写近重复）
+    - manifest_missing_entry（卡存在但 manifest 无该 slug 条目）
+    - manifest_dangling_entry（manifest 有条目但卡文件缺失 或 type 不符）
+    - manifest_hash_stale（卡存在 + manifest 有条目但 content_hash ≠ 磁盘字节；CRLF 漂移兜底；warning，BL-1）
+    - conflicts_dead_link（conflicts[].card 指向不存在的 slug）
+    - unresolved_conflicts（卡有非空 conflicts 字段）
+    - stale（自 updated 起 > 阈值天；domain_overrides 命中用其值，否则 stale_days_default）
+    - confidence_collapse（status=stable 中 >80% high → 警告；分母=stable）
+    - tier1_eval_suggested（wiki/INDEX.md 行数 > 300）
+    - topic_structure（type=topic 卡缺 Dataview 块 / ![[嵌入]] / 静态 [[列表]] 任一区）
+    - raw_lost（卡 raw_hashes 指向的 raw 文件不存在；全源失联=可归档候选，部分失联=警告）
+    - references_archived（活跃卡 [[slug]] 指向归档卡；broken_link 改查 manifest 分流）
+
+真相源：vault/wiki/SCHEMA.md（各 lint 规则落点）+ spec §7 + 附录 C6。
+"""
+
+from pathlib import Path
+import datetime
+import fnmatch
+import re
+
+from compile import (build_link_index, load_manifest, parse_card, _iter_wiki_cards,
+                     _regen_topics_two_zones, _write_manifest, compute_raw_hash,
+                     PROTOCOL_DIR, TEMPLATES_DIR)
+
+
+# ============================================================================
+# 常量
+# ============================================================================
+
+# 通用必填 frontmatter 字段（SCHEMA §5）。
+_REQUIRED_FIELDS = ("id", "type", "title", "summary", "aliases", "tags",
+                    "status", "confidence", "created", "updated", "hash")
+
+# orphan 规则豁免的 type（SCHEMA §10.2）：topic（靠 tag 覆盖度）、source（靠反链）。
+_ORPHAN_EXEMPT_TYPES = ("topic", "source")
+
+# confidence_collapse 阈值（SCHEMA §7.4 / 附录 C3）：status=stable 中 >80% high → 警告。
+_COLLAPSE_RATIO = 0.80
+
+# tier1 预警阈值（附录 C6）：INDEX.md >300 行。
+_TIER1_INDEX_LINES = 300
+
+# stale 默认阈值（SCHEMA §7.3，无 config 时 fallback）。
+_STALE_DAYS_DEFAULT = 90
+
+# 全库级 Finding 用的哨兵 slug（非某卡）。
+_STAT_SLUG = "__stat__"
+_INDEX_SLUG = "__index__"
+_TAGS_SLUG = "__tags__"
+
+# [[wikilink]] 提取正则：[[ 后跟非 ] 内容，再 ]]。捕获组内可能含 `|display` / `#heading`。
+_WIKILINK_RE = re.compile(r"\[\[([^\]]+?)\]\]")
+
+# 围栏代码块正则（SCHEMA §10.2）：```dataview ... ``` 等块内的 [[link]] 不计入静态入链。
+# DOTALL 使 . 跨行；非贪婪匹配首个闭合 ```。未闭合围栏不匹配（保留原文，保守）。
+_FENCED_RE = re.compile(r"```.*?```", re.DOTALL)
+
+# topic_structure 规则用（F1 §6.4 三区）：Dataview 围栏块 / 嵌入 / 非围栏静态链接。
+# Dataview 块首行 ```dataview（不区分大小写，容忍 ```dataviewjs 等）。
+_DATAVIEW_RE = re.compile(r"```dataview", re.IGNORECASE)
+# 核心导读嵌入 ![[slug]]（区别于静态 [[slug]]）。
+_EMBED_RE = re.compile(r"!\[\[")
+# 静态成员列表链接 [[slug]]（负向后顾：排除 ![[ 前缀）。
+_STATIC_LINK_RE = re.compile(r"(?<!!)\[\[")
+
+
+# ============================================================================
+# config 解析（stale + domain_overrides；brief §5）
+# ----------------------------------------------------------------------------
+# compile._load_config 只解析顶层 compile_batch_limit，跳过 domain_overrides 嵌套块。
+# lint 的 stale 规则需要 stale_days_default（默认 90）+ domain_overrides。
+# 故 lint.py 自行解析这两个键。config 不存在/损坏 → 默认。
+# ============================================================================
+
+def _load_lint_config(vault_root) -> dict:
+    """读 <vault>/config（committed），无则 templates/config.example。
+    解析 stale_days_default（顶层 int，默认 90）+ domain_overrides（嵌套块，pattern→int）。
+    返回 {"stale_days_default": int, "domain_overrides": {pattern: int}}。"""
+    root = Path(vault_root)
+    cfg = root / "config"
+    if not cfg.exists():
+        cfg = TEMPLATES_DIR / "config.example"
+    result = {"stale_days_default": _STALE_DAYS_DEFAULT, "domain_overrides": {}}
+    if not cfg.exists():
+        return result
+
+    in_overrides = False
+    top_key_re = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):\s*(.*)$")
+    # domain_overrides 缩进行："pattern": value 或 pattern: value（值须为纯数字）。
+    override_re = re.compile(r'^\s*"?([^":\s]+)"?\s*:\s*(\d+)\s*$')
+
+    for line in cfg.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        m_top = top_key_re.match(line)
+        if m_top:
+            key, val = m_top.group(1), m_top.group(2).strip()
+            if key == "domain_overrides":
+                in_overrides = True
+                continue
+            in_overrides = False  # 任何其他顶层键重置 overrides 块
+            if key == "stale_days_default" and re.fullmatch(r"\d+", val):
+                result["stale_days_default"] = int(val)
+            continue
+        if in_overrides and (line.startswith(" ") or line.startswith("\t")):
+            m_ov = override_re.match(line)
+            if m_ov:
+                pat = m_ov.group(1).strip()
+                result["domain_overrides"][pat] = int(m_ov.group(2))
+    return result
+
+
+# ============================================================================
+# 辅助：链接解析 / 入链计数 / stale 阈值
+# ============================================================================
+
+def _link_target(raw):
+    """从 [[...]] 捕获内容取链接目标：剥 `|display`（显示别名）与 `#heading`（块引用）。"""
+    target = raw.split("|", 1)[0]   # 去显示文本
+    target = target.split("#", 1)[0]  # 去块引用
+    return target.strip()
+
+
+def _resolve(target, slugs, alias_to_slug):
+    """解析 [[target]] 到 slug；不可解析（断链）→ None。
+    §4.3：先精确匹配 slug，再大小写不敏感匹配 aliases。
+    冲突 alias（alias_to_slug[value] is None）→ 歧义，按 brief §4 视为"未确定命中"→
+    返回 None 但调用方区分（broken_link 对歧义不报）。"""
+    if target in slugs:
+        return target
+    low = target.lower()
+    if low in alias_to_slug:
+        return alias_to_slug[low]   # None 表示冲突 alias（歧义）
+    return None
+
+
+def _extract_links(body):
+    """yield 卡 body 中每个 [[...]] 的原始捕获内容（未 resolve）。"""
+    for m in _WIKILINK_RE.finditer(body):
+        yield m.group(1)
+
+
+def _strip_fenced_blocks(text):
+    """移除围栏代码块（``` ... ```，含 ```dataview）内的内容（SCHEMA §10.2）。
+    Dataview 查询块内的 [[link]] 不计为静态入链。未闭合围栏不匹配（保留原文，保守）。
+    行内反引码 `[[x]]` 不移除（SCHEMA 只要求 Dataview 块；行内双链极少，YAGNI）。"""
+    return _FENCED_RE.sub("", text)
+
+
+def _count_inbound(cards, slugs, alias_to_slug):
+    """扫所有卡 body 的 [[wikilink]]，建 slug→入链数（不计 INDEX / Dataview，只计静态 [[ ]]）。
+    自指（卡链到自己）不计。仅统计可解析到具体 slug 的链（断链/歧义不计）。
+    扫描前先 _strip_fenced_blocks 移除围栏代码块（SCHEMA §10.2）。"""
+    inbound = {c["slug"]: 0 for c in cards}
+    for c in cards:
+        body = _strip_fenced_blocks(c["body"])
+        for raw in _extract_links(body):
+            target = _link_target(raw)
+            if not target:
+                continue
+            resolved = _resolve(target, slugs, alias_to_slug)
+            if resolved and resolved != c["slug"]:  # 排除自指；歧义(None)不计
+                if resolved in inbound:
+                    inbound[resolved] += 1
+    return inbound
+
+
+def _stale_days_for_card(tags, config):
+    """卡 tags 命中某 domain_overrides 通配 → 用其值；否则 stale_days_default。
+    多 pattern 命中取首个（config 仅一条，确定性可接受）。"""
+    for tag in tags:
+        for pat, days in config["domain_overrides"].items():
+            if fnmatch.fnmatch(tag, pat):
+                return days
+    return config["stale_days_default"]
+
+
+def _days_since(updated_str):
+    """updated（YYYY-MM-DD）距今天数；不可解析 → None（不报 stale）。"""
+    if not updated_str:
+        return None
+    try:
+        d = datetime.date.fromisoformat(str(updated_str))
+    except (ValueError, TypeError):
+        return None
+    return (datetime.date.today() - d).days
+
+
+# ============================================================================
+# 逐 rule 检查
+# ============================================================================
+
+def _check_missing_frontmatter(c, findings):
+    """missing_frontmatter：卡无 frontmatter 或通用必填字段缺。severity=error。"""
+    fm = c["fm"]
+    if not fm:
+        findings.append({"rule": "missing_frontmatter", "slug": c["slug"],
+                         "severity": "error",
+                         "msg": "卡无 frontmatter"})
+        return
+    missing = [f for f in _REQUIRED_FIELDS if f not in fm]
+    if missing:
+        findings.append({"rule": "missing_frontmatter", "slug": c["slug"],
+                         "severity": "error",
+                         "msg": f"缺必填字段: {', '.join(missing)}"})
+
+
+def _check_summary(c, findings):
+    """summary：summary 含 [[ ]] → has_wikilink（warning）。
+    缺 summary 由 missing_frontmatter 统一查（summary 已入 _REQUIRED_FIELDS，免双报）。"""
+    fm = c["fm"]
+    if not fm:
+        return
+    summary = fm.get("summary")
+    if isinstance(summary, str) and _WIKILINK_RE.search(summary):
+        findings.append({"rule": "summary", "slug": c["slug"],
+                         "severity": "warning",
+                         "msg": "summary 含双链 [[ ]]（破坏 INDEX 纯文本孤儿规则 §10.2）"})
+
+
+def _check_topic_structure(c, findings):
+    """topic_structure：type=topic 的卡须含三区（Dataview 围栏块 + ![[嵌入]] + 非围栏静态 [[]]）。
+    缺任一 → warning（SCHEMA §6.4 / spec §5.5）。复用 _strip_fenced_blocks 区分围栏内外：
+    ① Dataview 块查原始 body；②③ 嵌入与静态链接查去围栏后的 body（嵌入/静态均在正文区）。"""
+    if not c["fm"] or c["fm"].get("type") != "topic":
+        return
+    body = c["body"]
+    issues = []
+    if not _DATAVIEW_RE.search(body):
+        issues.append("缺 Dataview 围栏块")
+    non_fenced = _strip_fenced_blocks(body)
+    if not _EMBED_RE.search(non_fenced):
+        issues.append("缺核心导读嵌入 ![[ ]]")
+    if not _STATIC_LINK_RE.search(non_fenced):
+        issues.append("缺静态成员列表 [[ ]]")
+    if issues:
+        findings.append({"rule": "topic_structure", "slug": c["slug"],
+                         "severity": "warning",
+                         "msg": "topic 三区结构不完整：" + "；".join(issues)})
+
+
+def _check_orphan(c, inbound, findings):
+    """orphan：非 topic/source 型且 0 入链 = 缺陷。severity=warning。
+    缺 frontmatter 的卡跳过（missing_frontmatter 已报，不重复 orphan，B5）。"""
+    if not c["fm"]:
+        return
+    ctype = c["fm"].get("type", "")
+    if ctype in _ORPHAN_EXEMPT_TYPES:
+        return
+    if inbound.get(c["slug"], 0) == 0:
+        findings.append({"rule": "orphan", "slug": c["slug"],
+                         "severity": "warning",
+                         "msg": f"0 入链（type={ctype or '未知'}，非 topic/source 豁免）"})
+
+
+def _check_broken_link(c, slugs, alias_to_slug, archived_slugs, findings):
+    """broken_link：[[x]] 经 slug 精确或 alias 大小写不敏感未命中。severity=error。
+    冲突 alias（歧义）不报 broken_link（保守，brief §4）。
+    F3：target 是 archived slug（manifest archived=true）→ 报 references_archived（非 broken_link）。
+    扫描前先 _strip_fenced_blocks 移除围栏代码块（SCHEMA §10.2；与 _count_inbound
+    入链计数对称，Dataview 块内 [[link]] 不计静态出链）。"""
+    body = _strip_fenced_blocks(c["body"])
+    seen = set()  # 同卡同 target 去重（A11：报全部断链，不 early return 刷屏）
+    for raw in _extract_links(body):
+        target = _link_target(raw)
+        if not target or target in seen:
+            continue
+        if target in slugs:
+            continue
+        low = target.lower()
+        if low in alias_to_slug:
+            continue  # 解析命中（含歧义 None 哨兵，保守不报）
+        seen.add(target)
+        if target in archived_slugs:
+            findings.append({"rule": "references_archived", "slug": c["slug"],
+                             "severity": "warning",
+                             "msg": f"引用归档卡 [[{target}]]（已移至 archive/）"})
+        else:
+            findings.append({"rule": "broken_link", "slug": c["slug"],
+                             "severity": "error",
+                             "msg": f"断链 [[{target}]] 未命中现存卡 / alias"})
+
+
+def _check_conflicts(c, slugs, findings):
+    """conflicts_dead_link（conflicts[].card 指向不存在 slug；warning）
+    + unresolved_conflicts（卡有非空 conflicts；info）。"""
+    conflicts = c["fm"].get("conflicts")
+    if not conflicts or not isinstance(conflicts, list):
+        return
+    findings.append({"rule": "unresolved_conflicts", "slug": c["slug"],
+                     "severity": "info",
+                     "msg": f"卡有 {len(conflicts)} 条未决 conflicts"})
+    for entry in conflicts:
+        if isinstance(entry, dict):
+            ref = entry.get("card", "")
+            if ref and ref not in slugs:
+                findings.append({"rule": "conflicts_dead_link", "slug": c["slug"],
+                                 "severity": "warning",
+                                 "msg": f"conflicts 引用已删卡 [[{ref}]]"})
+
+
+def _check_stale(c, config, findings):
+    """stale：自 updated 起 > 阈值天（domain_overrides 命中用其值，否则 default）。
+    纯时间驱动；confidence=high 子集在 msg 标"高危复查"。severity=warning。"""
+    days = _days_since(c["fm"].get("updated", ""))
+    if days is None:
+        return
+    threshold = _stale_days_for_card(_card_tags(c["fm"]), config)
+    if days > threshold:
+        extra = "（高危复查：confidence=high）" if c["fm"].get("confidence") == "high" else ""
+        findings.append({"rule": "stale", "slug": c["slug"],
+                         "severity": "warning",
+                         "msg": f"自 updated 起 {days} 天 > 阈值 {threshold}{extra}"})
+
+
+def _card_tags(fm):
+    """从 frontmatter 取 tags（list[str]）；容忍标量 / 缺失 → list。"""
+    tags = fm.get("tags", [])
+    if isinstance(tags, str):
+        return [tags]
+    if isinstance(tags, list):
+        return [str(t) for t in tags]
+    return []
+
+
+def _check_tag_near_dup(cards, findings):
+    """tag_near_dup：全库 tags 大小写近重复（domain/AI vs domain/ai）。severity=warning。
+    同一 lower 形式有 ≥2 种原始拼写 → 报告。"""
+    by_lower = {}  # lower_tag -> set(原始拼写)
+    for c in cards:
+        for t in _card_tags(c["fm"]):
+            by_lower.setdefault(t.lower(), set()).add(t)
+    for low, variants in by_lower.items():
+        if len(variants) >= 2:
+            findings.append({"rule": "tag_near_dup", "slug": _TAGS_SLUG,
+                             "severity": "warning",
+                             "msg": f"tag 大小写近重复: {' vs '.join(sorted(variants))}"})
+
+
+def _check_manifest_missing(cards, manifest, findings):
+    """manifest_missing_entry：卡存在但 manifest 无该 slug 条目。severity=warning。"""
+    for c in cards:
+        if c["slug"] not in manifest:
+            findings.append({"rule": "manifest_missing_entry", "slug": c["slug"],
+                             "severity": "warning",
+                             "msg": "卡存在但 manifest 未登记（请跑 compile.py --sync）"})
+
+
+def _check_manifest_dangling(cards, manifest, findings):
+    """manifest_dangling_entry：manifest 有条目但卡文件缺失，或 type 与卡不符。severity=warning。
+    注：manifest 无 dir 字段；type↔dir 1:1（SCHEMA §2），查 type 即等价查 dir（C2）。
+    F3：archived=true 条目跳过（归档卡在 archive/ 不在 wiki/，非 dangling）。"""
+    cards_by_slug = {c["slug"]: c for c in cards}
+    for slug, entry in manifest.items():
+        if isinstance(entry, dict) and entry.get("archived"):
+            continue                    # F3：归档卡在 archive/ 不在 wiki/，非 dangling
+        if slug not in cards_by_slug:
+            findings.append({"rule": "manifest_dangling_entry", "slug": slug,
+                             "severity": "warning",
+                             "msg": "manifest 有条目但卡文件缺失"})
+            continue
+        fm_type = cards_by_slug[slug]["fm"].get("type", "")
+        man_type = entry.get("type", "") if isinstance(entry, dict) else ""
+        if man_type and fm_type and man_type != fm_type:
+            findings.append({"rule": "manifest_dangling_entry", "slug": slug,
+                             "severity": "warning",
+                             "msg": f"manifest type({man_type}) 与卡 type({fm_type}) 不符"})
+
+
+def _check_manifest_hash_stale(cards, manifest, findings):
+    """manifest_hash_stale：卡在 wiki/ + manifest 有 dict 条目 + content_hash 存在
+    且 ≠ 磁盘卡字节 hash（read_bytes，跨平台口径 L11/L13）。severity=warning（BL-1）。
+    archived 卡不在 cards（_iter_wiki_cards 扫 wiki/），自然豁免（与 dangling 一致）；
+    manual 卡（raw_hashes={}）也查——content_hash 须与磁盘一致。"""
+    for c in cards:
+        entry = manifest.get(c["slug"])
+        if not isinstance(entry, dict):
+            continue                          # missing/dangling 另有 rule 报
+        man_hash = entry.get("content_hash")
+        if not man_hash:
+            continue                          # 无 content_hash（异常条目）不报，避免噪音
+        if compute_raw_hash(c["path"]) != man_hash:
+            findings.append({"rule": "manifest_hash_stale", "slug": c["slug"],
+                             "severity": "warning",
+                             "msg": "manifest content_hash ≠ 磁盘卡字节（被改未 commit / CRLF 漂移）"})
+
+
+def _check_raw_lost(manifest, vault_root, findings):
+    """raw_lost：卡 raw_hashes 键指向的 raw 文件不存在 → finding（F3）。
+    全源失联 = 可归档候选（warning）；部分失联 = 警告（warning）；manual 卡（raw_hashes={}）不涉及。
+    severity=warning。扫描 manifest 条目（不扫 wiki 卡），故无需 cards 参数。"""
+    root = Path(vault_root)
+    for slug, entry in manifest.items():
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("archived"):
+            continue  # 已归档卡不报 raw_lost
+        raw_hashes = entry.get("raw_hashes", {})
+        if not raw_hashes:
+            continue  # manual 卡不涉及
+        lost = [rp for rp in raw_hashes.keys() if not (root / rp).exists()]
+        if not lost:
+            continue
+        if len(lost) == len(raw_hashes):
+            findings.append({"rule": "raw_lost", "slug": slug,
+                             "severity": "warning",
+                             "msg": f"raw 全源失联（{', '.join(lost)}）→ 可归档候选（--archive）"})
+        else:
+            findings.append({"rule": "raw_lost", "slug": slug,
+                             "severity": "warning",
+                             "msg": f"raw 部分失联（{', '.join(lost)}）→ 仅警告，不归档"})
+
+
+def _check_confidence_collapse(cards, findings):
+    """confidence_collapse：status=stable 中 >80% high → 警告（分母=stable，排除 draft）。
+    severity=warning。全库级，slug 用哨兵。"""
+    stable = [c for c in cards if c["fm"].get("status") == "stable"]
+    if not stable:
+        return
+    high = sum(1 for c in stable if c["fm"].get("confidence") == "high")
+    ratio = high / len(stable)
+    if ratio > _COLLAPSE_RATIO:
+        findings.append({"rule": "confidence_collapse", "slug": _STAT_SLUG,
+                         "severity": "warning",
+                         "msg": (f"confidence 防塌缩警告：stable 卡 {high}/{len(stable)} "
+                                 f"({ratio:.0%}) 为 high > {_COLLAPSE_RATIO:.0%}")})
+
+
+def _check_tier1_index(root, findings):
+    """tier1_eval_suggested：wiki/INDEX.md 行数 > 300 → 建议评估 Tier 1。severity=info。"""
+    idx = root / "wiki" / "INDEX.md"
+    if not idx.exists():
+        return
+    try:
+        n = len(idx.read_text(encoding="utf-8").splitlines())
+    except OSError:
+        return
+    if n > _TIER1_INDEX_LINES:
+        findings.append({"rule": "tier1_eval_suggested", "slug": _INDEX_SLUG,
+                         "severity": "info",
+                         "msg": f"INDEX.md {n} 行 > {_TIER1_INDEX_LINES}，建议评估 Tier 1"})
+
+
+# ============================================================================
+# run_lint（入口）
+# ============================================================================
+
+def run_lint(vault_root) -> list:
+    """对 vault 全库跑结构层 lint，返回 list[Finding]（dict，字段 rule/slug/msg/severity）。
+    以报告为主（不阻断编译）。复用 compile.build_link_index / parse_card / load_manifest /
+    _iter_wiki_cards。
+
+    Finding = {"rule": str, "slug": str, "msg": str, "severity": str}
+    severity ∈ {"error", "warning", "info"}。
+    """
+    root = Path(vault_root)
+    findings = []
+
+    # 收集全库卡（slug / dir / fm / body / path）
+    cards = []
+    for slug, tdir, fm in _iter_wiki_cards(root):
+        path = root / "wiki" / tdir / f"{slug}.md"
+        try:
+            _, body = parse_card(str(path))
+        except Exception:
+            body = ""
+        cards.append({"slug": slug, "dir": tdir, "fm": fm, "body": body, "path": path})
+
+    slugs = {c["slug"] for c in cards}
+    _slugs_idx, alias_to_slug = build_link_index(root)
+
+    # 入链计数（orphan 用）
+    inbound = _count_inbound(cards, slugs, alias_to_slug)
+
+    # config（stale 阈值）
+    config = _load_lint_config(root)
+
+    # manifest + archived_slugs（broken_link 查归档卡用，F3）
+    manifest = load_manifest(root)
+    archived_slugs = {s for s, e in manifest.items()
+                      if isinstance(e, dict) and e.get("archived")}
+
+    # 逐卡 rule
+    for c in cards:
+        _check_missing_frontmatter(c, findings)
+        _check_summary(c, findings)
+        _check_topic_structure(c, findings)
+        _check_orphan(c, inbound, findings)
+        _check_broken_link(c, slugs, alias_to_slug, archived_slugs, findings)
+        _check_conflicts(c, slugs, findings)
+        _check_stale(c, config, findings)
+
+    # 全库级 rule
+    _check_tag_near_dup(cards, findings)
+    _check_manifest_missing(cards, manifest, findings)
+    _check_manifest_dangling(cards, manifest, findings)
+    _check_manifest_hash_stale(cards, manifest, findings)   # BL-1
+    _check_raw_lost(manifest, root, findings)
+    _check_confidence_collapse(cards, findings)
+    _check_tier1_index(root, findings)
+
+    return findings
+
+
+def main(argv) -> int:
+    """CLI 路由：默认 run_lint 报告；--fix 首交付仅报告不修（配套延期）；
+    --refresh-topics（F4）重生全库 topic 卡前两区（显式写动作）。
+
+    argv = list[str]（不含脚本名，sys.argv[1:]）。
+    退出码：0=报告 / refresh 完成（不阻断）；1=未知 flag。
+    vault_root 推断：最后一个非 flag 位置参数；缺省 = cwd。"""
+    positionals, has_fix, has_refresh, has_unknown = _parse_lint_argv(list(argv))
+
+    # --refresh-topics（F4 手动入口 · 显式写动作）：调 compile._regen_topics_two_zones
+    # 重生全库 topic 卡前两区 + 同步 manifest content_hash。
+    if has_refresh:
+        vault_root = positionals[-1] if positionals else str(Path.cwd())
+        changed = _regen_topics_two_zones(vault_root)
+        if changed:
+            manifest = load_manifest(vault_root)
+            for slug, new_hash in changed.items():
+                if slug in manifest:
+                    manifest[slug]["content_hash"] = new_hash
+            _write_manifest(vault_root, manifest)
+        names = ", ".join(sorted(changed)) if changed else "无"
+        print(f"--refresh-topics: 重生 {len(changed)} 张 topic 卡的前两区（{names}）。")
+        return 0
+
+    if has_unknown:
+        print(_LINT_USAGE)
+        return 1
+
+    if has_fix:
+        print("--fix 破坏性自动修配套延期，首交付仅报告。")
+
+    vault_root = positionals[-1] if positionals else str(Path.cwd())
+    findings = run_lint(vault_root)
+    _print_findings(findings)
+    return 0
+
+
+_LINT_USAGE = """\
+用法: lint.py [--fix] [--refresh-topics] [vault_path]
+  (默认) [vault]          跑结构层 lint，输出 findings + 汇总（报告为主，不阻断）
+  --fix [vault]           破坏性自动修配套延期，首交付仅报告
+  --refresh-topics [vault]  重生全库 topic 卡前两区（zone①静态列表 + ②Dataview，F4）
+                           显式写动作：改 wiki/topics/*.md + 同步 manifest content_hash；
+                           zone③导读嵌入不触碰。两入口之一（另一为 compile.py --commit 自动）。
+vault_path 缺省 = 当前目录。退出码：0=完成；1=未知 flag。"""
+
+
+def _parse_lint_argv(args):
+    """拆 argv 为 (positionals, has_fix, has_refresh, has_unknown)。"""
+    positionals = []
+    has_fix = has_refresh = has_unknown = False
+    for a in args:
+        if a == "--fix":
+            has_fix = True
+        elif a == "--refresh-topics":
+            has_refresh = True
+        elif a.startswith("--"):
+            has_unknown = True
+        else:
+            positionals.append(a)
+    return positionals, has_fix, has_refresh, has_unknown
+
+
+def _print_findings(findings):
+    """逐条打印 finding（rule | slug | severity | msg）+ severity 汇总计数。"""
+    print(f"== lint 结果（共 {len(findings)} 条）==")
+    for f in findings:
+        print(f"[{f['severity']}] {f['rule']} | {f['slug']} | {f['msg']}")
+    counts = {}
+    for f in findings:
+        counts[f["severity"]] = counts.get(f["severity"], 0) + 1
+    parts = [f"{sev}: {n}" for sev, n in sorted(counts.items())]
+    print("汇总: " + (", ".join(parts) if parts else "无 finding"))
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(main(sys.argv[1:]))
