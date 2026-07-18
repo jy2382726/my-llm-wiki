@@ -605,6 +605,21 @@ def test_check_raw_type_unknown_passes_known_types(tmp_path):
     assert findings == []
 
 
+def test_check_raw_type_unknown_dedup_same_rtype(tmp_path):
+    """I2：同一未知 rtype 多文件去重只报一次（钉死 seen set 契约）。
+    若有人误删 seen 改成每文件报，此测试转 RED。"""
+    import lint
+    v = tmp_path
+    (v / "raw" / "report").mkdir(parents=True)
+    (v / "raw" / "report" / "a.md").write_text("# a", encoding="utf-8")
+    (v / "raw" / "report" / "b.md").write_text("# b", encoding="utf-8")
+    (v / "raw" / "report" / "c.md").write_text("# c", encoding="utf-8")
+    findings = []
+    lint._check_raw_type_unknown(v, findings)
+    assert len(findings) == 1
+    assert findings[0]["slug"] == "report"
+
+
 def test_run_lint_aggregates_raw_type_unknown(tmp_path):
     """端到端：run_lint 整体扫描时聚合 raw_type_unknown（防漏注册假绿）。"""
     import lint

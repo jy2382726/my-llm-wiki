@@ -420,7 +420,10 @@ def _check_raw_lost(manifest, vault_root, findings):
 def _check_raw_type_unknown(vault_root, findings):
     """raw_type_unknown：raw 路径首段 ∉ 6 类封闭集 → warning。severity=warning（BL-3）。
     扫 raw/**/*.md，取首段（raw/<type>/...）判 ∈ _RAW_TYPES；同一 rtype 去重只报一次。
-    SCHEMA §2.5。与 _check_raw_lost 同构（接 vault_root + mutate findings，不需 cards）。"""
+    SCHEMA §2.5。与 _check_raw_lost 同构（接 vault_root + mutate findings，不需 cards）。
+
+    Edge case：直接落 raw/ 根（无 <type> 子目录）的 md（如 raw/foo.md）→ parts[0]="foo.md"
+    被按 unknown type 报、slug=foo.md（属结构错放，行为合理；约定 raw 必须落在 <type>/ 下）。"""
     raw_root = Path(vault_root) / "raw"
     if not raw_root.exists():
         return
