@@ -807,7 +807,7 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 - Test: `tests/test_ingest_front.py`
 
 **Interfaces:**
-- Produces: `mineru_mode() -> bool`（读 env）、`check_mineru_reachable() -> bool`、`convert_mineru(file) -> (md|None, status, error)`。
+- Produces: `mineru_mode() -> bool`（读 env）、`check_mineru_reachable() -> bool`、`convert_mineru(file) -> (md|None, status, error)`、`_sniff_kind(path) -> str`（文件头 magic 校验，伪二进制拦截）。
 
 > **⚠ Spike 前置 Gate（spike 未完成 → Task 6 不开始）**：MinerU 在线免费 API 的 endpoint / 请求格式 / 响应字段名 / 是否需 token / 同步 or 轮询，spec 标注「实施时核实」。**先手动 spike，产出 4 个确定值填入下方代码，再进 Step 1**——spike 是 Task 6 的硬前置（非可选准备）；未做 spike 则 `_MINERU_ENDPOINT` 仍含 `...`，`convert_mineru` 入口 guard 会直接返 `failed`（见 Step 3 #13），L1 mock 测试需 patch endpoint 绕过 guard、L2 真跑会 FAIL（fail-by-design）。
 >
@@ -884,6 +884,20 @@ def test_pdf_uses_markitdown_when_switch_off(tmp_path, monkeypatch):
     import json
     idx = json.loads((v / ".ingest-in" / "_index.json").read_text(encoding="utf-8"))
     assert idx[0]["converter"] == "markitdown-local"
+
+
+def test_sniff_blocks_fake_pdf(tmp_path, monkeypatch):
+    """伪 PDF（.pdf 但文件头非 %PDF）→ unsupported，不送 MinerU（magic 护栏保护配额）。"""
+    import json
+    monkeypatch.setattr(ingest_front, "check_mineru_reachable", lambda timeout=5: True)
+    v = tmp_path / "vault"; v.mkdir()
+    src = tmp_path / "in"; src.mkdir()
+    (src / "fake.pdf").write_text("我其实是纯文本", encoding="utf-8")  # 无 %PDF 头
+    rc = ingest_front.main([str(src), str(v)])
+    assert rc == 0
+    idx = json.loads((v / ".ingest-in" / "_index.json").read_text(encoding="utf-8"))
+    assert idx[0]["status"] == "unsupported"
+    assert "文件头" in idx[0]["quality_note"]
 ```
 
 - [ ] **Step 2: 运行验失败**
@@ -896,6 +910,28 @@ Expected: FAIL（`mineru_mode`/`convert_mineru` 不存在）。
 在 `ingest_front.py` 顶部 import 加 `import urllib.request, urllib.error`。加函数：
 
 ```python
+_EXT_TO_KIND = {".pdf": "pdf", ".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg",
+                ".gif": "gif", ".bmp": "bmp", ".webp": "webp", ".tiff": "tiff"}
+
+
+def _sniff_kind(path: Path) -> str:
+    """读文件头判二进制实际类型（pdf/图片）；文本/Office ZIP 返回 ''（无 magic 或共用 PK 头）。
+    防扩展名误命名送 MinerU 浪费配额（magic 护栏）。"""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(12)
+    except OSError:
+        return ""
+    if head.startswith(b"%PDF"):                                    return "pdf"
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):                        return "png"
+    if head.startswith(b"\xff\xd8\xff"):                            return "jpeg"
+    if head.startswith(b"GIF8"):                                    return "gif"
+    if head.startswith(b"BM"):                                      return "bmp"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":               return "webp"
+    if head.startswith(b"II*\x00") or head.startswith(b"MM\x00*"):  return "tiff"
+    return ""
+
+
 _MINERU_ENDPOINT = "https://mineru.net/api/..."  # ⚠ spike 确认后填实测 endpoint
 
 
@@ -952,6 +988,12 @@ def convert_mineru(file: Path):
 
 ```python
         elif ext in _EXT_MINERU:
+            actual = _sniff_kind(f)
+            if actual == "" or actual != _EXT_TO_KIND.get(ext):
+                # 扩展名与文件头不符（伪 PDF/图片）→ unsupported，不送 MinerU 省配额（magic 护栏）
+                e = _entry(f, "unsupported")
+                e["quality_note"] = f"扩展名 {ext} 与文件头（{actual or '非二进制'}）不符，跳过 MinerU"
+                entries.append(e); continue
             if not mineru_mode():
                 # 开关关：PDF/图片走本地 markitdown（图片 markitdown 弱，记 note）
                 if not check_markitdown():
@@ -1437,4 +1479,4 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 
 ---
 
-*Plan 基于 spec v3（`docs/superpowers/specs/2026-07-18-bl3-ingest-front-design.md`）。**经 4 轮对抗审查**：v2 修 15 条（TDD 顺序纠正 / slug 冲突 `-{n}` / lint 签名同构 / MinerU spike 硬化 / fixtures 落死）；**v3 修 14 条测试断言硬化**（.gitignore 断言 / adapter_version 内容驱动契约测 / 正则锁首列防截断 / convert_markitdown+mineru 统一 3-tuple / endpoint 占位 guard / rc=2 silent 全失败保护 / fixture 存在性 gate fail-not-skip / `_markitdown_version` force_refresh 隔离 等，见 commit log）。**唯一剩余执行期 spike**：MinerU 在线 API 协议（Task 6 **前置 Gate**——spike 未完成则 Task 6 不开始）；fixtures 来源 / xlsx 行为已在本 plan 内落死。*
+*Plan 基于 spec v3（`docs/superpowers/specs/2026-07-18-bl3-ingest-front-design.md`）。**经 4 轮对抗审查**：v2 修 15 条（TDD 顺序纠正 / slug 冲突 `-{n}` / lint 签名同构 / MinerU spike 硬化 / fixtures 落死）；**v3 修 14 条测试断言硬化**（.gitignore 断言 / adapter_version 内容驱动契约测 / 正则锁首列防截断 / convert_markitdown+mineru 统一 3-tuple / endpoint 占位 guard / rc=2 silent 全失败保护 / fixture 存在性 gate fail-not-skip / `_markitdown_version` force_refresh 隔离 等，见 commit log）；**v3.1 MinerU 分支加 magic 文件头护栏**（`_sniff_kind`——伪 PDF/图片扩展名 ≠ 文件头 → unsupported 省 MinerU 配额；Office/文本类无 magic 不校验，按 YAGNI）。**唯一剩余执行期 spike**：MinerU 在线 API 协议（Task 6 **前置 Gate**——spike 未完成则 Task 6 不开始）；fixtures 来源 / xlsx 行为已在本 plan 内落死。*
