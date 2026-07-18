@@ -1834,3 +1834,29 @@ def test_migrate_protocol_version_backfills(tmp_path):
     assert man["a"]["protocol_version"] == compile.compute_protocol_version()
     # 幂等：再跑无变更
     assert compile.migrate_protocol_version(str(root)) == {"migrated": []}
+
+
+def test_migrate_protocol_version_force_refreshes_stale(tmp_path):
+    """force=True 刷新落后 protocol_version 到当前（不只补缺；协议变更后确认对齐）。"""
+    import compile
+    root = tmp_path
+    (root / "wiki" / "concepts").mkdir(parents=True)
+    (root / "wiki" / "concepts" / "a.md").write_text(
+        "---\nid: a\ntype: concept\ntitle: A\nsummary: s\naliases: []\n"
+        "tags: [domain/x]\nstatus: stable\nconfidence: high\n"
+        "created: 2026-07-18\nupdated: 2026-07-18\nhash: h\n---\n# A\nbody\n",
+        encoding="utf-8")
+    current = compile.compute_protocol_version()
+    # 已有 protocol_version 但落后（旧值）
+    compile._write_manifest(root, {"a": {"type": "concept", "protocol_version": "oldstalevalue"}})
+    # force=False（默认）不刷新已有落后卡（幂等补缺）
+    assert compile.migrate_protocol_version(str(root)) == {"migrated": []}
+    man = compile.load_manifest(root)
+    assert man["a"]["protocol_version"] == "oldstalevalue"  # 未刷新
+    # force=True 刷新落后到当前
+    result = compile.migrate_protocol_version(str(root), force=True)
+    assert result == {"migrated": ["a"]}
+    man = compile.load_manifest(root)
+    assert man["a"]["protocol_version"] == current
+    # force 幂等：再跑（已对齐）无变更
+    assert compile.migrate_protocol_version(str(root), force=True) == {"migrated": []}

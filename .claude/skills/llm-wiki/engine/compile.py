@@ -1357,20 +1357,25 @@ def bootstrap_vault(new_vault_path) -> dict:
     return {"bootstrapped": str(root)}
 
 
-def migrate_protocol_version(vault_root) -> dict:
-    """一次性迁移：给所有缺 protocol_version 的 manifest 条目补当前值（§9.4 迁移）。
-    已有值的条目不动（幂等）。返回 {"migrated": [slug]}（实际补写的）。"""
+def migrate_protocol_version(vault_root, force=False) -> dict:
+    """迁移：给 protocol_version 落后于当前的 manifest 条目刷新。
+    - force=False（默认）：只补**缺** protocol_version 的（迁移期 backfill，幂等）。
+    - force=True：刷新所有 protocol_version ≠ 当前的（含缺；协议变更后确认对齐，不重编内容）。
+    返回 {"migrated": [slug]}（实际刷新的；已对齐的不计入，幂等）。"""
     root = Path(vault_root)
     manifest = load_manifest(root)
     current = compute_protocol_version()
     migrated = []
     for slug, entry in manifest.items():
-        if isinstance(entry, dict) and "protocol_version" not in entry:
+        if not isinstance(entry, dict):
+            continue
+        pv = entry.get("protocol_version")
+        if (force and pv != current) or (not force and pv is None):
             entry["protocol_version"] = current
             migrated.append(slug)
     if migrated:
         _write_manifest(root, manifest)
-    print(f"迁移：{len(migrated)} 条目补 protocol_version（{', '.join(migrated) or '无'}）。")
+    print(f"迁移：{len(migrated)} 条目{'强制刷新' if force else '补'} protocol_version（{', '.join(migrated) or '无'}）。")
     return {"migrated": migrated}
 
 
@@ -1571,7 +1576,7 @@ def main(argv) -> int:
         return 0 if result["bootstrapped"] else 1
 
     if "--migrate-protocol-version" in flags:
-        result = migrate_protocol_version(vault_root)
+        result = migrate_protocol_version(vault_root, force="--force" in flags)
         return 0
 
     if "--archive" in flags:
@@ -1638,7 +1643,7 @@ _USAGE = """\
   --recover [vault]         崩溃恢复：收敛 manifest 到与磁盘一致态 + 清 staging/journal
   --rename <old> <new> [vault]  slug 改名：迁移 manifest + 全库替换双链 + 旧 slug 入 aliases
   --bootstrap <new-vault-path>  新建空 vault（目录骨架 + 空 INDEX/log/manifest + config + .gitignore + git init）
-  --migrate-protocol-version [vault]  一次性给缺 protocol_version 的 manifest 条目补当前值
+  --migrate-protocol-version [vault] [--force]  补/刷新 manifest 条目 protocol_version（--force 刷新落后到当前）
 vault_path 缺省 = 当前目录（假定在 vault 内执行）。
 退出码：0=成功/无事；1=用法错误/未知/未实现；2=batch 超限；3=journal 残留。"""
 
