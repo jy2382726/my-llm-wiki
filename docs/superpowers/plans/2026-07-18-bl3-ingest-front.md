@@ -37,26 +37,54 @@
 | `tests/test_ingest_front.py` | ingest_front 单测（L1 mock） | 新建 |
 | `tests/test_lint.py` | lint 单测 | 扩展（raw_type_unknown + 镜像契约） |
 | `tests/test_compile.py` | compile 单测 | 扩展（镜像契约，或并入 test_lint） |
-| `tests/fixtures/` | L2 PDF 样本 | 新建（文字/扫描/表格 3 份） |
+| `tests/fixtures/` | L2 样本 + 合成脚本 | 新建（3 PDF + sample.xlsx + make_pdfs.py） |
 
 ---
 
 ## Task 1: raw type 单一源体系（SCHEMA 章节 + 镜像常量 + 契约测试）
 
 **Files:**
-- Modify: `.claude/skills/llm-wiki/protocol/SCHEMA.md`（§2 后插入 raw type 章节）
-- Modify: `.claude/skills/llm-wiki/engine/compile.py:1363-1364`（抽常量）
+- Modify: `.claude/skills/llm-wiki/protocol/SCHEMA.md`（§2 后插入 raw type 章节 + §0 目录 + §2.5 护栏小节）
+- Modify: `.claude/skills/llm-wiki/engine/compile.py`（抽 `_BOOTSTRAP_RAW_TYPES` 常量 + 同步 :1075 注释）
 - Modify: `.claude/skills/llm-wiki/engine/lint.py`（加 `_RAW_TYPES`）
 - Test: `tests/test_lint.py`（加镜像契约测试）
+- Test: `tests/test_compile.py:1813-1815`（既有 bootstrap 测试硬编码 5 目录 → 改用常量）
 
 **Interfaces:**
 - Produces: `compile._BOOTSTRAP_RAW_TYPES`（tuple，6 元素）、`lint._RAW_TYPES`（tuple，6 元素）、SCHEMA.md 新章节「raw type 标准集」。后续 task 引用这些。
 
-- [ ] **Step 1: 在 SCHEMA.md §2 后插入 raw type 章节**
+- [ ] **Step 1: 写镜像契约测试（RED 先行）**
 
-在 `.claude/skills/llm-wiki/protocol/SCHEMA.md` §2（8 种 card type）末尾的 `> type 集合**闭合**...` 之后、`---` 分隔线之前，插入：
+在 `tests/test_lint.py` 末尾加（engine 在 sys.path 由 `tests/conftest.py` 统一处理，见现有 test_compile/test_lint）：
+
+```python
+def test_raw_type_single_source_mirror():
+    """SCHEMA §2.5 raw type 集 == compile bootstrap == lint 白名单（防 BL-17 式漂移）。"""
+    import re
+    from pathlib import Path
+    import compile as compile_mod
+    import lint as lint_mod
+
+    schema = Path(".claude/skills/llm-wiki/protocol/SCHEMA.md").read_text(encoding="utf-8")
+    # 抓 §2.5 表格的 raw type 列：| `web` | ... 行
+    m = re.search(r"## 2\.5 raw type 标准集.*?(?=\n## )", schema, re.S)
+    assert m, "SCHEMA §2.5 raw type 章节缺失"
+    table = m.group(0)
+    schema_types = tuple(re.findall(r"\|\s*`([a-z]+)`\s*\|", table)[:6])
+    assert schema_types == compile_mod._BOOTSTRAP_RAW_TYPES == lint_mod._RAW_TYPES
+```
+
+- [ ] **Step 2: 运行验 RED（此时三处皆未改 → 真 FAIL）**
+
+Run: `python -m pytest tests/test_lint.py::test_raw_type_single_source_mirror -v`
+Expected: FAIL（`AttributeError: module 'compile' has no attribute '_BOOTSTRAP_RAW_TYPES'`，或 SCHEMA §2.5 章节缺失正则不中）。这是真 RED——三处实现尚未动（先写测试验失败，再改实现，符合 TDD）。
+
+- [ ] **Step 3: SCHEMA.md §2 后插入 raw type 章节（§2.5）**
+
+在 `.claude/skills/llm-wiki/protocol/SCHEMA.md` 中，**整体替换**原 §2（8 种 card type）末尾的 `> type 集合**闭合**...` 引文之后、`## 3. tags 命名规范` 之前的那条 `---` 分隔线，为下列完整段（含 §2.5 章节本体 + 前后分隔线）。替换后视觉效果：§2 引文 → `---` → §2.5 → `---` → §3，**只一条 `---` 夹在 §2.5 与 §3 之间，不出现连续两条 `---`**：
 
 ```markdown
+> type 集合**闭合**：新增 type 须用户显式批准（spec §2.3 越界守则）。8 type 之外无其他值。
 
 ---
 
@@ -76,21 +104,32 @@
 **单一源 + 镜像**：本表是 raw type 集合的真相源；`compile._BOOTSTRAP_RAW_TYPES`（bootstrap 建 raw 目录）与 `lint._RAW_TYPES`（`raw_type_unknown` 白名单）是镜像。`tests/test_lint.py` 契约测试断言三者一致。
 
 **raw type ≠ card type**：`doc` 等仅定 raw 路径首段；编卡 card type（§2 八种）由 agent 按内容性质自主选——document 类 raw 常编 `source` 或 `concept`。`adapter_version` 按 raw type 算（`compile.py` commit_session，L3 口径）。
+
+**护栏（lint `raw_type_unknown`，Task 2 实现）**：raw 路径首段 ∉ 上表 6 类 → lint warning。兜底自动归一化（BL-3 ingest_front）误造第 7 个 type 时兜住。
+
+---
 ```
 
-（同时检查 `.claude/skills/llm-wiki/protocol/AGENTS.md`：grep `raw.*type\|paper.*chat\|web.*code` 类，若 AGENTS 已有 raw type 列举段（如数据流图/分类说明），同步为 6 类封闭集 + doc 兜底；无则略。）
+同时在 SCHEMA.md §0 目录（`2. [8 种 type...]` 行之后）插入一行：
 
-- [ ] **Step 2: compile.py 抽 `_BOOTSTRAP_RAW_TYPES` 常量**
+```markdown
+2.5. [raw type 标准集（BL-3）](#25-raw-type-标准集raw-路径首段bl-3)
+```
 
-在 `.claude/skills/llm-wiki/engine/compile.py` 顶部常量区（`_INDEX_TYPE_ORDER` 定义附近，约 line 585 前），加：
+（同时检查 `.claude/skills/llm-wiki/protocol/AGENTS.md`：grep `raw.*type\|paper.*chat\|web.*code` 类，若 AGENTS 已有 raw type 列举段，同步为 6 类封闭集 + doc 兜底；无则略。）
+
+- [ ] **Step 4: compile.py 抽 `_BOOTSTRAP_RAW_TYPES` 常量**
+
+在 `.claude/skills/llm-wiki/engine/compile.py` 顶部常量区（`_INDEX_TYPE_ORDER` 附近），加（注释显式区分 raw type 体系 vs card type 的 `_INDEX_TYPE_ORDER`，防读者混淆两层）：
 
 ```python
 # raw type 封闭集（SCHEMA §2.5 单一源；lint._RAW_TYPES 镜像；契约测试兜底）。
+# 注意：这是 raw 路径首段（来源形态），与下方 _INDEX_TYPE_ORDER（card type，编卡产物）是两层（L3）。
 # video 占位非目标。doc = 本地办公文档 + 通用兜底（BL-3）。
 _BOOTSTRAP_RAW_TYPES = ("web", "paper", "code", "chat", "doc", "video")
 ```
 
-然后把 `bootstrap_vault` 的 line 1363-1364：
+然后把 `bootstrap_vault`（约 line 1363-1364）的：
 
 ```python
     # raw 5 目录（video 占位，命名单数统一）
@@ -106,55 +145,48 @@ _BOOTSTRAP_RAW_TYPES = ("web", "paper", "code", "chat", "doc", "video")
         (root / "raw" / t).mkdir(parents=True, exist_ok=True)
 ```
 
-- [ ] **Step 3: lint.py 加 `_RAW_TYPES` 常量**
+并同步 line 1075 附近的注释（adapter_version 口径，原硬列 5 类）——把列举改为「web/paper/code/chat/doc/video（SCHEMA §2.5）」。
+
+- [ ] **Step 5: lint.py 加 `_RAW_TYPES` 常量**
 
 在 `.claude/skills/llm-wiki/engine/lint.py` 顶部（`_ORPHAN_EXEMPT_TYPES` 定义附近，约 line 58），加：
 
 ```python
 # raw type 封闭集（SCHEMA §2.5 单一源；compile._BOOTSTRAP_RAW_TYPES 镜像；契约测试兜底）。
+# 注意：raw 路径首段（来源形态），与 card type 体系是两层（L3）。
 _RAW_TYPES = ("web", "paper", "code", "chat", "doc", "video")
 ```
 
-- [ ] **Step 4: 写镜像契约测试（RED）**
-
-在 `tests/test_lint.py` 末尾加（需 import compile）：
-
-```python
-def test_raw_type_single_source_mirror():
-    """SCHEMA §2.5 raw type 集 == compile bootstrap == lint 白名单（防 BL-17 式漂移）。"""
-    import re
-    from pathlib import Path
-    import compile as compile_mod  # engine 在 sys.path（conftest 处理，见现有 test_compile）
-    import lint as lint_mod
-
-    schema = Path(".claude/skills/llm-wiki/protocol/SCHEMA.md").read_text(encoding="utf-8")
-    # 抓 §2.5 表格的 raw type 列：| `web` | ... 行
-    m = re.search(r"## 2\.5 raw type 标准集.*?(?=\n## )", schema, re.S)
-    assert m, "SCHEMA §2.5 raw type 章节缺失"
-    table = m.group(0)
-    schema_types = tuple(re.findall(r"\|\s*`([a-z]+)`\s*\|", table)[:6])
-    assert schema_types == compile_mod._BOOTSTRAP_RAW_TYPES == lint_mod._RAW_TYPES
-```
-
-- [ ] **Step 5: 运行测试，先确认契约测试因 doc 未在 compile 而失败（RED）**
-
-Run: `python -m pytest tests/test_lint.py::test_raw_type_single_source_mirror -v`
-Expected: FAIL（`("web","paper","code","chat","video") != ("web","paper","code","chat","doc","video")`，或 SCHEMA 章节缺）。如果 doc.md 还没建不影响此测试（只查 SCHEMA 表 + 常量）。
-
-- [ ] **Step 6: 运行测试验 GREEN**
+- [ ] **Step 6: 运行验 GREEN**
 
 Run: `python -m pytest tests/test_lint.py::test_raw_type_single_source_mirror -v`
 Expected: PASS（三处一致，6 元素含 doc）。
 
-- [ ] **Step 7: 回归现有 compile/lint 全绿**
+- [ ] **Step 7: 回归 + 修既有 bootstrap 测试硬编码**
+
+现网 `tests/test_compile.py:1813-1815` 硬编码断言「raw 5 目录」（不拒绝多出的 `doc`，也不验证 `doc` 被建——盲点）：
+
+```python
+    # raw 5 目录
+    for t in ("web", "paper", "code", "chat", "video"):
+        assert (new_vault / "raw" / t).is_dir()
+```
+
+改为用常量（让 `doc` 也被断言覆盖）：
+
+```python
+    # raw 6 目录（SCHEMA §2.5；_BOOTSTRAP_RAW_TYPES 单一源）
+    for t in compile._BOOTSTRAP_RAW_TYPES:
+        assert (new_vault / "raw" / t).is_dir()
+```
 
 Run: `python -m pytest tests/ -v`
-Expected: 全绿（bootstrap 仍建 6 目录，现有测试不依赖具体目录数）。
+Expected: 全绿（bootstrap 建 6 目录含 doc；契约测试 + bootstrap 测试均覆盖）。
 
 - [ ] **Step 8: Commit**
 
 ```bash
-git add .claude/skills/llm-wiki/protocol/SCHEMA.md .claude/skills/llm-wiki/engine/compile.py .claude/skills/llm-wiki/engine/lint.py tests/test_lint.py
+git add .claude/skills/llm-wiki/protocol/SCHEMA.md .claude/skills/llm-wiki/engine/compile.py .claude/skills/llm-wiki/engine/lint.py tests/test_lint.py tests/test_compile.py
 git commit -m "feat: raw type 单一源体系——SCHEMA §2.5 + compile/lint 镜像 + 契约测试
 
 Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
@@ -165,88 +197,109 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 ## Task 2: lint `raw_type_unknown` rule
 
 **Files:**
-- Modify: `.claude/skills/llm-wiki/engine/lint.py`（加 `check_raw_type_unknown` 函数 + 注册）
-- Modify: `.claude/skills/llm-wiki/protocol/SCHEMA.md`（§8.5 或 lint 规则段加 rule 描述）
+- Modify: `.claude/skills/llm-wiki/engine/lint.py`（加 `_check_raw_type_unknown` 函数 + run_lint 注册）
 - Test: `tests/test_lint.py`
+
+> rule 描述落点：**SCHEMA §2.5 的「护栏」小节**（Task 1 Step 3 已含），**不挂 §8.5**（§8.5 是「归档目录与活跃集」语义，与 raw type 白名单无关——审查纠偏）。
 
 **Interfaces:**
 - Consumes: `lint._RAW_TYPES`（Task 1）
-- Produces: `check_raw_type_unknown(vault_root)` → list of finding dicts（severity=warning）
+- Produces: `_check_raw_type_unknown(vault_root, findings)`——mutate `findings` 风格，与现网 18 条 `_check_*`（`_check_raw_lost` 等）同构；severity=warning。每个未知 rtype 只报一次（去重）。
 
-- [ ] **Step 1: 写失败测试**
+- [ ] **Step 1: 写失败测试（含 run_lint 端到端，防漏注册假绿）**
 
 在 `tests/test_lint.py` 加：
 
 ```python
-def test_raw_type_unknown_warns_on_unknown_type(tmp_path):
-    """raw 路径首段 ∉ 6 类 → warning。"""
+def test_check_raw_type_unknown_warns_on_unknown_type(tmp_path):
+    """raw 路径首段 ∉ 6 类 → warning。直调 _check 函数（mutate findings）。"""
     import lint
     v = tmp_path
     (v / "raw" / "report").mkdir(parents=True)
     (v / "raw" / "report" / "x.md").write_text("# x", encoding="utf-8")
-    findings = lint.check_raw_type_unknown(v)
+    findings = []
+    lint._check_raw_type_unknown(v, findings)
     assert len(findings) == 1
     assert findings[0]["severity"] == "warning"
+    assert findings[0]["rule"] == "raw_type_unknown"
+    assert findings[0]["slug"] == "report"
     assert "report" in findings[0]["msg"]
 
 
-def test_raw_type_unknown_passes_known_types(tmp_path):
-    """raw/doc/ 等合法 type 不报。"""
+def test_check_raw_type_unknown_passes_known_types(tmp_path):
+    """raw/doc/ 等合法 type 不报；同 rtype 多文件只报一次。"""
     import lint
     v = tmp_path
     (v / "raw" / "doc").mkdir(parents=True)
     (v / "raw" / "doc" / "a.md").write_text("# a", encoding="utf-8")
     (v / "raw" / "web").mkdir(parents=True)
     (v / "raw" / "web" / "b.md").write_text("# b", encoding="utf-8")
-    assert lint.check_raw_type_unknown(v) == []
+    findings = []
+    lint._check_raw_type_unknown(v, findings)
+    assert findings == []
+
+
+def test_run_lint_aggregates_raw_type_unknown(tmp_path):
+    """端到端：run_lint 整体扫描时聚合 raw_type_unknown（防漏注册假绿）。"""
+    import lint
+    v = tmp_path
+    (v / "wiki" / "concepts").mkdir(parents=True)  # run_lint 需 wiki 骨架
+    (v / "raw" / "report").mkdir(parents=True)
+    (v / "raw" / "report" / "x.md").write_text("# x", encoding="utf-8")
+    findings = lint.run_lint(v)
+    rules = [f["rule"] for f in findings]
+    assert "raw_type_unknown" in rules
 ```
 
 - [ ] **Step 2: 运行验失败**
 
-Run: `python -m pytest tests/test_lint.py::test_raw_type_unknown_warns_on_unknown_type tests/test_lint.py::test_raw_type_unknown_passes_known_types -v`
-Expected: FAIL（`check_raw_type_unknown` 不存在）。
+Run: `python -m pytest tests/test_lint.py::test_check_raw_type_unknown_warns_on_unknown_type tests/test_lint.py::test_check_raw_type_unknown_passes_known_types tests/test_lint.py::test_run_lint_aggregates_raw_type_unknown -v`
+Expected: FAIL（`_check_raw_type_unknown` 不存在；run_lint 未聚合）。
 
-- [ ] **Step 3: 实现 `check_raw_type_unknown`**
+- [ ] **Step 3: 实现 `_check_raw_type_unknown`（mutate findings 风格，与 `_check_raw_lost` 同构）**
 
-在 `.claude/skills/llm-wiki/engine/lint.py`（其他 `check_*` 函数附近），加：
+在 `.claude/skills/llm-wiki/engine/lint.py`（`_check_raw_lost` 等全库级 `_check_*` 附近），加：
 
 ```python
-def check_raw_type_unknown(vault_root) -> list:
+def _check_raw_type_unknown(vault_root, findings):
     """raw_type_unknown：raw 路径首段 ∉ 6 类封闭集 → warning。severity=warning（BL-3）。
-    扫 raw/**/*.md，取路径第二段（raw/<type>/...）判 ∈ _RAW_TYPES。SCHEMA §2.5。"""
-    findings = []
+    扫 raw/**/*.md，取首段（raw/<type>/...）判 ∈ _RAW_TYPES；同一 rtype 去重只报一次。
+    SCHEMA §2.5。与 _check_raw_lost 同构（接 vault_root + mutate findings，不需 cards）。"""
     raw_root = Path(vault_root) / "raw"
     if not raw_root.exists():
-        return findings
+        return
+    seen = set()
     for p in raw_root.rglob("*.md"):
         parts = p.relative_to(raw_root).parts
         if not parts:
             continue
         rtype = parts[0]
-        if rtype not in _RAW_TYPES:
-            findings.append({
-                "slug": f"raw/{rtype}",
-                "rule": "raw_type_unknown",
-                "severity": "warning",
-                "msg": f"raw type '{rtype}' ∉ 封闭 6 类 {_RAW_TYPES}（SCHEMA §2.5）"
-            })
-    return findings
+        if rtype in _RAW_TYPES or rtype in seen:
+            continue
+        seen.add(rtype)
+        findings.append({
+            "slug": rtype,
+            "rule": "raw_type_unknown",
+            "severity": "warning",
+            "msg": f"raw type '{rtype}' ∉ 封闭 6 类 {_RAW_TYPES}（SCHEMA §2.5）"
+        })
 ```
 
-并在 lint 的 rule 注册表 / 调度处（看现有 `check_*` 怎么被 `run_lint` 聚合——通常一个 list 或显式调用），把 `check_raw_type_unknown` 加入聚合。如果现有是显式调用链，在 `run_lint(vault_root)` 末尾加 `findings += check_raw_type_unknown(vault_root)`。
+并在 `run_lint`（lint.py:468-523）的全库级 rule 区，`_check_protocol_stale(...)` 之后（约 line 521）注册一行：
+
+```python
+    _check_protocol_stale(cards, manifest, findings)
+    _check_raw_type_unknown(root, findings)   # BL-3：raw type 封闭护栏
+```
 
 - [ ] **Step 4: 运行验通过**
 
-Run: `python -m pytest tests/test_lint.py::test_raw_type_unknown_warns_on_unknown_type tests/test_lint.py::test_raw_type_unknown_passes_known_types -v`
-Expected: PASS。
+Run: `python -m pytest tests/test_lint.py::test_check_raw_type_unknown_warns_on_unknown_type tests/test_lint.py::test_check_raw_type_unknown_passes_known_types tests/test_lint.py::test_run_lint_aggregates_raw_type_unknown -v`
+Expected: PASS（3 个测试，含端到端 run_lint 聚合）。
 
-- [ ] **Step 5: SCHEMA.md 补 rule 描述**
+- [ ] **Step 5: SCHEMA rule 描述——已在 Task 1 §2.5 护栏小节落地，本 step 不改 §8.5**
 
-在 `.claude/skills/llm-wiki/protocol/SCHEMA.md` §8.5（活跃集机制列表）末尾加一条 bullet：
-
-```markdown
-- lint raw 路径 type 检查（`raw_type_unknown`）：raw 路径首段 ∉ 6 类封闭集（§2.5）→ warning。兜底自动归一化（BL-3 ingest_front）误造第 7 个 type。warning。
-```
+> 确认：raw_type_unknown 的 rule 描述已在 Task 1 Step 3 的 §2.5「护栏」小节写明；§8.5（归档/活跃集）不动，保持语义纯净。
 
 - [ ] **Step 6: 回归全绿**
 
@@ -256,7 +309,7 @@ Expected: 全绿（lint 规则 17→18）。
 - [ ] **Step 7: Commit**
 
 ```bash
-git add .claude/skills/llm-wiki/engine/lint.py .claude/skills/llm-wiki/protocol/SCHEMA.md tests/test_lint.py
+git add .claude/skills/llm-wiki/engine/lint.py tests/test_lint.py
 git commit -m "feat: lint raw_type_unknown rule——raw type 封闭护栏（BL-3）
 
 Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
@@ -268,11 +321,30 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 
 **Files:**
 - Create: `.claude/skills/llm-wiki/protocol/adapters/doc.md`
+- Test: `tests/test_compile.py`（加 `test_doc_adapter_version_nonblank`）
 
 **Interfaces:**
 - Produces: doc.md 契约桩（agent 识别 type=doc 时读它）；`compute_adapter_version("doc")` 将返回其 sha256（需文件存在）。
 
-- [ ] **Step 1: 写 doc.md**
+- [ ] **Step 1: 写 RED 测试（doc.md 不存在 → adapter_version 为空）**
+
+在 `tests/test_compile.py` 加：
+
+```python
+def test_doc_adapter_version_nonblank():
+    """doc.md 契约桩存在 → compute_adapter_version('doc') 返回非空 sha256。
+    钉死 doc raw type 的 adapter 桩不被误删（本 task 建文件）。"""
+    import compile
+    av = compile.compute_adapter_version(".claude/skills/llm-wiki/protocol/adapters", "doc")
+    assert av != "", "adapters/doc.md 缺失或为空（doc raw type 无 adapter 桩）"
+```
+
+- [ ] **Step 2: 运行验 RED**
+
+Run: `python -m pytest tests/test_compile.py::test_doc_adapter_version_nonblank -v`
+Expected: FAIL（doc.md 尚未建 → `compute_adapter_version` 返回 `""`）。
+
+- [ ] **Step 3: 写 doc.md**
 
 创建 `.claude/skills/llm-wiki/protocol/adapters/doc.md`：
 
@@ -333,19 +405,15 @@ retrieved_on: <YYYY-MM-DD>
 - [ ] doc 默认 tag 集
 ````
 
-- [ ] **Step 2: 验 adapter_version 能算（doc.md 存在 → 非""）**
+- [ ] **Step 4: 运行验 GREEN**
 
-写一次性验证（不入库，仅确认）：在 `tests/test_compile.py` 加临时测或 REPL：
+Run: `python -m pytest tests/test_compile.py::test_doc_adapter_version_nonblank -v`
+Expected: PASS（doc.md 存在 → `compute_adapter_version("doc")` 返回非空 sha256）。
 
-```python
-python -c "import sys; sys.path.insert(0,'.claude/skills/llm-wiki/engine'); import compile; print(compile.compute_adapter_version('.claude/skills/llm-wiki/protocol/adapters','doc')[:12])"
-```
-Expected: 输出 12 位 sha256 hex（非空），证明 doc.md 被 adapter_version 机制识别。
-
-- [ ] **Step 3: Commit**
+- [ ] **Step 5: Commit**
 
 ```bash
-git add .claude/skills/llm-wiki/protocol/adapters/doc.md
+git add .claude/skills/llm-wiki/protocol/adapters/doc.md tests/test_compile.py
 git commit -m "feat: adapters/doc.md 契约桩——本地办公文档 + 兜底（BL-3）
 
 Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
@@ -367,11 +435,10 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 创建 `tests/test_ingest_front.py`：
 
 ```python
-import sys, os, json
+import json
 from pathlib import Path
 
-# engine 入 sys.path（与 test_compile/test_lint 同约定；若 conftest 已处理可省）
-sys.path.insert(0, str(Path(".claude/skills/llm-wiki/engine").resolve()))
+# engine sys.path 由 tests/conftest.py 统一处理（不在此重复 insert）。
 
 
 def test_clear_ingest_dir_wipes_and_creates(tmp_path):
@@ -382,6 +449,17 @@ def test_clear_ingest_dir_wipes_and_creates(tmp_path):
     (d / "old.md").write_text("x", encoding="utf-8")
     ingest_front.clear_ingest_dir(v)
     assert d.exists() and list(d.iterdir()) == []  # 清空但目录还在
+
+
+def test_unique_stem_on_name_collision(tmp_path):
+    """同名异扩展输入（note.md + note.docx）暂存不互相覆盖：note→note-1→note-2（spec §5/§9 slug 冲突 -<n>）。"""
+    import ingest_front
+    d = tmp_path / ".ingest-in"; d.mkdir()
+    assert ingest_front._unique_stem(d, "note") == "note"
+    (d / "note.md").write_text("x", encoding="utf-8")
+    assert ingest_front._unique_stem(d, "note") == "note-1"
+    (d / "note-1.md").write_text("x", encoding="utf-8")
+    assert ingest_front._unique_stem(d, "note") == "note-2"
 
 
 def test_scan_recursive_skips_git(tmp_path):
@@ -467,9 +545,20 @@ def scan(input_path):
         yield p
 
 
-def _entry(file: Path, status: str, converter: str = "") -> dict:
+def _unique_stem(ingest_dir: Path, stem: str) -> str:
+    """暂存文件名冲突 → 加 -<n> 后缀保唯一（spec §5/§9 slug 冲突）。
+    note.md 已在 → note-1；note-1 也在 → note-2。仅落盘分支调用（ok 类）；
+    failed/unsupported 不落盘，id 用 file.stem。"""
+    candidate, n = stem, 1
+    while (ingest_dir / f"{candidate}.md").exists():
+        candidate = f"{stem}-{n}"
+        n += 1
+    return candidate
+
+
+def _entry(file: Path, status: str, converter: str = "", stem: str = None) -> dict:
     return {
-        "id": file.stem,
+        "id": stem if stem is not None else file.stem,
         "source_path": str(file).replace("\\", "/"),
         "ext": file.suffix.lower(),
         "converter": converter,
@@ -498,10 +587,11 @@ def main(argv) -> int:
     for f in scan(input_path):
         ext = f.suffix.lower()
         if ext in _EXT_MD:
-            (ingest_dir / f"{f.stem}.md").write_text(f.read_text(encoding="utf-8"), encoding="utf-8")
-            entries.append(_entry(f, "ok", "copy"))
+            stem = _unique_stem(ingest_dir, f.stem)
+            (ingest_dir / f"{stem}.md").write_text(f.read_text(encoding="utf-8"), encoding="utf-8")
+            entries.append(_entry(f, "ok", "copy", stem=stem))
         elif ext in _EXT_MARKITDOWN or ext in _EXT_MINERU:
-            # Task 5/6 接入；骨架阶段标 unsupported 占位
+            # Task 5/6 接入；骨架阶段标 unsupported 占位（不落盘，id 用 file.stem）
             entries.append(_entry(f, "unsupported", converter="todo"))
         else:
             entries.append(_entry(f, "unsupported"))
@@ -520,7 +610,7 @@ if __name__ == "__main__":
 - [ ] **Step 4: 运行验通过**
 
 Run: `python -m pytest tests/test_ingest_front.py -v`
-Expected: 3 PASS。
+Expected: 4 PASS（含 `_unique_stem` 冲突测试）。
 
 - [ ] **Step 5: Commit**
 
@@ -657,8 +747,9 @@ def convert_markitdown(file: Path):
                 e["quality_note"] = err
                 entries.append(e)
                 continue
-            (ingest_dir / f"{f.stem}.md").write_text(md, encoding="utf-8")
-            entries.append(_entry(f, "ok", "markitdown-local"))
+            stem = _unique_stem(ingest_dir, f.stem)
+            (ingest_dir / f"{stem}.md").write_text(md, encoding="utf-8")
+            entries.append(_entry(f, "ok", "markitdown-local", stem=stem))
         elif ext in _EXT_MINERU:
             # Task 6 接入；骨架标 unsupported 占位
             entries.append(_entry(f, "unsupported", converter="todo"))
@@ -667,7 +758,7 @@ def convert_markitdown(file: Path):
 - [ ] **Step 4: 运行验通过**
 
 Run: `python -m pytest tests/test_ingest_front.py -v`
-Expected: 全 PASS（含新 4 个 + 旧 3 个）。
+Expected: 全 PASS（新 4 个 + Task 4 的 4 个 = 8 个）。
 
 - [ ] **Step 5: Commit**
 
@@ -689,15 +780,19 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 **Interfaces:**
 - Produces: `mineru_mode() -> bool`（读 env）、`check_mineru_reachable() -> bool`、`convert_mineru(file) -> (md|None, status, error)`。
 
-> **⚠ Spike 前 Step 0**：MinerU 在线免费 API 的 endpoint / 请求格式 / 响应字段名 / 是否需 token / 同步 or 轮询，spec 标注「实施时核实」。**实现前先手动 spike**：
-> ```bash
-> # 读 https://mineru.net/apiManage/docs，curl 一次小 PDF，确认：
-> # - POST endpoint URL（免费轻量 API）
-> # - 是否需 header token（免登录 ≠ 无 token，可能要注册拿 token）
-> # - 响应是同步返回 md 还是返回 task_id 需轮询
-> # - md 在响应 JSON 的哪个字段
-> ```
-> 确认后把下方 `_MINERU_ENDPOINT` / 响应解析改成实测值。下方代码基于「同步 multipart POST → JSON {markdown: ...}」的合理假设，**须按 spike 结果调整**。
+> **⚠ Spike 前 Step 0（阻塞 Task 9 L2 的硬前置）**：MinerU 在线免费 API 的 endpoint / 请求格式 / 响应字段名 / 是否需 token / 同步 or 轮询，spec 标注「实施时核实」。**实现前先手动 spike**，产出 4 个确定值填入下方代码：
+>
+> 1. 注册/登录 mineru.net → 拿 API token（若需）
+> 2. 读 https://mineru.net/apiManage/docs，curl 一次小 PDF：
+>    ```bash
+>    curl -X POST https://mineru.net/api/<实测路径> \
+>      -H "Authorization: Bearer <token>" \
+>      -F "file=@test.pdf" | jq .
+>    ```
+> 3. 确认 4 项：POST endpoint URL / 是否需 header token / 响应同步返 md 还是 task_id 需轮询 / md 在 JSON 哪个字段
+> 4. 把下方 `_MINERU_ENDPOINT` 改实测值、`convert_mineru` 请求头 / 响应解析改实测格式
+>
+> **⚠ fail-by-design**：spike 完成前，Task 9 L2 的 `test_mineru_real_pdf_*` 会 FAIL（endpoint 无效），**这是预期的**——完成判据 #2（PDF 质量 L2）在 spike 闭环后才算过。L1 mock 测试不依赖 endpoint，照常 GREEN。下方代码基于「同步 multipart POST → JSON {markdown: ...}」的合理假设，**须按 spike 结果调整**。
 
 - [ ] **Step 1: 写失败测试**
 
@@ -726,6 +821,7 @@ def test_convert_mineru_returns_md(tmp_path, monkeypatch):
     monkeypatch.setattr(ingest_front.urllib.request, "urlopen", lambda req, timeout=300: FakeResp())
     md, status, err = ingest_front.convert_mineru(tmp_path / "x.pdf")
     assert md is not None and "pdf content" in md
+    assert "中" in md  # 钉死中文 UTF-8 解码（\\xe4\\xb8\\xad = 中），防 decode 改 ascii 仍过
     assert status == "ok"
 
 
@@ -832,27 +928,34 @@ def convert_mineru(file: Path):
                 if md is None:
                     e = _entry(f, "failed", "markitdown-local"); e["quality_note"] = err
                     entries.append(e); continue
-                (ingest_dir / f"{f.stem}.md").write_text(md, encoding="utf-8")
-                e = _entry(f, "ok", "markitdown-local")
+                stem = _unique_stem(ingest_dir, f.stem)
+                (ingest_dir / f"{stem}.md").write_text(md, encoding="utf-8")
+                e = _entry(f, "ok", "markitdown-local", stem=stem)
                 if ext in {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tiff", ".webp"}:
                     e["quality_note"] = "图片走 markitdown 本地（INGEST_PDF_BACKEND=markitdown）；可改 agent 视觉"
                 entries.append(e)
+            elif not mineru_reachable:
+                # 启动 ping 不可达 → 整支跳过（spec §5：仅中止 pdf/图片分支），不逐份重试网络
+                e = _entry(f, "failed", "mineru-online"); e["quality_note"] = "MinerU 启动 ping 不可达（整支跳过）"
+                entries.append(e); continue
             else:
                 md, status, err = convert_mineru(f)
                 if md is None:
                     e = _entry(f, status, "mineru-online"); e["quality_note"] = err or ""
                     entries.append(e); continue
-                (ingest_dir / f"{f.stem}.md").write_text(md, encoding="utf-8")
-                entries.append(_entry(f, "ok", "mineru-online"))
+                stem = _unique_stem(ingest_dir, f.stem)
+                (ingest_dir / f"{stem}.md").write_text(md, encoding="utf-8")
+                entries.append(_entry(f, "ok", "mineru-online", stem=stem))
 ```
 
-并在 `main` 启动自检段（`clear_ingest_dir` 后、扫描前）加：
+并在 `main` 启动自检段（`clear_ingest_dir` 后、扫描前）加（算 `mineru_reachable` flag，供循环整支跳过用）：
 
 ```python
     if not check_markitdown():
         sys.stderr.write("warning: markitdown 未装（Office/文本将 failed）。pip install 'markitdown[all]'\n")
-    if mineru_mode() and not check_mineru_reachable():
-        sys.stderr.write("warning: MinerU 在线不可达（PDF/图片将 failed）\n")
+    mineru_reachable = mineru_mode() and check_mineru_reachable()
+    if mineru_mode() and not mineru_reachable:
+        sys.stderr.write("warning: MinerU 在线不可达（PDF/图片分支整支跳过，逐份标 failed）\n")
 ```
 
 - [ ] **Step 4: 运行验通过**
@@ -921,11 +1024,11 @@ def test_converter_version_recorded(tmp_path, monkeypatch):
 - [ ] **Step 2: 运行验失败**
 
 Run: `python -m pytest tests/test_ingest_front.py::test_single_failure_does_not_block_others tests/test_ingest_front.py::test_converter_version_recorded -v`
-Expected: FAIL（converter_version 空 / 行为不符）。
+Expected: FAIL——仅 `test_converter_version_recorded` 失败（converter_version 空）；`test_single_failure_does_not_block_others` 此时可能已 PASS（Task 5/6 每分支 `continue` 已保证单份失败不阻塞，本 task 不改该行为，只补 converter_version）。
 
-- [ ] **Step 3: 实现 converter_version + 单份失败不阻塞已在 Task 5/6 的 continue 保证（每份独立 try）。加版本函数 + 填充**
+- [ ] **Step 3: 实现 converter_version（`_entry` 加 `version` 参数 + 3 个 ok 调用点）；单份失败不阻塞已由 Task 5/6 continue 保证**
 
-在 `ingest_front.py` 加：
+在 `ingest_front.py` 加版本函数（启动取一次 markitdown --version，缓存）：
 
 ```python
 _MD_VERSION_CACHE = None
@@ -944,9 +1047,35 @@ def _markitdown_version() -> str:
     return _MD_VERSION_CACHE
 ```
 
-把 `main` 里所有 `_entry(f, ..., "markitdown-local")` / `"mineru-online"` 调用，在落 ok 条目时填 converter_version。最简：`_entry` 不变，在 ok 分支后 `e = _entry(...); e["converter_version"] = _markitdown_version(); entries.append(e)`。或改 `_entry` 接受 version。选后者——改 `_entry` 签名加 `version=""`，并在 markitdown ok 分支传 `_markitdown_version()`、MinerU ok 传 `"online-free"`（MinerU 无本地版本号，记 API 层）。
+`_entry` 在 Task 4 加的 `stem` 参数基础上**再加 `version=""` 参数**，填 `converter_version` 字段（完整新签名）：
 
-（单份失败不阻塞已由 Task 5/6 每分支 `continue` + try 保证；此 task 补 converter_version + 验证不阻塞。）
+```python
+def _entry(file: Path, status: str, converter: str = "", stem: str = None, version: str = "") -> dict:
+    return {
+        "id": stem if stem is not None else file.stem,
+        "source_path": str(file).replace("\\", "/"),
+        "ext": file.suffix.lower(),
+        "converter": converter,
+        "converter_version": version,
+        "converted_at": datetime.date.today().isoformat(),
+        "status": status,
+        "suggested_type": "",
+        "quality_note": "",
+    }
+```
+
+3 个 ok 落盘调用点补 `version=` 实参（diff 形式，定位 Task 4/5/6 已写的 ok 行）：
+
+```python
+# Task 4 md 拷分支
+entries.append(_entry(f, "ok", "copy", stem=stem, version="copy"))
+# Task 5 markitdown ok 分支
+entries.append(_entry(f, "ok", "markitdown-local", stem=stem, version=_markitdown_version()))
+# Task 6 mineru ok 分支（开关真分支）
+entries.append(_entry(f, "ok", "mineru-online", stem=stem, version="online-free"))
+```
+
+> MinerU 无本地版本号，`version="online-free"` 记 API 层；md 拷 `version="copy"`（无转换器）。failed/unsupported 条目 `version` 留空（默认）。单份失败不阻塞由 Task 5/6 每分支 `continue` 已保证，本 task 仅补 converter_version + 验证。
 
 - [ ] **Step 4: 运行验通过**
 
@@ -1010,47 +1139,62 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 1. 接 raw：
    - **文件/文件夹**：`python .claude/skills/llm-wiki/engine/ingest_front.py <input> <vault>` 归一化（Office/文本→markitdown、PDF/图片→MinerU 在线[可关]、md→拷）→ 产 `<vault>/.ingest-in/<id>.md` + `_index.json`；agent 读清单 → type 识别（6 选 1，SCHEMA §2.5，分不清落 doc）→ 按 `protocol/adapters/<type>.md` 去 chrome + 提元数据 → Write `<vault>/raw/<type>/<id>.md`。
    - **URL**：agent 调 `mcp__web-reader__webReader(url)` → 按 `adapters/web.md` 清洗 → Write `raw/web/<id>.md`。
+   - **编排成本**：type 识别每份约 1 次 LLM 调用（N 份 ≈ N 次，是本方案主要 token 开销）；超 `compile_batch_limit`（默认 10）分批 commit。归一化（ingest_front）本身是确定性管道，不烧 LLM token。
+   - **`.ingest-in/_index.json` 是瞬态 agent 决策清单，不进 manifest**（与 manifest 的 raw_hashes / adapter_version 严格分层；manifest 只记编卡产物，落盘字节口径；spec §9）。
    - 落 raw 后清理 `.ingest-in/` 对应暂存（agent 编排责任）。
 ```
 
-- [ ] **Step 3: SKILL.md ingest 行注**
+- [ ] **Step 3: SKILL.md ingest 行注（整行 replacement）**
 
-在 `.claude/skills/llm-wiki/SKILL.md` 5 动词分发表的 ingest 行「调 engine」列补：
+在 `.claude/skills/llm-wiki/SKILL.md` 5 动词分发表，把 ingest 整行：
 
-把：
-```
+```markdown
 | `ingest <vault>` | 吃新/改源（四段编译） | `compile.py --plan`→agent 编卡→journal→`--commit <sid>` | refs/ingest.md |
 ```
-「调 engine」列改为：
-```
-`ingest_front.py`（归一化 raw）→ `compile.py --plan`→agent 编卡→journal→`--commit <sid>`
+
+替换为（「调 engine」列前置 ingest_front 归一化）：
+
+```markdown
+| `ingest <vault>` | 吃新/改源（四段编译） | `ingest_front.py`（归一化 raw）→ `compile.py --plan`→agent 编卡→journal→`--commit <sid>` | refs/ingest.md |
 ```
 
 - [ ] **Step 4: vault .gitignore 加 .ingest-in/**
 
-找 vault .gitignore 的真相源。bootstrap 在 `compile.py` 的 `bootstrap_vault` 里内联写 `.gitignore`（约 line 1378-1379）。找到那段，在 `.staging/` `.session/` 旁加 `.ingest-in/`。例如原：
+真相源：`bootstrap_vault` 在 `compile.py:1379-1380` 内联写新 vault 的 `.gitignore`（**实测文本**——`.session/` 在前，无 `...` 省略号）：
 
 ```python
     (root / ".gitignore").write_text(
-        ".staging/\n.session/\n.cache/\n.search/\n...\n", encoding="utf-8")
+        ".session/\n.staging/\n.cache/\n.search/\n", encoding="utf-8")
 ```
-加 `.ingest-in/`：
+
+加 `.ingest-in/`（瞬态暂存目录）：
+
 ```python
-        ".staging/\n.session/\n.ingest-in/\n.cache/\n.search/\n...\n"
+    (root / ".gitignore").write_text(
+        ".session/\n.staging/\n.ingest-in/\n.cache/\n.search/\n", encoding="utf-8")
 ```
-（具体行以实测为准；找到瞬态目录列表，加 `.ingest-in/`。）
 
-- [ ] **Step 5: 验证 protocol 变更被捕获（改了 adapters/web.md + AGENTS 可能）**
+> **运维提示**：`bootstrap_vault` 内联 `.gitignore` 只对**新建** vault 生效。**已有 vault**（如当前真用的 vault）须手工在其 `.gitignore` 加一行 `.ingest-in/`，否则跑 ingest_front 时暂存目录会被 git tracked。
 
-Run: `python -c "import sys; sys.path.insert(0,'.claude/skills/llm-wiki/engine'); import compile; print(compile.compute_protocol_version()[:12])"`
-确认能算（AGENTS+SCHEMA 指纹）。adapters/web.md 改不影响 protocol_version（那只是 AGENTS+SCHEMA），但影响 adapter_version（web 卡重编）——这是 by design。
+- [ ] **Step 5: 验证 web.md 改动被 adapter_version 捕获**
 
-- [ ] **Step 6: 全量回归**
+> 审查纠偏：原方案跑 `compute_protocol_version()`，但该函数只读 AGENTS+SCHEMA、**不读 adapters/**——改 web.md 不影响它。应验 `compute_adapter_version("web")`（这才是被 web.md 内容影响的版本号）。
+
+Run: `python -c "import sys; sys.path.insert(0,'.claude/skills/llm-wiki/engine'); import compile; print(compile.compute_adapter_version('.claude/skills/llm-wiki/protocol/adapters','web')[:12])"`
+Expected: 输出 12 位 sha256（非空）。改 web.md 内容 → 重跑此命令 → hash 变（证明 web.md 改动被 adapter_version 捕获，该 type raw 会被 plan 标 to_compile 重编）。
+
+- [ ] **Step 6: URL 路径手工验收（spec §10.4，不可自动化）**
+
+> spec §6 把 URL 抓取清洗归为「agent 行为，不单测」，靠端到端手工验收。本 step 是 spec §10.4 验收条目的落点。
+
+拿一个静态文章 URL（如某博客/文档页），手工跑：agent 调 `mcp__web-reader__webReader(url)` → 按 Task 8 Step 1 充实的 `adapters/web.md` 清洗规则去 chrome + 提元数据 → Write `<vault>/raw/web/<id>.md`。然后 `compile.py --plan <vault>` 扫到该 raw → 进 to_compile。确认：raw/web/ 落盘非空、无导航/广告等残 chrome。
+
+- [ ] **Step 7: 全量回归**
 
 Run: `python -m pytest tests/ -v`
 Expected: 全绿。
 
-- [ ] **Step 7: Commit**
+- [ ] **Step 8: Commit**
 
 ```bash
 git add .claude/skills/llm-wiki/protocol/adapters/web.md .claude/skills/llm-wiki/refs/ingest.md .claude/skills/llm-wiki/SKILL.md .claude/skills/llm-wiki/engine/compile.py
@@ -1064,7 +1208,7 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 ## Task 9: L2 集成测试 + fixtures（真跑，CI 跳过）
 
 **Files:**
-- Create: `tests/fixtures/pdf_text.md`（占位说明 + 真样本说明）、实际 PDF 样本
+- Create: `tests/fixtures/`（3 PDF + sample.xlsx + sample.docx + make_pdfs.py + README.md）
 - Create: `tests/test_ingest_front_integration.py`（`@pytest.mark.integration`）
 
 **Interfaces:**
@@ -1072,12 +1216,12 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 
 - [ ] **Step 1: 配 pytest integration marker**
 
-在 `tests/conftest.py`（若无则建）加：
+在**现有** `tests/conftest.py`（已存在，含 sys.path 处理；不新建）末尾追加两个函数：
 
 ```python
-import pytest
 def pytest_configure(config):
     config.addinivalue_line("markers", "integration: L2 真跑测试（需 markitdown 装机 + MinerU 网络），CI 跳过、本地必跑")
+
 def pytest_collection_modifyitems(config, items):
     # 默认不选 integration，需 -m integration 显式跑
     skip_int = pytest.mark.skip(reason="integration 测试，需 -m integration 显式跑")
@@ -1086,27 +1230,40 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(skip_int)
 ```
 
-（若 conftest 已存在，合并 `pytest_configure`。）
+- [ ] **Step 2: 准备 fixtures（5 份样本：3 PDF + xlsx + docx，落死方案）**
 
-- [ ] **Step 2: 准备 fixtures（3 份 PDF 样本）**
+在 `tests/fixtures/` 生成（**落死方案**，不再「实施时落实」）：
 
-在 `tests/fixtures/` 放 3 份 PDF（来源：合成或公开论文；**实施时落实**）：
-- `text_type.pdf`——纯文字单栏（如一篇博客导出 PDF）
-- `scan_type.pdf`——扫描版（图片型，验 OCR）
-- `table_type.pdf`——含 markdown 表格的多栏（验表格保留）
+- `text_type.pdf`——纯文字单栏。用 reportlab 合成（脚本 `tests/fixtures/make_pdfs.py`，一次性运行产物；reportlab 是**测试数据生成**依赖，不进 engine、不违 Path A 引擎零依赖）：
+  ```python
+  # make_pdfs.py（合成 text + table；scan 需 ImageMagick，见下）
+  from reportlab.lib.pagesizes import A4
+  from reportlab.platypus import SimpleDocTemplate, Paragraph, Table
+  # text_type.pdf：几个 Paragraph；table_type.pdf：加 Table（2-3 列）
+  ```
+- `table_type.pdf`——含表格的多栏。reportlab `Table` 画 2-3 列，验 MinerU 输出含 `|`（表格语法保留）。
+- `scan_type.pdf`——扫描版（图片型，验 OCR）。reportlab 生成文字 PDF 后，用 ImageMagick 渲染图片再封装：
+  ```bash
+  magick convert -density 150 text_type.pdf -compress JPEG scan_type.pdf
+  ```
+  （需 ImageMagick 装机；无则从公开扫描 PDF 取，记来源到 README。）
+- `sample.xlsx`——Office L2 用（Step 3 xlsx 测试）。用 openpyxl 合成含数字计算单元格的小表（验 markitdown 取计算值，spec §9）。
+- `sample.docx`——Office L2 用（Step 3 docx 测试）。用 python-docx 合成含标题 + 段落 + 表格的小文档（验 markitdown 转 Office 结构）；无 python-docx 则从现成 .docx 取，记来源到 README。
 
-并在 `tests/fixtures/README.md` 记样本来源 + 许可（公开内容优先）。
+并在 `tests/fixtures/README.md` 记：每份样本的来源/合成命令 + 许可（公开内容优先）+ **明文警告**（spec §6）：
+
+> ⚠ **pytest 全绿 ≠ ingest_front 可用**。L1（mock）全绿只验分流逻辑；新机器须手跑 `pytest -m integration`（L2 真跑 markitdown + MinerU）验真实转换质量，否则 markitdown 未装 / MinerU endpoint 失效 / xlsx 取公式串等质量问题不可见。
 
 - [ ] **Step 3: 写 L2 集成测试**
 
 创建 `tests/test_ingest_front_integration.py`：
 
 ```python
-import sys, json, shutil
+import json, shutil
 from pathlib import Path
 import pytest
 
-sys.path.insert(0, str(Path(".claude/skills/llm-wiki/engine").resolve()))
+# engine sys.path 由 tests/conftest.py 统一处理（不在此重复 insert）。
 FIX = Path("tests/fixtures")
 
 
@@ -1122,6 +1279,22 @@ def test_markitdown_real_docx(tmp_path):
         pytest.skip("无 sample.docx fixture")
     md, err = ingest_front.convert_markitdown(docx)
     assert md is not None and len(md.strip()) > 0, f"markitdown 转 docx 空: {err}"
+
+
+@pytest.mark.integration
+def test_markitdown_real_xlsx(tmp_path):
+    """L2: 真跑 markitdown 转 xlsx。需 markitdown 装机 + sample.xlsx fixture。
+    spec §9：取计算值口径——若输出公式串（=SUM...）而非计算值，warn 记已知降级（非 fail）。"""
+    import ingest_front
+    if not ingest_front.check_markitdown():
+        pytest.skip("markitdown 未装")
+    xlsx = FIX / "sample.xlsx"
+    if not xlsx.exists():
+        pytest.skip("无 sample.xlsx fixture")
+    md, err = ingest_front.convert_markitdown(xlsx)
+    assert md is not None and len(md.strip()) > 0, f"markitdown 转 xlsx 空: {err}"
+    if "=SUM" in md or "=A" in md:
+        print("warning: xlsx markitdown 输出公式串（spec §9 已知降级，接受）")
 
 
 @pytest.mark.integration
@@ -1161,7 +1334,7 @@ Expected: 全绿；integration 测试 SKIP（"需 -m integration"）。
 - [ ] **Step 5: 跑 L2（本地，需 markitdown + 网络）**
 
 Run: `python -m pytest tests/test_ingest_front_integration.py -m integration -v`
-Expected: 3 个测试跑（若 fixture/环境就绪则 PASS；未就绪则 skip 并报告原因）。**这是 spec §10 验收的「L2 本地手跑通过」**。
+Expected: 4 个测试跑（docx + xlsx + mineru table + mineru scan；fixture/环境就绪则 PASS，未就绪则 skip 并报告原因）。**这是 spec §10 验收的「L2 本地手跑通过」**。
 
 - [ ] **Step 6: 更新 backlog BL-3 状态 + LEARNINGS（如有新踩坑）**
 
@@ -1193,4 +1366,4 @@ Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>"
 
 ---
 
-*Plan 基于 spec v3（`docs/superpowers/specs/2026-07-18-bl3-ingest-front-design.md`）。标「实施时确认/spike」的开放项（MinerU API 协议、xlsx 行为、fixtures 来源）在对应 task 内收口。*
+*Plan 基于 spec v3（`docs/superpowers/specs/2026-07-18-bl3-ingest-front-design.md`）；**v2 经 3 路对抗审查修订**（TDD 顺序纠正 / slug 冲突 `-{n}` / lint 签名同构 / MinerU spike 硬化 / fixtures 落死 等 15 条，见 commit log）。**唯一剩余执行期 spike**：MinerU 在线 API 协议（Task 6 Step 0，已给 curl 模板 + L2 fail-by-design 标注）；fixtures 来源 / xlsx 行为已在本 plan 内落死。*
