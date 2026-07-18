@@ -40,6 +40,14 @@ _ENGINE_DIR = Path(__file__).resolve().parent
 PROTOCOL_DIR = _ENGINE_DIR.parent / "protocol"     # AGENTS.md / SCHEMA.md / adapters/
 TEMPLATES_DIR = _ENGINE_DIR.parent / "templates"   # config.example 等 bootstrap 种子
 
+# config DEFAULTS（partial override 的基底；vault/config 覆盖之）。
+# model / api_endpoint 无默认（agent / env 注入），不在此。
+_CONFIG_DEFAULTS = {
+    "compile_batch_limit": 10,
+    "stale_days_default": 90,
+    "domain_overrides": {},
+}
+
 
 # ---- parse_card（T5a）-----------------------------------------------------------
 # 极简 YAML frontmatter 解析（stdlib，runtime 零依赖）。
@@ -732,16 +740,16 @@ def sync_manifest(vault_root) -> list[str]:
 
 
 def _load_config(vault_root) -> dict:
-    """读 <vault>/config（committed，partial override），无则 templates/config.example。
-    极简 `key: value` 解析（顶层、行首无缩进）；值纯数字 → int，否则 str。
-    失败 / 无文件 → {}（调用方用默认值；DEFAULTS 合并在 Task 4）。"""
+    """读 <vault>/config（committed，partial override），无则 templates/config.example，
+    合并到 _CONFIG_DEFAULTS 之上（残缺键回落默认）。"""
     root = Path(vault_root)
     cfg = root / "config"
     if not cfg.exists():
         cfg = TEMPLATES_DIR / "config.example"
+    merged = dict(_CONFIG_DEFAULTS)
     if not cfg.exists():
-        return {}
-    result = {}
+        return merged
+    overrides = {}
     for line in cfg.read_text(encoding="utf-8").splitlines():
         m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*):\s*(\S.*)?$", line)
         if not m:
@@ -750,8 +758,9 @@ def _load_config(vault_root) -> dict:
         val = val.split(" #")[0].rstrip()  # 去行内注释（# 前须有空格，避免误伤值内 #，A10）
         if re.fullmatch(r"\d+", val):
             val = int(val)
-        result[key] = val
-    return result
+        overrides[key] = val
+    merged.update(overrides)
+    return merged
 
 
 def _has_journal_residue(vault_root) -> bool:

@@ -1770,3 +1770,23 @@ def test_sync_writes_protocol_version(tmp_path):
     assert "m" in new
     man = compile.load_manifest(root)
     assert man["m"]["protocol_version"] == compile.compute_protocol_version()
+
+
+def test_config_partial_override_uses_defaults(tmp_path):
+    """vault/config 残缺 → 缺键回落 DEFAULTS。"""
+    import compile
+    root = tmp_path
+    (root / "config").write_text("model: my-model\n", encoding="utf-8")  # 仅 model，无 batch_limit
+    cfg = compile._load_config(str(root))
+    assert cfg["model"] == "my-model"            # override
+    assert cfg["compile_batch_limit"] == 10      # DEFAULT（残缺回落）
+    assert cfg["stale_days_default"] == 90       # DEFAULT
+
+
+def test_config_override_wins(tmp_path):
+    """vault/config 显式值胜过 DEFAULTS。"""
+    import compile
+    root = tmp_path
+    (root / "config").write_text("compile_batch_limit: 5\n", encoding="utf-8")
+    cfg = compile._load_config(str(root))
+    assert cfg["compile_batch_limit"] == 5
