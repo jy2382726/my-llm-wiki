@@ -9,3 +9,6 @@
 # Python 字节码缓存（engine + tests 跑 pytest 产生，不入仓）
 __pycache__/
 *.py[cod]
+
+# 开发虚拟环境（BL-3 起引入外部 pip 依赖：markitdown/reportlab 等；不污染系统 Python）
+.venv/

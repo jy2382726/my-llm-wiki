@@ -1,2 +1,9 @@
-# dev 依赖（仅测试期；runtime 零依赖，Path A 红线）
+# dev 依赖（测试期 + ingest_front 调用的外部工具；engine runtime 零依赖，Path A 红线）
+# engine 脚本（compile/lint/ingest_front）零第三方 import——下列不进 engine，只装在 .venv 内。
+# 安装：python -m venv .venv → 激活 → pip install -r tests/requirements-dev.txt
 pytest
+markitdown[all]       # ingest_front 经 subprocess 调（Office/文本归一化）；L2 真跑需
+reportlab             # tests/fixtures/make_pdfs.py 合成 text/table PDF
+openpyxl              # tests/fixtures/sample.xlsx 合成
+python-docx           # tests/fixtures/sample.docx 合成
+# ImageMagick 是系统工具（非 pip）：scan_type.pdf 生成用，需单独装机（magick convert）

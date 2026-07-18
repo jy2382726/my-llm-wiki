@@ -17,6 +17,7 @@
 - **subprocess UTF-8 编码契约**（修 Windows 首崩）：`encoding="utf-8", errors="replace"` + env `PYTHONUTF8=1`/`PYTHONIOENCODING=utf-8`（CPython #105312）。
 - **中文叙述，标识符/代码英文**；commit message 中文 conventional commits + 末尾 `Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>`。
 - **TDD**：每 task 先写 RED 测试 → 验失败 → 最小实现 → 验 GREEN → commit。
+- **开发/测试用 `.venv` 虚拟环境**（不污染系统 Python）：`python -m venv .venv` → 激活 → `pip install -r tests/requirements-dev.txt`（pytest / markitdown[all] / reportlab / openpyxl / python-docx）。engine 脚本本身零第三方 import，`.venv` 只装外部工具 + 测试依赖。**ingest_front 跑前必须激活 `.venv`**（PATH 才含 markitdown CLI）。ImageMagick 是系统工具（非 pip），scan_type.pdf 生成用，单独装机。
 - **fixtures dev 依赖白名单**：`tests/fixtures/` 仅允许 reportlab / openpyxl / python-docx / Pillow / ImageMagick（测试数据**生成**用，一次性）；**不进 engine**、不违 Path A 引擎零第三方 import。其余三方 import 视作越界。
 - **关联 spec**：[`docs/superpowers/specs/2026-07-18-bl3-ingest-front-design.md`](../specs/2026-07-18-bl3-ingest-front-design.md)（v3，真相源）。
 
@@ -39,6 +40,26 @@
 | `tests/test_lint.py` | lint 单测 | 扩展（raw_type_unknown + 镜像契约） |
 | `tests/test_compile.py` | compile 单测 | 扩展（镜像契约，或并入 test_lint） |
 | `tests/fixtures/` | L2 样本 + 合成脚本 | 新建（3 PDF + sample.xlsx + make_pdfs.py） |
+
+---
+
+## 开工前：开发环境准备（一次性，非 TDD）
+
+BL-3 首次引入外部 pip 依赖（markitdown + fixtures 生成工具）。**不装系统 Python**，建独立虚拟环境：
+
+```bash
+python -m venv .venv
+# 激活（Windows Git Bash）：source .venv/Scripts/activate
+# 激活（Unix）：              source .venv/bin/activate
+pip install -r tests/requirements-dev.txt
+# 验证
+markitdown --version
+python -c "import pytest, reportlab, openpyxl, docx; print('dev deps ok')"
+```
+
+- `.venv/` 已被产品 repo `.gitignore` 忽略（不入仓）。
+- ImageMagick 是系统工具（非 pip），`scan_type.pdf` 生成需要——本机无 `magick` 命令则按 Task 9 Step 2 备选（公开扫描 PDF 取）。
+- **后续所有 `pytest` / `ingest_front` 命令均在激活 `.venv` 后跑**（PATH 才含 markitdown CLI）。
 
 ---
 
