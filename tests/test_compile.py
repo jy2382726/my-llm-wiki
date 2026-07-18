@@ -1815,3 +1815,22 @@ def test_bootstrap_creates_skeleton(tmp_path):
     assert ".session/" in gi and ".staging/" in gi and ".cache/" in gi
     # git init
     assert (new_vault / ".git").is_dir()
+
+
+def test_migrate_protocol_version_backfills(tmp_path):
+    """既有 manifest 条目无 protocol_version → 迁移补当前。"""
+    import compile
+    root = tmp_path
+    (root / "wiki" / "concepts").mkdir(parents=True)
+    (root / "wiki" / "concepts" / "a.md").write_text(
+        "---\nid: a\ntype: concept\ntitle: A\nsummary: s\naliases: []\n"
+        "tags: [domain/x]\nstatus: stable\nconfidence: high\n"
+        "created: 2026-07-18\nupdated: 2026-07-18\nhash: h\n---\n# A\nbody\n",
+        encoding="utf-8")
+    compile._write_manifest(root, {"a": {"type": "concept", "content_hash": "x"}})  # 无 protocol_version
+    result = compile.migrate_protocol_version(str(root))
+    assert result == {"migrated": ["a"]}
+    man = compile.load_manifest(root)
+    assert man["a"]["protocol_version"] == compile.compute_protocol_version()
+    # 幂等：再跑无变更
+    assert compile.migrate_protocol_version(str(root)) == {"migrated": []}

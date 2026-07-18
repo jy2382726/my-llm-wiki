@@ -1357,6 +1357,23 @@ def bootstrap_vault(new_vault_path) -> dict:
     return {"bootstrapped": str(root)}
 
 
+def migrate_protocol_version(vault_root) -> dict:
+    """一次性迁移：给所有缺 protocol_version 的 manifest 条目补当前值（§9.4 迁移）。
+    已有值的条目不动（幂等）。返回 {"migrated": [slug]}（实际补写的）。"""
+    root = Path(vault_root)
+    manifest = load_manifest(root)
+    current = compute_protocol_version()
+    migrated = []
+    for slug, entry in manifest.items():
+        if isinstance(entry, dict) and "protocol_version" not in entry:
+            entry["protocol_version"] = current
+            migrated.append(slug)
+    if migrated:
+        _write_manifest(root, manifest)
+    print(f"迁移：{len(migrated)} 条目补 protocol_version（{', '.join(migrated) or '无'}）。")
+    return {"migrated": migrated}
+
+
 # ---- F7 崩溃恢复（--recover · 方案三 session journal 反演 · SCHEMA 附录 C2 v1.6）--------
 # 按磁盘实际状态 + journal 意图，逐卡收敛 manifest 到与磁盘一致态。
 # 四态判定：FORWARD（已落盘）/ MAINTAIN（未触及）/ ROLLBACK（未落盘）/ SUSPECT（损坏）。
@@ -1553,6 +1570,10 @@ def main(argv) -> int:
         result = bootstrap_vault(positionals[-1])
         return 0 if result["bootstrapped"] else 1
 
+    if "--migrate-protocol-version" in flags:
+        result = migrate_protocol_version(vault_root)
+        return 0
+
     if "--archive" in flags:
         archive_cards(vault_root, apply=("--apply" in flags))
         return 0
@@ -1617,6 +1638,7 @@ _USAGE = """\
   --recover [vault]         崩溃恢复：收敛 manifest 到与磁盘一致态 + 清 staging/journal
   --rename <old> <new> [vault]  slug 改名：迁移 manifest + 全库替换双链 + 旧 slug 入 aliases
   --bootstrap <new-vault-path>  新建空 vault（目录骨架 + 空 INDEX/log/manifest + config + .gitignore + git init）
+  --migrate-protocol-version [vault]  一次性给缺 protocol_version 的 manifest 条目补当前值
 vault_path 缺省 = 当前目录（假定在 vault 内执行）。
 退出码：0=成功/无事；1=用法错误/未知/未实现；2=batch 超限；3=journal 残留。"""
 
