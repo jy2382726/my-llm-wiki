@@ -3,6 +3,7 @@
 # 安装：python -m venv .venv → 激活 → pip install -r tests/requirements-dev.txt
 pytest
 markitdown[all]       # ingest_front 经 subprocess 调（Office/文本归一化）；L2 真跑需
+curl_cffi             # ingest_front convert_mineru CDN 下载（urllib OpenSSL 被 cdn-mineru anti-bot 拒，模拟浏览器 TLS 指纹；engine 局部依赖，用户授权放宽零依赖）
 reportlab             # tests/fixtures/make_pdfs.py 合成 text/table PDF
 openpyxl              # tests/fixtures/sample.xlsx 合成
 python-docx           # tests/fixtures/sample.docx 合成

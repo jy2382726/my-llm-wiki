@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """ingest_front: 异构文档 → 标准 raw 归一化前端（BL-3）。
 
-零第三方 import（stdlib only）。markitdown 走 subprocess，MinerU 走 stdlib urllib。
+依赖：markitdown 走 subprocess（不 import）；MinerU Step1-3 stdlib urllib，
+Step4 CDN 下载用 curl_cffi（本机 Windows OpenSSL 被 cdn-mineru CDN anti-bot 拒，
+用户 2026-07-18 授权局部放宽零依赖，详见 mineru-spike.md「三次 spike 补充」）。
 职责：递归扫描输入 → 按扩展名分流（md 拷 / Office+文本 markitdown / pdf+图片 MinerU /
 未识别 unsupported）→ 产 .ingest-in/<id>.md + _index.json。止步于此；
 type 识别 + 去 chrome + 落 raw/<type>/ 由 agent 编排（语义）。spec v3。
@@ -193,8 +195,10 @@ def convert_mineru(file: Path):
         if md_url is None:
             return None, "failed", "MinerU 轮询超时"
         # Step 4：下载 markdown（CDN，返回 md 纯文本，非 JSON）
-        with urllib.request.urlopen(md_url, timeout=60) as resp:
-            md = resp.read().decode("utf-8")
+        # urllib(OpenSSL) 被 cdn-mineru CDN anti-bot 拒（WinError 10053），用 curl_cffi 模拟浏览器 TLS 指纹（三次 spike 实测，见 mineru-spike.md「三次 spike 补充」段）
+        from curl_cffi import requests as _cffi
+        r = _cffi.get(md_url, timeout=60, impersonate="chrome")
+        md = r.text
         if not md.strip():
             return None, "low_text", "MinerU 返回空文本"
         return md, "ok", None
@@ -202,6 +206,8 @@ def convert_mineru(file: Path):
         if e.code == 429:
             return None, "rate_limited", "MinerU 限流（IP 频率撞顶）"
         return None, "failed", f"MinerU HTTP {e.code}"
+    except ModuleNotFoundError:
+        return None, "failed", "CDN 下载需 curl_cffi：pip install curl_cffi（urllib 被 cdn-mineru anti-bot 拒）"
     except Exception as e:
         return None, "failed", f"MinerU 异常: {e}"
 

@@ -161,8 +161,10 @@ def test_mineru_mode_off_when_markitdown(monkeypatch):
 def test_convert_mineru_returns_md(tmp_path, monkeypatch):
     """MinerU Agent 轻量 API 4 步异步（spike 实测真相）：
     POST 申请→PUT 上传→轮询 GET done→下载 GET md。
-    mock urlopen 按调用序返多步响应；钉 '中' UTF-8 解码（防 decode 改 ascii 仍过）。"""
+    Step1-3 urllib（mock urlopen 3 次按序返），Step4 CDN GET curl_cffi（mock get 返含中文 md）。
+    钉 '中' UTF-8 解码（防 decode 改 ascii 仍过）。"""
     import ingest_front
+    import curl_cffi.requests  # Step4 CDN 分支依赖（dev 已装；隔离 urllib OpenSSL 被该 CDN 拒）
     monkeypatch.setattr(ingest_front.time, "sleep", lambda s: None)  # 跳过轮询等待
 
     class FakeResp:
@@ -171,18 +173,26 @@ def test_convert_mineru_returns_md(tmp_path, monkeypatch):
         def __enter__(self): return self
         def __exit__(self, *a): pass
 
-    # 4 步响应序列（POST JSON / PUT b"" / 轮询 GET done JSON / 下载 GET md）
+    # urllib 3 步响应序列（Step1 POST JSON / Step2 PUT b"" / Step3 轮询 GET done JSON）
     steps = iter([
         b'{"code":0,"data":{"task_id":"tid-123","file_url":"https://oss.example.com/signed"}}',
         b"",
         b'{"code":0,"data":{"state":"done","markdown_url":"https://cdn.example.com/full.md"}}',
-        "# pdf 内容 中".encode("utf-8"),
     ])
 
     def fake_urlopen(req, timeout=None):
         return FakeResp(next(steps))
 
     monkeypatch.setattr(ingest_front.urllib.request, "urlopen", fake_urlopen)
+
+    # Step4 CDN GET 走 curl_cffi（convert_mineru 内 `from curl_cffi import requests as _cffi`，
+    # _cffi 即 curl_cffi.requests 模块对象——patch 其 get 属性生效）
+    class FakeCffiResp:
+        def __init__(self, text): self.text = text
+    def fake_cffi_get(url, timeout=None, impersonate=None):
+        return FakeCffiResp("# pdf 内容 中")
+    monkeypatch.setattr(curl_cffi.requests, "get", fake_cffi_get)
+
     pdf = tmp_path / "x.pdf"
     pdf.write_bytes(b"%PDF-1.4 fake")
     md, status, err = ingest_front.convert_mineru(pdf)
