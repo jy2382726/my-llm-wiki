@@ -225,6 +225,24 @@ def test_pdf_uses_markitdown_when_switch_off(tmp_path, monkeypatch):
     assert idx[0]["converter"] == "markitdown-local"
 
 
+def test_pdf_markitdown_fallback_records_converter_version(tmp_path, monkeypatch):
+    """Task 7 concern fix：开关关（INGEST_PDF_BACKEND=markitdown）PDF 走 markitdown 回退分支，
+    converter_version 必须非空（与 :248 主分支同源 _markitdown_version，钉死防回退）。"""
+    import ingest_front
+    monkeypatch.setenv("INGEST_PDF_BACKEND", "markitdown")
+    monkeypatch.setattr(ingest_front, "check_markitdown", lambda: True)
+    monkeypatch.setattr(ingest_front, "_markitdown_version", lambda: "0.0.1")
+    class FR: stdout, stderr, returncode = "# md fallback", "", 0
+    monkeypatch.setattr(ingest_front.subprocess, "run", lambda *a, **k: FR())
+    v = tmp_path / "vault"; v.mkdir(); src = tmp_path / "in"; src.mkdir()
+    (src / "a.pdf").write_bytes(b"%PDF-1.4 fake")  # 真 PDF 头过 magic 护栏
+    rc = ingest_front.main([str(src), str(v)])
+    assert rc == 0
+    idx = json.loads((v / ".ingest-in" / "_index.json").read_text(encoding="utf-8"))
+    assert idx[0]["converter"] == "markitdown-local"
+    assert idx[0]["converter_version"] == "0.0.1"  # 非空，与主分支同源
+
+
 def test_sniff_blocks_fake_pdf(tmp_path, monkeypatch):
     """伪 PDF（.pdf 但文件头非 %PDF）→ unsupported，不送 MinerU（magic 护栏保护配额）。"""
     import ingest_front

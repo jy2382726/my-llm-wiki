@@ -264,7 +264,7 @@ def main(argv) -> int:
                     entries.append(e); continue
                 stem = _unique_stem(ingest_dir, f.stem)
                 (ingest_dir / f"{stem}.md").write_text(md, encoding="utf-8")
-                e = _entry(f, "ok", "markitdown-local", stem=stem)
+                e = _entry(f, "ok", "markitdown-local", stem=stem, version=_markitdown_version())
                 if ext in {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tiff", ".webp"}:
                     e["quality_note"] = "图片走 markitdown 本地（INGEST_PDF_BACKEND=markitdown）；可改 agent 视觉"
                 entries.append(e)
