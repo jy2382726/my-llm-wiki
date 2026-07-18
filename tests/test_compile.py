@@ -1889,3 +1889,11 @@ def test_load_config_parses_domain_overrides_block(tmp_path):
     assert cfg["compile_batch_limit"] == 5
     assert cfg["stale_days_default"] == 30
     assert cfg["domain_overrides"] == {"domain/ai/*": 60, "domain/math/*": 365}  # dict，非 ""
+
+
+def test_doc_adapter_version_nonblank():
+    """doc.md 契约桩存在 → compute_adapter_version('doc') 返回非空 sha256。
+    钉死 doc raw type 的 adapter 桩不被误删（本 task 建文件）。"""
+    import compile
+    av = compile.compute_adapter_version(".claude/skills/llm-wiki/protocol/adapters", "doc")
+    assert av != "", "adapters/doc.md 缺失或为空（doc raw type 无 adapter 桩）"
