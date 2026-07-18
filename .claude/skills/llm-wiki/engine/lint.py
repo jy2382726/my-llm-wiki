@@ -5,7 +5,7 @@
 **以报告为主**（不阻断编译、不改卡 / raw / manifest）。**语义判断**（术语归一 / tag 合并建议 /
 语义近重复 / stale 复查）由 the agent 周期性跑（AGENTS §6）。
 
-**实现进度**：`run_lint`（16 类结构 Finding）已实现（T5e + M1 summary/topic_structure + M4 raw_lost/references_archived）；CLI `main`
+**实现进度**：`run_lint`（17 类结构 Finding）已实现（T5e + M1 summary/topic_structure + M4 raw_lost/references_archived + Skill/vault 解耦 protocol_stale）；CLI `main`
 已实现（T5f，默认跑 run_lint 报告 + 汇总）。`--refresh-topics`（F4）已实现：重生全库 topic 卡前两区
 （显式写动作，调 compile._regen_topics_two_zones）。配套延期：`--fix`（破坏性自动修，首交付仅报告）。
 语义层（术语归一 / tag 合并 / 语义近重复 / stale 复查）由 the agent 周期性跑（AGENTS §6），不在本脚本。
@@ -13,7 +13,7 @@
 复用 compile（同目录 import）：build_link_index（broken_link 解析）/ parse_card /
 load_manifest / _iter_wiki_cards。stdlib 优先（pathlib/re/datetime/fnmatch），runtime 零依赖。
 
-检查清单（16 rule，SCHEMA §7 / §10.2 / §9 / §8 / §5.3 / 附录 C3/C6）：
+检查清单（17 rule，SCHEMA §7 / §10.2 / §9 / §8 / §5.3 / 附录 C3/C6）：
     - orphan（0 入链 = 缺陷；topic/source 豁免；只计静态 [[wikilink]]）
     - broken_link（[[x]] 经 slug 精确或 alias 大小写不敏感未命中）
     - missing_frontmatter（卡无 frontmatter 或通用必填字段缺）
@@ -30,6 +30,7 @@ load_manifest / _iter_wiki_cards。stdlib 优先（pathlib/re/datetime/fnmatch�
     - topic_structure（type=topic 卡缺 Dataview 块 / ![[嵌入]] / 静态 [[列表]] 任一区）
     - raw_lost（卡 raw_hashes 指向的 raw 文件不存在；全源失联=可归档候选，部分失联=警告）
     - references_archived（活跃卡 [[slug]] 指向归档卡；broken_link 改查 manifest 分流）
+    - protocol_stale（卡 protocol_version ≠ 当前协议指纹；候选重编清单；warning；§9.4）
 
 真相源：vault/wiki/SCHEMA.md（各 lint 规则落点）+ spec §7 + 附录 C6。
 """
@@ -41,7 +42,7 @@ import re
 
 from compile import (build_link_index, load_manifest, parse_card, _iter_wiki_cards,
                      _regen_topics_two_zones, _write_manifest, compute_raw_hash,
-                     PROTOCOL_DIR, TEMPLATES_DIR)
+                     PROTOCOL_DIR, TEMPLATES_DIR, compute_protocol_version)
 
 
 # ============================================================================
@@ -463,6 +464,24 @@ def _check_tier1_index(root, findings):
                          "msg": f"INDEX.md {n} 行 > {_TIER1_INDEX_LINES}，建议评估 Tier 1"})
 
 
+def _check_protocol_stale(cards, manifest, findings):
+    """protocol_stale：卡在 wiki/ + manifest 有 dict 条目 + protocol_version ≠ 当前。
+    severity=warning。落后卡 = 候选重编清单（§9.4）。条目无 protocol_version（异常 / 未迁移）
+    亦报（msg 区分）。"""
+    current = compute_protocol_version()
+    for c in cards:
+        entry = manifest.get(c["slug"])
+        if not isinstance(entry, dict):
+            continue
+        pv = entry.get("protocol_version")
+        if pv != current:
+            msg = ("无 protocol_version（未迁移？跑 --migrate-protocol-version）"
+                   if not pv else
+                   "protocol_version 落后于当前协议（候选重编）")
+            findings.append({"rule": "protocol_stale", "slug": c["slug"],
+                             "severity": "warning", "msg": msg})
+
+
 # ============================================================================
 # run_lint（入口）
 # ============================================================================
@@ -520,6 +539,7 @@ def run_lint(vault_root) -> list:
     _check_raw_lost(manifest, root, findings)
     _check_confidence_collapse(cards, findings)
     _check_tier1_index(root, findings)
+    _check_protocol_stale(cards, manifest, findings)
 
     return findings
 

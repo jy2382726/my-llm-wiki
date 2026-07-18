@@ -501,3 +501,46 @@ def test_manifest_hash_stale(tmp_path):
     assert stale == {"drift"}                       # drift 报、ok 不报
     assert all(f["severity"] == "warning"
                for f in findings if f["rule"] == "manifest_hash_stale")
+
+
+# ============================================================================
+# Skill/vault 解耦 T3 — protocol_stale（manifest 条目 protocol_version ≠ 当前）
+# ============================================================================
+
+def test_protocol_stale_flags_outdated(tmp_path, monkeypatch):
+    """manifest 条目 protocol_version ≠ 当前 → protocol_stale finding。"""
+    import lint, compile
+    root = _setup_lint_vault(tmp_path)
+    (root / "wiki" / "concepts" / "a.md").write_text(
+        "---\nid: a\ntype: concept\ntitle: A\nsummary: s\naliases: []\n"
+        "tags: [domain/x]\nstatus: stable\nconfidence: high\n"
+        "created: 2026-07-18\nupdated: 2026-07-18\nhash: h\n---\n# A\nbody [[b]]\n",
+        encoding="utf-8")
+    (root / "wiki" / "concepts" / "b.md").write_text(
+        "---\nid: b\ntype: concept\ntitle: B\nsummary: s\naliases: []\n"
+        "tags: [domain/x]\nstatus: stable\nconfidence: high\n"
+        "created: 2026-07-18\nupdated: 2026-07-18\nhash: h\n---\n# B\nbody\n",
+        encoding="utf-8")
+    current = compile.compute_protocol_version()
+    man = {"a": {"type": "concept", "protocol_version": "olddeadbeef"},
+           "b": {"type": "concept", "protocol_version": current}}
+    compile._write_manifest(root, man)
+    findings = lint.run_lint(root)
+    stale = [f for f in findings if f["rule"] == "protocol_stale"]
+    assert [f["slug"] for f in stale] == ["a"]
+    assert all(f["severity"] == "warning" for f in stale)
+
+
+def test_protocol_stale_clean_when_current(tmp_path):
+    """所有条目 protocol_version = 当前 → 0 protocol_stale finding。"""
+    import lint, compile
+    root = _setup_lint_vault(tmp_path)
+    (root / "wiki" / "concepts" / "a.md").write_text(
+        "---\nid: a\ntype: concept\ntitle: A\nsummary: s\naliases: []\n"
+        "tags: [domain/x]\nstatus: stable\nconfidence: high\n"
+        "created: 2026-07-18\nupdated: 2026-07-18\nhash: h\n---\n# A\nbody\n",
+        encoding="utf-8")
+    current = compile.compute_protocol_version()
+    compile._write_manifest(root, {"a": {"type": "concept", "protocol_version": current}})
+    findings = lint.run_lint(root)
+    assert not [f for f in findings if f["rule"] == "protocol_stale"]
