@@ -1790,3 +1790,28 @@ def test_config_override_wins(tmp_path):
     (root / "config").write_text("compile_batch_limit: 5\n", encoding="utf-8")
     cfg = compile._load_config(str(root))
     assert cfg["compile_batch_limit"] == 5
+
+
+def test_bootstrap_creates_skeleton(tmp_path):
+    import compile
+    new_vault = tmp_path / "newvault"
+    result = compile.bootstrap_vault(str(new_vault))
+    assert result == {"bootstrapped": str(new_vault)}
+    # raw 5 目录
+    for t in ("web", "paper", "code", "chat", "video"):
+        assert (new_vault / "raw" / t).is_dir()
+    # wiki 8 目录 + 空 INDEX/log
+    for d in ("concepts", "entities", "sources", "topics", "comparisons",
+              "howtos", "decisions", "queries"):
+        assert (new_vault / "wiki" / d).is_dir()
+    assert (new_vault / "wiki" / "INDEX.md").exists()
+    assert (new_vault / "wiki" / "log.md").exists()
+    # manifest 空 + 当前 protocol_version 元数据（{} 无条目，protocol_stale 不报）
+    assert compile.load_manifest(str(new_vault)) == {}
+    # config 来自 templates seed
+    assert (new_vault / "config").exists()
+    # .gitignore 含瞬态
+    gi = (new_vault / ".gitignore").read_text(encoding="utf-8")
+    assert ".session/" in gi and ".staging/" in gi and ".cache/" in gi
+    # git init
+    assert (new_vault / ".git").is_dir()

@@ -1320,6 +1320,43 @@ def rename_card(vault_root, old, new) -> dict:
     return {"renamed": [new]}
 
 
+def bootstrap_vault(new_vault_path) -> dict:
+    """新建空 vault（§6 bootstrap 动词）：目录骨架 + 空 INDEX/log + 空 manifest +
+    从 templates seed 的 config + .gitignore（瞬态）+ git init。
+    不调 LLM；确定性。返回 {"bootstrapped": <path>}。"""
+    root = Path(new_vault_path)
+    if root.exists() and any(root.iterdir()):
+        print(f"目标非空：{root}（bootstrap 仅建空 vault，中止）")
+        return {"bootstrapped": ""}
+    # raw 5 目录（video 占位，命名单数统一）
+    for t in ("web", "paper", "code", "chat", "video"):
+        (root / "raw" / t).mkdir(parents=True, exist_ok=True)
+    # wiki 8 type 目录
+    for _type, dn in _INDEX_TYPE_ORDER:
+        (root / "wiki" / dn).mkdir(parents=True, exist_ok=True)
+    # 空 INDEX.md / log.md
+    (root / "wiki" / "INDEX.md").write_text("# INDEX\n", encoding="utf-8")
+    (root / "wiki" / "log.md").write_text("# log\n", encoding="utf-8")
+    # 空 manifest（无条目；protocol_stale 只扫 wiki 卡，空库不报）
+    _write_manifest(root, {})
+    # config 从 templates seed（若模板在）
+    cfg_src = TEMPLATES_DIR / "config.example"
+    if cfg_src.exists():
+        (root / "config").write_text(cfg_src.read_text(encoding="utf-8"), encoding="utf-8")
+    # .gitignore：瞬态（vault 根 dot-dirs）+ .search/
+    (root / ".gitignore").write_text(
+        ".session/\n.staging/\n.cache/\n.search/\n", encoding="utf-8")
+    # git init（独立 repo，对齐 v1.6 §4.4）
+    import subprocess
+    try:
+        subprocess.run(["git", "init", str(root)], check=True,
+                       capture_output=True)
+    except (FileNotFoundError, subprocess.CalledProcessError) as e:
+        print(f"warning: git init 失败（{e}），目录骨架已建，请手工 git init。")
+    print(f"bootstrap 完成：{root}（空 vault，含 raw/wiki 骨架 + config + .gitignore + git init）。")
+    return {"bootstrapped": str(root)}
+
+
 # ---- F7 崩溃恢复（--recover · 方案三 session journal 反演 · SCHEMA 附录 C2 v1.6）--------
 # 按磁盘实际状态 + journal 意图，逐卡收敛 manifest 到与磁盘一致态。
 # 四态判定：FORWARD（已落盘）/ MAINTAIN（未触及）/ ROLLBACK（未落盘）/ SUSPECT（损坏）。
@@ -1508,6 +1545,14 @@ def main(argv) -> int:
     flags, positionals, commit_sid, rename_old, rename_new, restore_slug = _parse_argv(list(argv))
     vault_root = positionals[-1] if positionals else str(Path.cwd())
 
+    if "--bootstrap" in flags:
+        if not positionals:
+            print("--bootstrap 需要一个 <new-vault-path> 参数。")
+            print(_USAGE)
+            return 1
+        result = bootstrap_vault(positionals[-1])
+        return 0 if result["bootstrapped"] else 1
+
     if "--archive" in flags:
         archive_cards(vault_root, apply=("--apply" in flags))
         return 0
@@ -1571,6 +1616,7 @@ _USAGE = """\
   --restore <slug> [vault]  恢复归档卡到 wiki/
   --recover [vault]         崩溃恢复：收敛 manifest 到与磁盘一致态 + 清 staging/journal
   --rename <old> <new> [vault]  slug 改名：迁移 manifest + 全库替换双链 + 旧 slug 入 aliases
+  --bootstrap <new-vault-path>  新建空 vault（目录骨架 + 空 INDEX/log/manifest + config + .gitignore + git init）
 vault_path 缺省 = 当前目录（假定在 vault 内执行）。
 退出码：0=成功/无事；1=用法错误/未知/未实现；2=batch 超限；3=journal 残留。"""
 
