@@ -544,3 +544,21 @@ def test_protocol_stale_clean_when_current(tmp_path):
     compile._write_manifest(root, {"a": {"type": "concept", "protocol_version": current}})
     findings = lint.run_lint(root)
     assert not [f for f in findings if f["rule"] == "protocol_stale"]
+
+
+def test_protocol_stale_flags_missing_version(tmp_path):
+    """manifest 条目无 protocol_version 键（迁移期 / 历史条目未迁移）→ protocol_stale finding，
+    msg 提示跑 --migrate-protocol-version（I1：锁「无字段」分支）。"""
+    import lint, compile
+    root = _setup_lint_vault(tmp_path)
+    (root / "wiki" / "concepts" / "a.md").write_text(
+        "---\nid: a\ntype: concept\ntitle: A\nsummary: s\naliases: []\n"
+        "tags: [domain/x]\nstatus: stable\nconfidence: high\n"
+        "created: 2026-07-18\nupdated: 2026-07-18\nhash: h\n---\n# A\nbody\n",
+        encoding="utf-8")
+    # 无 protocol_version 键（迁移期未迁移的历史条目）
+    compile._write_manifest(root, {"a": {"type": "concept"}})
+    findings = lint.run_lint(root)
+    stale = [f for f in findings if f["rule"] == "protocol_stale"]
+    assert [f["slug"] for f in stale] == ["a"]
+    assert "未迁移" in stale[0]["msg"]
