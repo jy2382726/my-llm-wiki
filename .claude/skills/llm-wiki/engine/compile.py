@@ -623,11 +623,13 @@ def compute_adapter_version(adapters_dir, type) -> str:
 
 
 def compute_protocol_version() -> str:
-    """当前协议指纹 = sha256(PROTOCOL_DIR/AGENTS.md 字节 + SCHEMA.md 字节)。
+    """当前协议指纹 = sha256(AGENTS.md + SCHEMA.md 内容字节，行尾归一 LF)。
+    normalize 行尾（CRLF→LF）使指纹跨平台稳定（不受 git autocrlf wt 漂移影响）——
+    区别于 content_hash（保落盘字节）：protocol_version 是协议内容指纹，行尾非逻辑。
     AGENTS.md / SCHEMA.md 任一改动 → 指纹变（触发 lint protocol_stale）。
     两者须存在；缺失 → 抛 FileNotFoundError（协议文件不该缺）。"""
-    ag = (PROTOCOL_DIR / "AGENTS.md").read_bytes()
-    sc = (PROTOCOL_DIR / "SCHEMA.md").read_bytes()
+    ag = (PROTOCOL_DIR / "AGENTS.md").read_bytes().replace(b"\r\n", b"\n")
+    sc = (PROTOCOL_DIR / "SCHEMA.md").read_bytes().replace(b"\r\n", b"\n")
     return hashlib.sha256(ag + sc).hexdigest()
 
 

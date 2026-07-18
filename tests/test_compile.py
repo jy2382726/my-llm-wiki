@@ -1731,6 +1731,25 @@ def test_compute_protocol_version_deterministic():
     assert v1 == v2 and len(v1) == 64  # sha256 hex
 
 
+def test_compute_protocol_version_normalizes_crlf(tmp_path, monkeypatch):
+    """protocol_version 行尾归一（CRLF wt == LF wt），跨平台不受 git autocrlf 漂移影响。
+    区别于 content_hash（保落盘字节）：protocol_version 是协议内容指纹，行尾非逻辑。"""
+    import compile
+    proto = tmp_path / "protocol"
+    proto.mkdir()
+    ag = "# AGENTS\nline1\nline2\n"
+    sc = "# SCHEMA\nx\ny\n"
+    (proto / "AGENTS.md").write_bytes(ag.encode())
+    (proto / "SCHEMA.md").write_bytes(sc.encode())
+    monkeypatch.setattr(compile, "PROTOCOL_DIR", proto)
+    v_lf = compile.compute_protocol_version()
+    # 同内容改 CRLF 行尾
+    (proto / "AGENTS.md").write_bytes(ag.replace("\n", "\r\n").encode())
+    (proto / "SCHEMA.md").write_bytes(sc.replace("\n", "\r\n").encode())
+    v_crlf = compile.compute_protocol_version()
+    assert v_lf == v_crlf  # normalize 后行尾不影响指纹
+
+
 def test_commit_writes_protocol_version(tmp_path, monkeypatch):
     import compile
     # 造 vault + journal + staging 卡
