@@ -1,10 +1,10 @@
 # SCHEMA.md — 卡片契约真相源
 
-> **权威性**：本文档是 my-llm-wiki 知识库的**卡片契约真相源**——字段、模板、规则以本文档为准。被 `AGENTS.md`（编译器协议）、`.scripts/compile.py` / `lint.py`（机械复验）、所有编译产出的卡引用。
+> **权威性**：本文档是 my-llm-wiki 知识库的**卡片契约真相源**——字段、模板、规则以本文档为准。被 `AGENTS.md`（编译器协议）、`.claude/skills/llm-wiki/engine/compile.py` / `lint.py`（机械复验）、所有编译产出的卡引用。
 >
 > **来源**：照 spec v1.6 §5（分类系统）+ §6（卡片契约）+ 附录 C 的 C1 / C3 / C4 / C5 / C7 落盘。spec 是上位契约；本文档**不引入新决策**，仅把 spec 的可机器判别约束钉到落盘文件。凡本文档与 spec 冲突，以 spec 为准。
 >
-> **路径约定**：本文档内 `raw/` `wiki/` `.scripts/` `.search/` 均相对 vault 根（即 `vault/raw/...`）。frontmatter `sources:` 同理。
+> **路径约定**：本文档内 `raw/` `wiki/` `.search/` 均相对 vault 根（即 `<vault>/raw/...`）；`.session/` `.staging/` `.cache/` 同（编译期瞬态，gitignored）。engine / protocol / templates 在 Skill（`.claude/skills/llm-wiki/`）。frontmatter `sources:` 同理。
 >
 > **语言**：中文叙述；代码 / 标识符 / 专有名词（RAG、slug、frontmatter 字段名 `type`/`aliases`/`tags`/`status`/`confidence`/`hash` 等）保留英文。
 
@@ -633,7 +633,7 @@ conflicts:
 | 字段 | 说明 |
 |------|------|
 | `date` | 编译日期 |
-| `sid` | session id（对应 `.scripts/.session/<sid>.jsonl`） |
+| `sid` | session id（对应 `.session/<sid>.jsonl`） |
 | `raw_path` | 原始 raw 路径 |
 | `sha256` | raw 的 sha256 |
 | `card_ids[]` | 本次产出的卡 slug 列表 |
@@ -646,7 +646,7 @@ conflicts:
 
 ## 13. config.example 键清单
 
-**文件位置**：`vault/.scripts/config.example`（committed；运行期 `.scripts/config` 由用户从 example 拷贝并填值，gitignore）。
+**文件位置**：`templates/config.example`（在 Skill `.claude/skills/llm-wiki/templates/`，bootstrap 种子）；`<vault>/config` 是 committed partial override（用户从 example 拷贝并填值，残缺键回落 engine DEFAULTS，spec §3/#3）。
 
 **键清单**（附录 C7）：
 

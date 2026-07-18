@@ -1,6 +1,6 @@
 # config.example — vault 编译运行配置模板（committed）。
 #
-# 用法：复制为 .scripts/config 并填值；config 由 .gitignore 忽略（运行期文件，含 endpoint）。
+# 用法：复制为 <vault>/config 并填值；config 是 committed partial override（残缺键回落 engine DEFAULTS，spec §3/#3）。
 # 键清单（spec 附录 C7 / SCHEMA §13）。
 
 # 编译模型名（the agent 编译时所用 LLM；按 your agent 实际填）。
