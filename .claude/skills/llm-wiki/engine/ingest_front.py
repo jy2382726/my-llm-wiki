@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """ingest_front: 异构文档 → 标准 raw 归一化前端（BL-3）。
 
-依赖：markitdown 走 subprocess（不 import）；MinerU Step1-3 stdlib urllib，
-Step4 CDN 下载用 curl_cffi（本机 Windows OpenSSL 被 cdn-mineru CDN anti-bot 拒，
-用户 2026-07-18 授权局部放宽零依赖，详见 mineru-spike.md「三次 spike 补充」）。
+依赖：markitdown 走 subprocess（不 import）；MinerU 精准解析 API 4 步全 curl_cffi
+（impersonate=chrome 解 cdn-mineru TLS 指纹；本机 Windows OpenSSL 被 cdn-mineru CDN anti-bot 拒，
+2026-07-18 起授权局部放宽零依赖；2026-07-19 扩为精准解析全栈，详见 mineru-spike.md）。
 职责：递归扫描输入 → 按扩展名分流（md 拷 / Office+文本 markitdown / pdf+图片 MinerU /
 未识别 unsupported）→ 产 .ingest-in/<id>.md + _index.json。止步于此；
 type 识别 + 去 chrome + 落 raw/<type>/ 由 agent 编排（语义）。spec v3。

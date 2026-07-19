@@ -244,7 +244,7 @@ def test_convert_mineru_polls_through_converting(tmp_path, monkeypatch):
         def json(self): return self._body
     monkeypatch.setattr(curl_cffi.requests, "post", lambda *a, **k: FR(
         {"code": 0, "data": {"batch_id": "b", "file_urls": ["https://oss/x"]}}))
-    monkeypatch.setattr(curl_cffi.requests, "put", lambda *a, **k: FR(status_code=200) if False else FR())
+    monkeypatch.setattr(curl_cffi.requests, "put", lambda *a, **k: FR())
     monkeypatch.setattr(curl_cffi.requests, "get", lambda url, **k: FR(
         {"code": 0, "data": {"extract_result": [next(states)]}}) if "extract-results" in url else FR(content=zb))
     pdf = tmp_path / "x.pdf"; pdf.write_bytes(b"%PDF-1.4 x")
