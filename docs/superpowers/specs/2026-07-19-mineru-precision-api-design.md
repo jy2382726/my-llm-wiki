@@ -35,7 +35,7 @@ def put_file(self, url, data): httpx.put(url, content=data, ...)   # PUT 上传 
 
 **结论**：本机唯一能过 cdn-mineru CDN 的是 curl_cffi（L20 实测）。curl_cffi 的 API 仿 requests（`curl_cffi.requests.post/get/put`，参数一致），代码与官方示例/SDK 逻辑逐行对应——**全 curl_cffi 既统一一个库、又保持 requests 风格，且是本机唯一能贯通 API 域 + CDN 域的全流程方案**。官方 SDK 因 httpx 撞墙出局。
 
-**顺证 PUT 签名**：SDK `put_file` 用 `httpx.put(url, content=data)` **不加 Content-Type 即过签名** → 正面印证 L19（urllib 才偷加 form-urlencoded 破签名，requests/httpx 不加）；curl_cffi 仿 requests 同理，`curl_cffi.put` 大概率直过签名（R1 风险大降，仍留 L2 真验）。
+**顺证 PUT 签名（设计时推断 → R1 实测证伪）**：SDK `put_file` 用 `httpx.put(url, content=data)` 不加 CT 过签名，**设计时据此推断 curl_cffi 仿 requests 同理**。**但 R1 实测（2026-07-19 L2 真跑 + diag_put.py 4 组合）证伪**：curl_cffi 基于 **curl**（非 requests/httpx），PUT+data 强制发 `Content-Type: application/octet-stream`，`headers={"Content-Type":""}` 无法覆盖 → OSS 空 CT 签名 403。**Step 2 PUT 改 urllib 空 CT**（L19 证通 200），curl_cffi 唯一例外。详见 §6 R1 落地 + LEARNINGS L23。**教训（L21 再现）**：写本节时未回查 `mineru-spike.md:183`（BL-3 三次 spike 已记 curl_cffi.put 破坏签名），从 SDK httpx.put 错误延伸到 curl_cffi.put。
 
 ## 1. 目标 / 非目标
 
@@ -66,7 +66,7 @@ def put_file(self, url, data): httpx.put(url, content=data, ...)   # PUT 上传 
 | D7 | **结果取回** | 下载 `full_zip_url`（zip）+ `zipfile` 解压取 `full.md` | 精准解析返 zip 包非 md 文本（与轻量 API 的 markdown_url 不同） |
 | D8 | **不用官方 SDK** | 手写 curl_cffi，不引入 `mineru-open-sdk` | SDK 下载 zip 用 `httpx.get`（OpenSSL 栈），本机 cdn-mineru 同撞墙；`download()` 硬编码 httpx 不可 hook（见 §0.1 ②） |
 
-## 3. convert_mineru 重构（精准解析 4 步，全 curl_cffi）
+## 3. convert_mineru 重构（精准解析 4 步：curl_cffi 3 步 + Step 2 PUT urllib 空 CT——R1 实测后定稿）
 
 **接口契约不变**：`convert_mineru(file) -> (md|None, status, err|None)`，`status ∈ {ok, failed, rate_limited, low_text}`。main 分支的 `if status != "ok"` 统一逻辑不动。
 
@@ -87,11 +87,15 @@ def convert_mineru(file, token, model="vlm"):
         return None, "failed", _map_mineru_err(d)  # A0202/A0211 token / -60018 额度 等
     batch_id = d["data"]["batch_id"]; file_url = d["data"]["file_urls"][0]
 
-    # Step 2：PUT 上传到 OSS 签名 URL（控 Content-Type 匹配签名——实测验证策略）
+    # Step 2：PUT 上传到 OSS 签名 URL（R1 实测定稿：curl_cffi.put 强制 octet-stream 破坏空 CT 签名，
+    #        diag_put.py 4 组合全 403；改 urllib 空 CT 200 L19 证通。PUT 是 curl_cffi 唯一例外）
+    import urllib.request, urllib.error
     with open(file, "rb") as fh: data = fh.read()
-    r2 = _cffi.put(file_url, data=data, headers=<实测确定的 CT 策略>, timeout=120)
-    if r2.status_code not in (200, 201):
-        return None, "failed", f"上传失败 HTTP {r2.status_code}"
+    up = urllib.request.Request(file_url, data=data, method="PUT", headers={"Content-type": ""})
+    try:
+        urllib.request.urlopen(up, timeout=120).read()
+    except urllib.error.HTTPError as e:
+        return None, "failed", f"上传失败 HTTP {e.code}"
 
     # Step 3：轮询 batch 结果（state 含 converting，比轻量 API 多一态）
     deadline = time.monotonic() + 300
@@ -178,7 +182,7 @@ def convert_mineru(file, token, model="vlm"):
 
 ## 9. 验收标准
 
-1. **全 curl_cffi**：convert_mineru + check_mineru_reachable 全用 curl_cffi，ingest_front 顶部 urllib import 移除（PUT 例外则文档化）。
+1. **curl_cffi 3 步 + Step 2 PUT urllib 例外（R1 实测后定稿）**：convert_mineru Step 1 POST / Step 3 GET 轮询 / Step 4 CDN zip + check_mineru_reachable 全 curl_cffi；**Step 2 PUT 用 urllib 空 CT**（curl_cffi.put 强制 octet-stream 破坏 OSS 空 CT 签名，R1 实测 4 组合全 403；urllib 函数内 import，顶部 urllib import 移除）。✅ L2 真跑 PASS（table vlm `|` + scan OCR，2026-07-19）。
 2. **精准解析跑通（L2）**：`MINERU_API_KEY` 配置后，PDF/图片 → 精准解析 4 步 → 非空 md（含表格语法），真跑 PASS。
 3. **token 缺失跳过（L1）**：无 `MINERU_API_KEY` → PDF/图片分支整支跳过 + warning，Office/文本/md 分支照常。
 4. **模型可配（L1）**：默认 vlm；`MINERU_MODEL=pipeline` 覆盖（验请求体 model_version 字段）。
