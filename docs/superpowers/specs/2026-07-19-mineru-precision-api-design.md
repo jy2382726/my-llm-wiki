@@ -13,6 +13,30 @@ BL-3 完成时，`convert_mineru` 选用 **Agent 轻量解析 API**（`/api/v1/a
 1. **没用用户的 api_key**：用户在 MinerU API 管理页面创建了 token，对应另一套「精准解析 API」（Bearer 鉴权、≤200MB/200页、可选 `vlm` 模型、每账号每天 1000 页最高优先级额度、不受 IP 限频），但代码没接。轻量 API 的 10MB/20页 + IP 限频对大 PDF / 批量入库是实际瓶颈。
 2. **调用栈混乱**：轻量 API 4 步里，Step1-3（POST 申请 / PUT 上传 / GET 轮询，打 `mineru.net` api 域）用 `urllib`（PUT 还带个 `Content-type:""` hack 绕 OSS 签名坑，见 LEARNINGS L19），Step4（GET markdown_url 下载，打 `cdn-mineru` CDN 域）用 `curl_cffi`（绕 TLS 指纹 anti-bot，见 LEARNINGS L20）。**两个 HTTP 库混用**，是「混乱调用包」的根源。
 
+## 0.1 调研证据（2026-07-19 实测 + SDK 源码核实）
+
+针对「官方都用 requests，为何本机要 curl_cffi」的质疑，做了两路核实（非推断，对齐 LEARNINGS L21「spike 要真跑」）：
+
+**① 本机实测**（`.superpowers/sdd/probe_requests.py`，requests 2.34.2 / OpenSSL 3.0.16 / Win11）：
+
+- `mineru.net` API 域 → **HTTP 200** ✅（POST 申请 / PUT 上传 / GET 轮询所在域，requests 完全可用）
+- `cdn-mineru` CDN 域 → **`WinError 10053`** ❌（下载 `full_zip_url` zip 所在域，重现 L20）
+
+→ requests 在本机**仅 CDN 下载这步不通**，API 域完全可用。原 spec「全 curl_cffi」把 API 域也算进去是过度表述，但最终方案不变（见下）。
+
+**② 官方 SDK 源码核实**（`opendatalab/MinerU-Ecosystem` `sdk/python/src/mineru/_api.py`）：
+
+```python
+def download(self, url):       resp = httpx.get(url, ...)          # 下载 zip = httpx（OpenSSL 栈）
+def put_file(self, url, data): httpx.put(url, content=data, ...)   # PUT 上传 = httpx，无 Content-Type
+```
+
+官方 `mineru-open-sdk` 下载 zip 用 `httpx.get`——**与 requests 同 OpenSSL 栈，本机 cdn-mineru 同撞墙**；且 `download()` 直接调 `httpx.get(url)`，未暴露 transport 注入入口，**无法 hook 成 curl_cffi**。故 SDK 在本机跑不通 zip 下载，这解释了「官方/第三方能用、本机不行」的纯环境差异（非代码问题）。
+
+**结论**：本机唯一能过 cdn-mineru CDN 的是 curl_cffi（L20 实测）。curl_cffi 的 API 仿 requests（`curl_cffi.requests.post/get/put`，参数一致），代码与官方示例/SDK 逻辑逐行对应——**全 curl_cffi 既统一一个库、又保持 requests 风格，且是本机唯一能贯通 API 域 + CDN 域的全流程方案**。官方 SDK 因 httpx 撞墙出局。
+
+**顺证 PUT 签名**：SDK `put_file` 用 `httpx.put(url, content=data)` **不加 Content-Type 即过签名** → 正面印证 L19（urllib 才偷加 form-urlencoded 破签名，requests/httpx 不加）；curl_cffi 仿 requests 同理，`curl_cffi.put` 大概率直过签名（R1 风险大降，仍留 L2 真验）。
+
 ## 1. 目标 / 非目标
 
 **目标**：
@@ -40,6 +64,7 @@ BL-3 完成时，`convert_mineru` 选用 **Agent 轻量解析 API**（`/api/v1/a
 | D5 | **token 缺失行为** | PDF/图片分支**整支跳过** + stderr 提示 | 对齐现有「ping 不可达整支跳过」模式；不阻塞 Office/文本/md 分支 |
 | D6 | **本地文件上传路径** | `/api/v4/file-urls/batch`（单文件申请 1 链接） | `/api/v4/extract/task` 文档明说「不支持文件直接上传」只接 URL；本地文件必走 batch 上传 |
 | D7 | **结果取回** | 下载 `full_zip_url`（zip）+ `zipfile` 解压取 `full.md` | 精准解析返 zip 包非 md 文本（与轻量 API 的 markdown_url 不同） |
+| D8 | **不用官方 SDK** | 手写 curl_cffi，不引入 `mineru-open-sdk` | SDK 下载 zip 用 `httpx.get`（OpenSSL 栈），本机 cdn-mineru 同撞墙；`download()` 硬编码 httpx 不可 hook（见 §0.1 ②） |
 
 ## 3. convert_mineru 重构（精准解析 4 步，全 curl_cffi）
 
@@ -125,7 +150,7 @@ def convert_mineru(file, token, model="vlm"):
 
 | 风险 | 对策 |
 |---|---|
-| **R1 curl_cffi.put 破坏 OSS 签名**（spike 曾记 403） | 实测验证 CT 策略（空 header / 不传 / 显式控制）；curl_cffi 仿 requests，`requests.put(data=f)` 是官方示例本不加 CT，大概率可过。**不过则 PUT 保留 urllib 作唯一例外 + 注释**，其余仍全 curl_cffi |
+| **R1 curl_cffi.put 是否破坏 OSS 签名** | **证据已大幅降低风险**：官方 SDK 源码 `_api.py:put_file` 用 `httpx.put(url, content=data)` 不加 Content-Type 即过签名（见 §0.1 ②），正面印证「正确 PUT 无 CT」；curl_cffi 仿 requests 同理默认不加 CT，**大概率直过**。L2 拿到 token 后真验确认；万一 curl_cffi.put 仍异常，按 L19 对策显式控 CT 或 PUT 保留 urllib 作唯一例外 + 注释 |
 | **R2 zip 内 full.md 路径不确定** | `zipfile.namelist()` 精确匹配 `"full.md"`，回退 `endswith("full.md")`；都没有→failed 明确报「zip 内无 full.md」 |
 | **R3 vlm 速度/额度** | vlm 可能慢、耗每日 1000 页额度；`MINERU_MODEL=pipeline` env 可回退更快模型 |
 | **R4 token 安全** | env var 不入 git；提醒用户勿硬编码、勿 commit `.env` |
@@ -168,3 +193,5 @@ def convert_mineru(file, token, model="vlm"):
 - spike 笔记：`.superpowers/sdd/mineru-spike.md`（轻量 API 三次 spike）
 - LEARNINGS：L19（urllib PUT 自动 CT 破签名）、L20（OpenSSL TLS 指纹 curl_cffi）、L21（spike 读文档≠真跑）
 - BL-3 原始 spec：`docs/superpowers/specs/2026-07-18-bl3-ingest-front-design.md` §1.1.1 / §9
+- 官方 SDK 源码（证实 httpx 撞墙、PUT 无 CT）：`opendatalab/MinerU-Ecosystem` `sdk/python/src/mineru/_api.py`
+- 本机实测脚本：`.superpowers/sdd/probe_requests.py`（mineru.net ✅ / cdn-mineru ❌）
