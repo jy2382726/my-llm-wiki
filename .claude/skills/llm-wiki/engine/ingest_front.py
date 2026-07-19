@@ -116,12 +116,39 @@ def _markitdown_version(force_refresh: bool = False) -> str:
     return _MD_VERSION_CACHE
 
 
-# ---------- MinerU 在线分支（Task 6）----------
-# spike 实测（mineru-spike.md）：Agent 轻量 API（免登录），4 步全异步（POST 申请→PUT 上传→轮询 GET→下载 GET md）。
-_MINERU_ENDPOINT = "https://mineru.net/api/v1/agent/parse/file"  # POST 申请 task_id + 签名 PUT URL
-_MINERU_POLL = "https://mineru.net/api/v1/agent/parse/{task_id}"  # GET 轮询 task 状态
+# ---------- MinerU 在线分支（精准解析 API，全 curl_cffi）----------
+# spec 2026-07-19 §3 + §0.1：本机实测 mineru.net ✅ / cdn-mineru 仅 curl_cffi 通（OpenSSL 被拒）。
+# 精准解析 API（Bearer token，≤200MB/200页，vlm/pipeline 模型）；轻量 API 已退役。
+_MINERU_PRECISION_BASE = "https://mineru.net/api/v4"  # 精准解析 API 域（POST 申请 / PUT 上传 / GET 轮询）
 _MINERU_POLL_INTERVAL = 3   # 轮询间隔（秒）
 _MINERU_POLL_DEADLINE = 300  # 轮询总超时（与 markitdown 对齐）
+
+_MINERU_ERR_MAP = {
+    "A0202": "MinerU token 无效，检查 MINERU_API_KEY（含 Bearer 前缀？换新 token）",
+    "A0211": "MinerU token 已过期，请到 mineru.net API 管理页续期",
+    "-60018": "MinerU 每日解析额度已用尽，明日再试",
+    "-60005": "文件超过 MinerU 200MB 上限，拆分后重试",
+    "-60006": "文件超过 MinerU 200 页上限，指定 page_ranges 或拆分",
+}
+
+
+def _map_mineru_err(data: dict) -> str:
+    """精准解析 code != 0 → 中文提示（A0202 token / -60018 额度 等已知码映射，其余带 code+msg）。"""
+    code = data.get("code")
+    hint = _MINERU_ERR_MAP.get(str(code))
+    if hint:
+        return hint
+    return f"MinerU 提交失败: {data.get('msg', '')} (code={code})"
+
+
+def _read_mineru_token() -> str:
+    """MINERU_API_KEY env（MinerU 精准解析 token，mineru.net API 管理页创建）。空串=未配。"""
+    return os.environ.get("MINERU_API_KEY", "").strip()
+
+
+def _read_mineru_model() -> str:
+    """MINERU_MODEL env（默认 vlm；可选 pipeline）。spec 2026-07-19 D4。"""
+    return os.environ.get("MINERU_MODEL", "vlm").strip() or "vlm"
 
 
 def _sniff_kind(path: Path) -> str:
@@ -159,55 +186,72 @@ def check_mineru_reachable(timeout: int = 5) -> bool:
         return False  # URLError（连接拒绝/DNS/超时）→ 不可达
 
 
-def convert_mineru(file: Path):
-    """MinerU Agent 轻量 API（免登录，异步 4 步）：申请→PUT 上传→轮询→下载 md。
+def convert_mineru(file: Path, token: str = None, model: str = None):
+    """MinerU 精准解析 API（Bearer token，异步 4 步，全 curl_cffi）：
+    POST file-urls/batch 申请上传 URL → PUT 上传 → GET 轮询（state 含 converting）→
+    下载 full_zip_url zip + zipfile 解压取 full.md。
     返回 (md|None, status, err|None)。status ∈ {ok, failed, rate_limited, low_text}。
-    spike 实测真相源：mineru-spike.md（plan brief 的同步 multipart 假设错误，已弃用）。"""
+    token/model 为 None 时从 env 读（_read_mineru_token/_read_mineru_model）——
+    向后兼容旧 convert_mineru(f) 调用（Task 1 不改 main）。测试显式传避免依赖 env。
+    真相源：spec 2026-07-19 §0.1/§3 + mineru-spike.md。curl_cffi 仿 requests 默认不加
+    Content-Type（spec §0.1 ② SDK put_file 证据），PUT 过 OSS 签名。"""
+    import io, zipfile
+    from curl_cffi import requests as _cffi
+    token = token or _read_mineru_token()
+    model = model or _read_mineru_model()
+    auth = {"Authorization": f"Bearer {token}"}
     try:
-        # Step 1：申请 task_id + OSS 签名上传 URL
-        body = json.dumps({"file_name": file.name, "language": "ch",
-                           "enable_table": True, "is_ocr": False,
-                           "enable_formula": True}).encode("utf-8")
-        req = urllib.request.Request(_MINERU_ENDPOINT, data=body,
-            headers={"Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            d = json.loads(resp.read().decode("utf-8"))
-        if d.get("code") != 0:
-            return None, "failed", f"MinerU 提交失败: {d.get('msg')}"
-        task_id = d["data"]["task_id"]; file_url = d["data"]["file_url"]
-        # Step 2：PUT 上传文件原始字节到 OSS 签名 URL（不设 Content-Type）
+        # Step 1：申请上传 URL（精准解析 batch 接口，单文件申请 1 链接；extract/task 只接 URL 不能直传）
+        r1 = _cffi.post(f"{_MINERU_PRECISION_BASE}/file-urls/batch",
+            headers={**auth, "Content-Type": "application/json"}, impersonate="chrome", timeout=60,
+            json={"files": [{"name": file.name, "is_ocr": False,
+                             "enable_table": True, "enable_formula": True, "language": "ch"}],
+                  "model_version": model})
+        if r1.status_code == 429:
+            return None, "rate_limited", "MinerU 限流（提交撞顶）"
+        d1 = r1.json()
+        if d1.get("code") != 0:
+            return None, "failed", _map_mineru_err(d1)
+        batch_id = d1["data"]["batch_id"]
+        file_url = d1["data"]["file_urls"][0]
+        # Step 2：PUT 上传文件字节到 OSS 签名 URL（curl_cffi 默认不加 Content-Type → 匹配签名）
         with open(file, "rb") as fh: data = fh.read()
-        # 空 Content-type 阻止 urllib 默认 form-urlencoded——OSS 签名假设 PUT 无 CT（API 文档 requests.put(data=f) 行为）；urllib 自动加 form-urlencoded 会致 403 SignatureDoesNotMatch（二次 spike 实测，见 mineru-spike.md「二次 spike 补充」）
-        up = urllib.request.Request(file_url, data=data, method="PUT", headers={"Content-type": ""})
-        urllib.request.urlopen(up, timeout=120).read()
-        # Step 3：轮询任务状态（state ∈ {done, failed} 退出，否则 sleep 继续轮询）
+        r2 = _cffi.put(file_url, data=data, impersonate="chrome", timeout=120)
+        if r2.status_code not in (200, 201):
+            return None, "failed", f"MinerU 上传失败 HTTP {r2.status_code}"
+        # Step 3：轮询 batch 结果（state ∈ waiting-file/pending/running/converting/done/failed）
         deadline = time.monotonic() + _MINERU_POLL_DEADLINE
-        md_url = None
+        zip_url = None
         while time.monotonic() < deadline:
-            pr = urllib.request.Request(_MINERU_POLL.format(task_id=task_id), method="GET")
-            with urllib.request.urlopen(pr, timeout=60) as resp:
-                st = json.loads(resp.read().decode("utf-8"))["data"]
-            if st["state"] == "done":
-                md_url = st["markdown_url"]; break
-            if st["state"] == "failed":
-                return None, "failed", f"MinerU 解析失败: {st.get('err_msg')}"
-            time.sleep(_MINERU_POLL_INTERVAL)
-        if md_url is None:
+            r3 = _cffi.get(f"{_MINERU_PRECISION_BASE}/extract-results/batch/{batch_id}",
+                headers=auth, impersonate="chrome", timeout=60)
+            if r3.status_code == 429:
+                return None, "rate_limited", "MinerU 限流（轮询撞顶）"
+            item = r3.json()["data"]["extract_result"][0]
+            st = item.get("state")
+            if st == "done":
+                zip_url = item.get("full_zip_url"); break
+            if st == "failed":
+                return None, "failed", f"MinerU 解析失败: {item.get('err_msg')}"
+            time.sleep(_MINERU_POLL_INTERVAL)  # waiting-file/pending/running/converting 继续
+        if zip_url is None:
             return None, "failed", "MinerU 轮询超时"
-        # Step 4：下载 markdown（CDN，返回 md 纯文本，非 JSON）
-        # urllib(OpenSSL) 被 cdn-mineru CDN anti-bot 拒（WinError 10053），用 curl_cffi 模拟浏览器 TLS 指纹（三次 spike 实测，见 mineru-spike.md「三次 spike 补充」段）
-        from curl_cffi import requests as _cffi
-        r = _cffi.get(md_url, timeout=60, impersonate="chrome")
-        md = r.text
+        # Step 4：下载 zip（cdn-mineru CDN，curl_cffi impersonate 解 TLS 指纹）+ 解压取 full.md
+        r4 = _cffi.get(zip_url, impersonate="chrome", timeout=120)
+        if r4.status_code != 200:
+            return None, "failed", f"MinerU zip 下载失败 HTTP {r4.status_code}"
+        with zipfile.ZipFile(io.BytesIO(r4.content)) as zf:
+            names = zf.namelist()
+            md_name = "full.md" if "full.md" in names else next(
+                (n for n in names if n.endswith("full.md")), None)
+            if md_name is None:
+                return None, "failed", "MinerU zip 内无 full.md"
+            md = zf.read(md_name).decode("utf-8", "replace")
         if not md.strip():
             return None, "low_text", "MinerU 返回空文本"
         return md, "ok", None
-    except urllib.error.HTTPError as e:
-        if e.code == 429:
-            return None, "rate_limited", "MinerU 限流（IP 频率撞顶）"
-        return None, "failed", f"MinerU HTTP {e.code}"
     except ModuleNotFoundError:
-        return None, "failed", "CDN 下载需 curl_cffi：pip install curl_cffi（urllib 被 cdn-mineru anti-bot 拒）"
+        return None, "failed", "MinerU 需 curl_cffi：pip install curl_cffi（urllib/requests 被 cdn-mineru anti-bot 拒）"
     except Exception as e:
         return None, "failed", f"MinerU 异常: {e}"
 

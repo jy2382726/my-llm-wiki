@@ -160,59 +160,135 @@ def test_mineru_mode_off_when_markitdown(monkeypatch):
 
 
 def test_convert_mineru_returns_md(tmp_path, monkeypatch):
-    """MinerU Agent 轻量 API 4 步异步（spike 实测真相）：
-    POST 申请→PUT 上传→轮询 GET done→下载 GET md。
-    Step1-3 urllib（mock urlopen 3 次按序返），Step4 CDN GET curl_cffi（mock get 返含中文 md）。
-    钉 '中' UTF-8 解码（防 decode 改 ascii 仍过）。"""
-    pytest.importorskip("curl_cffi")  # curl_cffi 装则跑（.venv 有），未装 clean skip（非 ImportError）
+    """MinerU 精准解析 API 4 步（spec 2026-07-19 §3，全 curl_cffi）：
+    POST file-urls/batch 申请 → PUT 上传 → GET 轮询 done → GET zip 解压 full.md。
+    mock curl_cffi.requests 的 post/put/get 按步返；zip 用真 zipfile 构造含 full.md 的字节。"""
+    pytest.importorskip("curl_cffi")
     import ingest_front
-    import curl_cffi.requests  # Step4 CDN 分支依赖（dev 已装；隔离 urllib OpenSSL 被该 CDN 拒）
+    import curl_cffi.requests
     monkeypatch.setattr(ingest_front.time, "sleep", lambda s: None)  # 跳过轮询等待
 
+    import io, zipfile
+    md_text = "# pdf 内容 中"
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w") as zf:
+        zf.writestr("full.md", md_text)
+    zip_bytes = zip_buf.getvalue()
+
     class FakeResp:
-        def __init__(self, body): self._body = body
-        def read(self): return self._body
-        def __enter__(self): return self
-        def __exit__(self, *a): pass
+        def __init__(self, *, status_code=200, json_body=None, content=b""):
+            self.status_code = status_code
+            self._json = json_body
+            self.content = content
+        def json(self):
+            return self._json
 
-    # urllib 3 步响应序列（Step1 POST JSON / Step2 PUT b"" / Step3 轮询 GET done JSON）
-    steps = iter([
-        b'{"code":0,"data":{"task_id":"tid-123","file_url":"https://oss.example.com/signed"}}',
-        b"",
-        b'{"code":0,"data":{"state":"done","markdown_url":"https://cdn.example.com/full.md"}}',
-    ])
+    calls = {"put_data": None}
+    def fake_post(url, *, headers=None, json=None, timeout=None, impersonate=None):
+        return FakeResp(json_body={"code": 0, "data": {
+            "batch_id": "bid-1", "file_urls": ["https://oss.example.com/signed"]}})
+    def fake_put(url, *, data=None, headers=None, timeout=None, impersonate=None):
+        calls["put_data"] = data
+        return FakeResp(status_code=200)
+    def fake_get(url, *, headers=None, timeout=None, impersonate=None):
+        if "extract-results/batch" in url:  # Step 3 轮询
+            return FakeResp(json_body={"code": 0, "data": {"extract_result": [
+                {"state": "done", "full_zip_url": "https://cdn.example.com/r.zip"}]}})
+        return FakeResp(content=zip_bytes)  # Step 4 下载 zip
 
-    def fake_urlopen(req, timeout=None):
-        return FakeResp(next(steps))
-
-    monkeypatch.setattr(ingest_front.urllib.request, "urlopen", fake_urlopen)
-
-    # Step4 CDN GET 走 curl_cffi（convert_mineru 内 `from curl_cffi import requests as _cffi`，
-    # _cffi 即 curl_cffi.requests 模块对象——patch 其 get 属性生效）
-    class FakeCffiResp:
-        def __init__(self, text): self.text = text
-    def fake_cffi_get(url, timeout=None, impersonate=None):
-        return FakeCffiResp("# pdf 内容 中")
-    monkeypatch.setattr(curl_cffi.requests, "get", fake_cffi_get)
+    monkeypatch.setattr(curl_cffi.requests, "post", fake_post)
+    monkeypatch.setattr(curl_cffi.requests, "put", fake_put)
+    monkeypatch.setattr(curl_cffi.requests, "get", fake_get)
 
     pdf = tmp_path / "x.pdf"
-    pdf.write_bytes(b"%PDF-1.4 fake")
-    md, status, err = ingest_front.convert_mineru(pdf)
-    assert status == "ok" and err is None
-    assert md is not None and "中" in md  # 钉 UTF-8 解码（\xe4\xb8\xad=中）
-    assert "pdf" in md
+    pdf.write_bytes(b"%PDF-1.4 fake content")
+    md, status, err = ingest_front.convert_mineru(pdf, "fake-token", "vlm")
+    assert status == "ok" and err is None, f"err={err}"
+    assert md == md_text and "中" in md  # 钉 UTF-8 解码
+    assert calls["put_data"] == b"%PDF-1.4 fake content"  # 验 PUT 上传了文件字节
 
 
 def test_convert_mineru_rate_limited(tmp_path, monkeypatch):
-    """POST 触 HTTP 429 → status=rate_limited（spike: IP 限频撞顶）。"""
-    import ingest_front, urllib.error
-    def raise_429(req, timeout=None):
-        raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {}, None)
-    monkeypatch.setattr(ingest_front.urllib.request, "urlopen", raise_429)
+    """curl_cffi 不抛 HTTPError（仿 requests），429 靠 status_code 判 → rate_limited。"""
+    pytest.importorskip("curl_cffi")
+    import ingest_front
+    import curl_cffi.requests
+    class FakeResp:
+        status_code = 429
+        def json(self): return {"code": 0}
+    monkeypatch.setattr(curl_cffi.requests, "post",
+        lambda *a, **k: FakeResp())
     pdf = tmp_path / "x.pdf"
     pdf.write_bytes(b"%PDF-1.4 fake")
-    md, status, err = ingest_front.convert_mineru(pdf)
+    md, status, err = ingest_front.convert_mineru(pdf, "fake-token", "vlm")
     assert status == "rate_limited" and md is None
+
+
+def test_convert_mineru_polls_through_converting(tmp_path, monkeypatch):
+    """轮询遇 converting（精准解析独有态）不退出，继续轮询到 done。"""
+    pytest.importorskip("curl_cffi")
+    import ingest_front, curl_cffi.requests, io, zipfile
+    monkeypatch.setattr(ingest_front.time, "sleep", lambda s: None)
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w") as zf: zf.writestr("full.md", "# ok")
+    zb = zip_buf.getvalue()
+    states = iter([
+        {"state": "pending"},
+        {"state": "running"},
+        {"state": "converting"},  # 精准解析格式转换中——不能误退出
+        {"state": "done", "full_zip_url": "https://cdn.example.com/r.zip"},
+    ])
+    class FR:
+        def __init__(self, body=None, content=b""):
+            self.status_code = 200; self._body = body; self.content = content
+        def json(self): return self._body
+    monkeypatch.setattr(curl_cffi.requests, "post", lambda *a, **k: FR(
+        {"code": 0, "data": {"batch_id": "b", "file_urls": ["https://oss/x"]}}))
+    monkeypatch.setattr(curl_cffi.requests, "put", lambda *a, **k: FR(status_code=200) if False else FR())
+    monkeypatch.setattr(curl_cffi.requests, "get", lambda url, **k: FR(
+        {"code": 0, "data": {"extract_result": [next(states)]}}) if "extract-results" in url else FR(content=zb))
+    pdf = tmp_path / "x.pdf"; pdf.write_bytes(b"%PDF-1.4 x")
+    md, status, err = ingest_front.convert_mineru(pdf, "t", "vlm")
+    assert status == "ok" and md == "# ok", f"err={err}"
+
+
+def test_convert_mineru_zip_fullmd_in_subdir(tmp_path, monkeypatch):
+    """full.md 在 zip 子目录（如 images/ 同级或子路径）→ endswith 回退命中。"""
+    pytest.importorskip("curl_cffi")
+    import ingest_front, curl_cffi.requests, io, zipfile
+    monkeypatch.setattr(ingest_front.time, "sleep", lambda s: None)
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w") as zf:
+        zf.writestr("layout.json", "{}")
+        zf.writestr("auto/018e/full.md", "# 子目录里的 md")  # 非根 full.md
+    zb = zip_buf.getvalue()
+    class FR:
+        def __init__(self, body=None, content=b""):
+            self.status_code = 200; self._body = body; self.content = content
+        def json(self): return self._body
+    monkeypatch.setattr(curl_cffi.requests, "post", lambda *a, **k: FR(
+        {"code": 0, "data": {"batch_id": "b", "file_urls": ["https://oss/x"]}}))
+    monkeypatch.setattr(curl_cffi.requests, "put", lambda *a, **k: FR())
+    monkeypatch.setattr(curl_cffi.requests, "get", lambda url, **k: FR(
+        {"code": 0, "data": {"extract_result": [
+            {"state": "done", "full_zip_url": "https://cdn/r.zip"}]}}) if "extract-results" in url else FR(content=zb))
+    pdf = tmp_path / "x.pdf"; pdf.write_bytes(b"%PDF-1.4 x")
+    md, status, err = ingest_front.convert_mineru(pdf, "t", "vlm")
+    assert status == "ok" and md == "# 子目录里的 md", f"err={err}"
+
+
+def test_convert_mineru_token_err_mapped(tmp_path, monkeypatch):
+    """精准解析业务错误 code != 0 → _map_mineru_err 中文提示（A0202 token 无效）。"""
+    pytest.importorskip("curl_cffi")
+    import ingest_front, curl_cffi.requests
+    class FR:
+        status_code = 200
+        def json(self): return {"code": "A0202", "msg": "token error"}
+    monkeypatch.setattr(curl_cffi.requests, "post", lambda *a, **k: FR())
+    pdf = tmp_path / "x.pdf"; pdf.write_bytes(b"%PDF-1.4 x")
+    md, status, err = ingest_front.convert_mineru(pdf, "bad-token", "vlm")
+    assert status == "failed" and md is None
+    assert "token" in err and "MINERU_API_KEY" in err  # _map_mineru_err 映射
 
 
 def test_pdf_uses_markitdown_when_switch_off(tmp_path, monkeypatch):
