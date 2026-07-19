@@ -12,3 +12,6 @@ __pycache__/
 
 # 开发虚拟环境（BL-3 起引入外部 pip 依赖：markitdown/reportlab 等；不污染系统 Python）
 .venv/
+
+# .env（Skill 配置，含 MinerU token 等敏感值；.env.example 是 committed 模板）
+.env

@@ -11,6 +11,8 @@ type 识别 + 去 chrome + 落 raw/<type>/ 由 agent 编排（语义）。spec v
 import sys, os, json, shutil, subprocess, datetime, time
 from pathlib import Path
 
+_SKILL_DIR = Path(__file__).resolve().parent.parent  # engine/ 父 = skill 根（.claude/skills/llm-wiki/，对齐 compile _ENGINE_DIR）
+
 INGEST_DIR = ".ingest-in"  # vault 下瞬态暂存（gitignored）
 
 _EXT_MARKITDOWN = {".docx", ".xlsx", ".pptx", ".html", ".htm", ".csv", ".json", ".txt"}
@@ -151,6 +153,23 @@ def _read_mineru_model() -> str:
     return os.environ.get("MINERU_MODEL", "vlm").strip() or "vlm"
 
 
+def _load_dotenv(dotenv_path=None):
+    """读 .env（默认 _SKILL_DIR/.env）注入 os.environ——shell env 优先（不覆盖已设），
+    跳过注释/空行/无等号行，去引号；无文件不崩。dotenv_path 测试注入用。spec 2026-07-19 .env 配置。"""
+    p = Path(dotenv_path) if dotenv_path else _SKILL_DIR / ".env"
+    if not p.is_file():
+        return
+    for line in p.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k = k.strip()
+        v = v.strip().strip('"').strip("'")
+        if k and k not in os.environ:  # shell env 优先（用户 shell export 不被 .env 覆盖）
+            os.environ[k] = v
+
+
 def _sniff_kind(path: Path) -> str:
     """读文件头 12 字节判二进制实际类型（pdf/图片）；文本/Office ZIP 返 ''（无 magic 或共用 PK 头）。
     magic 护栏：防扩展名误命名（伪 PDF/图片）送 MinerU 浪费配额——扩展名 ≠ 文件头 → unsupported。"""
@@ -267,6 +286,7 @@ def main(argv) -> int:
     if sys.version_info < (3, 10):
         sys.stderr.write("ingest_front 需 Python ≥3.10（对齐 markitdown）\n")
         return 1
+    _load_dotenv()  # 加载 Skill 根 .env 注入 env（shell 优先），后续 _read_mineru_token/model 读到
     if len(argv) != 2:
         sys.stderr.write("用法: ingest_front.py <input-path> <vault>\n")
         return 1

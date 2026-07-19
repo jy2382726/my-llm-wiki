@@ -2,6 +2,15 @@
 
 目标 vault `<vault>`。cwd=repo 根。
 
+## MinerU token 配置（.env）
+
+PDF/图片走 MinerU 精准解析（需 token）。配法（任一）：
+- **Skill .env**（推荐）：复制 `.claude/skills/llm-wiki/.env.example` 为 `.claude/skills/llm-wiki/.env`，填 `MINERU_API_KEY=<token>`。ingest_front 启动自动读（shell env 优先——已 export 的同名变量不被覆盖）。
+- **shell env**：`export MINERU_API_KEY=<token>`（重启 Claude Code 才继承 session）。
+- **缺 token**：PDF/图片分支整支跳过 + 提示（Office/文本/md 分支不受影响）。
+
+token 从 mineru.net → 头像 → API 管理 → 创建（精准解析，免费，每天 1000 页）。模型可选 `vlm`（默认）/ `pipeline`（`MINERU_MODEL` env）。
+
 1. 接 raw：
    - **文件/文件夹**：`python .claude/skills/llm-wiki/engine/ingest_front.py <input> <vault>` 归一化（Office/文本→markitdown、PDF/图片→MinerU 在线[可关]、md→拷）→ 产 `<vault>/.ingest-in/<id>.md` + `_index.json`；agent 读清单 → type 识别（6 选 1，SCHEMA §2.5，分不清落 doc）→ 按 `protocol/adapters/<type>.md` 去 chrome + 提元数据 → Write `<vault>/raw/<type>/<id>.md`。
    - **URL**：agent 调 `mcp__web-reader__webReader(url)` → 按 `adapters/web.md` 清洗 → Write `raw/web/<id>.md`。

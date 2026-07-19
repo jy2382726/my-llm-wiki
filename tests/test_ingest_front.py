@@ -1,4 +1,4 @@
-import json
+import json, os
 from pathlib import Path
 import pytest
 
@@ -414,3 +414,40 @@ def test_mineru_model_default_vlm_overridable(monkeypatch):
     assert ingest_front._read_mineru_model() == "vlm"
     monkeypatch.setenv("MINERU_MODEL", "pipeline")
     assert ingest_front._read_mineru_model() == "pipeline"
+
+
+# ---------- .env 配置加载（MinerU token，Skill 级）----------
+
+
+def test_load_dotenv_reads_env(tmp_path, monkeypatch):
+    """_load_dotenv 读 .env 注入 os.environ（去引号 + 跳注释/空行/无等号）。"""
+    import ingest_front
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        '# comment line\n\nMINERU_TEST_KEY="value-123"\nMINERU_TEST_BARE=bare\nNO_EQUALS_LINE\n',
+        encoding="utf-8")
+    monkeypatch.delenv("MINERU_TEST_KEY", raising=False)
+    monkeypatch.delenv("MINERU_TEST_BARE", raising=False)
+    try:
+        ingest_front._load_dotenv(env_file)
+        assert os.environ.get("MINERU_TEST_KEY") == "value-123"
+        assert os.environ.get("MINERU_TEST_BARE") == "bare"
+    finally:
+        os.environ.pop("MINERU_TEST_KEY", None)
+        os.environ.pop("MINERU_TEST_BARE", None)
+
+
+def test_load_dotenv_shell_env_priority(tmp_path, monkeypatch):
+    """shell env 优先：_load_dotenv 不覆盖已设的 env（用户 shell export 不被 .env 覆盖）。"""
+    import ingest_front
+    env_file = tmp_path / ".env"
+    env_file.write_text("MINERU_TEST_PRIOR=from-file\n", encoding="utf-8")
+    monkeypatch.setenv("MINERU_TEST_PRIOR", "from-shell")  # monkeypatch 测试后自动还原
+    ingest_front._load_dotenv(env_file)
+    assert os.environ.get("MINERU_TEST_PRIOR") == "from-shell"  # shell 优先，未被 .env 覆盖
+
+
+def test_load_dotenv_missing_file_no_crash(tmp_path):
+    """无 .env 静默不崩（向后兼容：用户没建 .env 仍靠 shell env）。"""
+    import ingest_front
+    ingest_front._load_dotenv(tmp_path / "nonexistent.env")  # 不抛即过
