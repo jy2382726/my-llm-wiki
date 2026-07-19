@@ -375,3 +375,37 @@ def test_all_failed_returns_nonzero(tmp_path, monkeypatch):
     (src / "a.docx").write_bytes(b"x")
     rc = ingest_front.main([str(src), str(v)])
     assert rc == 2  # 全 failed → 非 0
+
+
+# ---------- Task 2: 配置参数 + main token/reachable/model + version ----------
+
+
+def test_mineru_branch_skipped_when_token_missing(tmp_path, monkeypatch, capsys):
+    """mineru 模式但缺 MINERU_API_KEY → PDF/图片分支整支跳过（failed + 提示），不调 convert_mineru。"""
+    import ingest_front
+    monkeypatch.delenv("INGEST_PDF_BACKEND", raising=False)  # 默认 mineru
+    monkeypatch.delenv("MINERU_API_KEY", raising=False)
+    monkeypatch.setattr(ingest_front, "check_mineru_reachable", lambda timeout=5: True)  # 网络通
+    bombed = {"hit": False}
+    def bomb(*a, **k):
+        bombed["hit"] = True; raise AssertionError("缺 token 不应调 convert_mineru")
+    monkeypatch.setattr(ingest_front, "convert_mineru", bomb)
+    v = tmp_path / "vault"; v.mkdir(); src = tmp_path / "in"; src.mkdir()
+    (src / "a.pdf").write_bytes(b"%PDF-1.4 real")  # 真 PDF 头过 magic 护栏
+    rc = ingest_front.main([str(src), str(v)])
+    assert rc == 2  # 全 failed（跳过）→ rc=2 silent 保护
+    assert bombed["hit"] is False
+    idx = json.loads((v / ".ingest-in" / "_index.json").read_text(encoding="utf-8"))
+    assert idx[0]["status"] == "failed" and idx[0]["converter"] == "mineru-online"
+    assert "MINERU_API_KEY" in idx[0]["quality_note"]
+    err = capsys.readouterr().err
+    assert "MINERU_API_KEY" in err  # 启动 warning
+
+
+def test_mineru_model_default_vlm_overridable(monkeypatch):
+    """MINERU_MODEL 默认 vlm；=pipeline 覆盖。测 helper 本身（Task 1 已定义）。"""
+    import ingest_front
+    monkeypatch.delenv("MINERU_MODEL", raising=False)
+    assert ingest_front._read_mineru_model() == "vlm"
+    monkeypatch.setenv("MINERU_MODEL", "pipeline")
+    assert ingest_front._read_mineru_model() == "pipeline"

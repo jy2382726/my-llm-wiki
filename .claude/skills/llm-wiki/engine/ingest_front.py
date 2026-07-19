@@ -269,11 +269,16 @@ def main(argv) -> int:
         return 1
 
     ingest_dir = clear_ingest_dir(vault)
-    # 启动自检：markitdown 未装警告 + MinerU ping（mineru 模式才 ping；不可达则 PDF/图片分支整支跳过）
+    # 启动自检：markitdown 未装警告 + MinerU token/reachable（mineru 模式才检测；缺 token 或不可达 → PDF/图片分支整支跳过）
+    mineru_on = mineru_mode()
+    mineru_reachable = mineru_on and check_mineru_reachable()
+    token = _read_mineru_token()
+    model = _read_mineru_model()
     if not check_markitdown():
         sys.stderr.write("warning: markitdown 未装（Office/文本将 failed）。pip install 'markitdown[all]'\n")
-    mineru_ping_ok = mineru_mode() and check_mineru_reachable()
-    if mineru_mode() and not mineru_ping_ok:
+    if mineru_on and not token:
+        sys.stderr.write("warning: 缺 MINERU_API_KEY（MinerU 精准解析 token），PDF/图片分支整支跳过\n")
+    if mineru_on and not mineru_reachable:
         sys.stderr.write("warning: MinerU 在线不可达（PDF/图片分支整支跳过，逐份标 failed）\n")
 
     entries = []
@@ -320,18 +325,19 @@ def main(argv) -> int:
                 if ext in {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tiff", ".webp"}:
                     e["quality_note"] = "图片走 markitdown 本地（INGEST_PDF_BACKEND=markitdown）；可改 agent 视觉"
                 entries.append(e)
-            elif not mineru_ping_ok:
-                # 启动 ping 不可达 → 整支跳过（spec §5：仅中止 pdf/图片分支），不逐份重试网络
-                e = _entry(f, "failed", "mineru-online"); e["quality_note"] = "MinerU 启动 ping 不可达（整支跳过）"
+            elif not mineru_reachable or not token:
+                # 启动 ping 不可达 或 token 缺失 → 整支跳过（spec §5：仅中止 pdf/图片分支），不逐份重试
+                e = _entry(f, "failed", "mineru-online")
+                e["quality_note"] = "MinerU 不可用（网络不可达或缺 MINERU_API_KEY），整支跳过"
                 entries.append(e); continue
             else:
-                md, status, err = convert_mineru(f)
+                md, status, err = convert_mineru(f, token, model)
                 if status != "ok":
                     e = _entry(f, status, "mineru-online"); e["quality_note"] = err or ""
                     entries.append(e); continue
                 stem = _unique_stem(ingest_dir, f.stem)
                 (ingest_dir / f"{stem}.md").write_text(md, encoding="utf-8")
-                entries.append(_entry(f, "ok", "mineru-online", stem=stem, version="online-free"))
+                entries.append(_entry(f, "ok", "mineru-online", stem=stem, version=model))
         else:
             entries.append(_entry(f, "unsupported"))
 
