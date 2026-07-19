@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """ingest_front: 异构文档 → 标准 raw 归一化前端（BL-3）。
 
-依赖：markitdown 走 subprocess（不 import）；MinerU 精准解析 API 4 步全 curl_cffi
-（impersonate=chrome 解 cdn-mineru TLS 指纹；本机 Windows OpenSSL 被 cdn-mineru CDN anti-bot 拒，
-2026-07-18 起授权局部放宽零依赖；2026-07-19 扩为精准解析全栈，详见 mineru-spike.md）。
+依赖：markitdown 走 subprocess（不 import）；MinerU 精准解析 API 4 步主 curl_cffi
+（impersonate=chrome 解 cdn-mineru TLS 指纹；Step 2 PUT 例外用 urllib 空 CT——curl_cffi PUT
+强制 octet-stream 破坏 OSS 空 CT 签名，R1 实测 2026-07-19；2026-07-18 起授权局部放宽零依赖；详见 mineru-spike.md）。
 职责：递归扫描输入 → 按扩展名分流（md 拷 / Office+文本 markitdown / pdf+图片 MinerU /
 未识别 unsupported）→ 产 .ingest-in/<id>.md + _index.json。止步于此；
 type 识别 + 去 chrome + 落 raw/<type>/ 由 agent 编排（语义）。spec v3。
@@ -193,8 +193,9 @@ def convert_mineru(file: Path, token: str = None, model: str = None):
     返回 (md|None, status, err|None)。status ∈ {ok, failed, rate_limited, low_text}。
     token/model 为 None 时从 env 读（_read_mineru_token/_read_mineru_model）——
     向后兼容旧 convert_mineru(f) 调用（Task 1 不改 main）。测试显式传避免依赖 env。
-    真相源：spec 2026-07-19 §0.1/§3 + mineru-spike.md。curl_cffi 仿 requests 默认不加
-    Content-Type（spec §0.1 ② SDK put_file 证据），PUT 过 OSS 签名。"""
+    真相源：spec 2026-07-19 §0.1/§3 + §6 R1 + mineru-spike.md。Step 2 PUT 用 urllib 空 CT
+    （curl_cffi PUT+data 强制 octet-stream 破坏 OSS 空 CT 签名，R1 实测 2026-07-19；spec §6 R1
+    fallback）；Step 1 POST / Step 3 GET 轮询 / Step 4 CDN zip 仍 curl_cffi（PUT 是唯一例外）。"""
     import io, zipfile
     from curl_cffi import requests as _cffi
     token = token or _read_mineru_token()
@@ -216,7 +217,7 @@ def convert_mineru(file: Path, token: str = None, model: str = None):
         file_url = d1["data"]["file_urls"][0]
         # Step 2：PUT 上传文件字节到 OSS 签名 URL。curl_cffi（基于 curl）PUT+data 强制发
         # Content-Type: application/octet-stream 破坏 OSS 签名（签名假设空 CT；R1 实测 2026-07-19：
-        # curl_cffi 4 组合全 403，headers={"Content-Type":""} 无法覆盖；urllib 空 CT 200 L19 证通）。
+        # curl_cffi 4 组合（默认/空CT/无impersonate/双header）全 403，headers={"Content-Type":""} 无法覆盖；urllib 空 CT 200 L19 证通）。
         # PUT 是 curl_cffi 唯一例外，其余 POST/GET/CDN 仍 curl_cffi（spec §6 R1 fallback）。
         import urllib.request, urllib.error
         with open(file, "rb") as fh: data = fh.read()
