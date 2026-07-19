@@ -292,23 +292,21 @@ def test_convert_mineru_token_err_mapped(tmp_path, monkeypatch):
 
 
 def test_pdf_uses_markitdown_when_switch_off(tmp_path, monkeypatch):
-    """INGEST_PDF_BACKEND=markitdown 时 pdf 走本地 markitdown，不触 MinerU。"""
+    """INGEST_PDF_BACKEND=markitdown 时 pdf 走本地 markitdown，不触 MinerU（convert_mineru 不应被调）。"""
     import ingest_front
     monkeypatch.setenv("INGEST_PDF_BACKEND", "markitdown")
     monkeypatch.setattr(ingest_front, "check_markitdown", lambda: True)
     class FakeResult:
         stdout, stderr, returncode = "# md fallback", "", 0
     monkeypatch.setattr(ingest_front.subprocess, "run", lambda *a, **k: FakeResult())
-    called = {"urlopen": False}
-    def bomb(req, timeout=None):
-        called["urlopen"] = True
-        raise AssertionError("不应触 MinerU")
-    monkeypatch.setattr(ingest_front.urllib.request, "urlopen", bomb)
-    v = tmp_path / "vault"; v.mkdir()
-    src = tmp_path / "in"; src.mkdir()
+    bombed = {"hit": False}
+    def bomb(*a, **k):
+        bombed["hit"] = True; raise AssertionError("开关关不应触 MinerU")
+    monkeypatch.setattr(ingest_front, "convert_mineru", bomb)  # 不再 mock urllib（Task 3 删 import）
+    v = tmp_path / "vault"; v.mkdir(); src = tmp_path / "in"; src.mkdir()
     (src / "a.pdf").write_bytes(b"%PDF-1.4 fake")  # 真 PDF 头过 magic 护栏
     rc = ingest_front.main([str(src), str(v)])
-    assert rc == 0 and called["urlopen"] is False
+    assert rc == 0 and bombed["hit"] is False
     idx = json.loads((v / ".ingest-in" / "_index.json").read_text(encoding="utf-8"))
     assert idx[0]["converter"] == "markitdown-local"
 

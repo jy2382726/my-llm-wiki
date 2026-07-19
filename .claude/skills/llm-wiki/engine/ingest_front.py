@@ -8,7 +8,7 @@ Step4 CDN 下载用 curl_cffi（本机 Windows OpenSSL 被 cdn-mineru CDN anti-b
 未识别 unsupported）→ 产 .ingest-in/<id>.md + _index.json。止步于此；
 type 识别 + 去 chrome + 落 raw/<type>/ 由 agent 编排（语义）。spec v3。
 """
-import sys, os, json, shutil, subprocess, datetime, urllib.request, urllib.error, time
+import sys, os, json, shutil, subprocess, datetime, time
 from pathlib import Path
 
 INGEST_DIR = ".ingest-in"  # vault 下瞬态暂存（gitignored）
@@ -175,15 +175,15 @@ def mineru_mode() -> bool:
 
 
 def check_mineru_reachable(timeout: int = 5) -> bool:
-    """ping MinerU 在线（mineru 模式才调）。无 health endpoint，实测可行：GET 主端点判响应——
-    非「连接拒绝/超时」即视为可达（含 4xx/5xx 如 405 method not allowed 也算 TCP/HTTP 可达）。"""
+    """ping MinerU 在线（curl_cffi，统一栈）。GET 精准解析域判网络可达——
+    非「连接拒绝/超时」即视为可达（含 4xx/5xx 也算 TCP/HTTP 可达）。
+    curl_cffi 未装 → False（早失败，mineru 分支整支跳过，对齐 token 缺失处理）。"""
     try:
-        urllib.request.urlopen(_MINERU_ENDPOINT, timeout=timeout)
-        return True
-    except urllib.error.HTTPError:
-        return True  # 有 HTTP 响应（405/4xx/5xx）也算可达
+        from curl_cffi import requests as _cffi
+        _cffi.get(_MINERU_PRECISION_BASE, timeout=timeout, impersonate="chrome")
+        return True  # 任何 HTTP 响应都算可达
     except Exception:
-        return False  # URLError（连接拒绝/DNS/超时）→ 不可达
+        return False  # 网络拒绝/DNS/超时/curl_cffi 缺 → 不可达
 
 
 def convert_mineru(file: Path, token: str = None, model: str = None):
