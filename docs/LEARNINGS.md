@@ -25,7 +25,8 @@
 - **现象**：urllib/requests（都 OpenSSL 栈）GET `cdn-mineru.openxlab.org.cn` 全 `WinError 10053`（连接中止）/ SSL UNEXPECTED_EOF；ssl context 5 种组合（default/browser UA/TLS1.2/TLS1.2+UA/no-verify）**全败**；**curl（Windows Schannel）秒下 200 + 正确 md**。
 - **根因**：本机 Windows Python OpenSSL 的 **TLS 指纹（JA3）被该 CDN anti-bot 识别拒绝**（栈级，非 TLS 版本/cert/UA——5 种 ssl context 全败证明）。curl 用 Schannel（Windows 系统 TLS 栈），指纹不同放行。requests/httpx 都基于 OpenSSL，同问题。
 - **对策**：`curl_cffi`（pip，绑 libcurl + 模拟浏览器 JA3）—— `curl_cffi.get(md_url, impersonate="chrome")` 实测 200 + 正确 md。**用户授权放宽 engine 零依赖**（本机无纯 stdlib 解），convert_mineru Step4 局部用 curl_cffi（函数内 import 隔离，compile/lint 仍零依赖）。注：curl_cffi.put 加默认 header 破坏 OSS 签名（403），故仅 Step4 CDN GET 用，Step1-3 保持 urllib。
-- **证据**：产品 `2044421`（Step4 curl_cffi）；spike「三次 spike」段（urllib/requests 10053 + curl 200 + curl_cffi chrome 200 实测）；L2 mineru table/scan 真跑 PASS。
+- **2026-07-19 更新（精准解析重构）**：curl_cffi 从「仅轻量 API Step4 CDN GET」扩为「精准解析 3 步（POST / GET 轮询 / CDN zip 下载）+ Step 2 PUT urllib 空 CT 例外」——**非「全 curl_cffi」**。新证据：官方 `mineru-open-sdk` 的 `_api.py` 下载 zip 用 `httpx.get`（同 OpenSSL 栈本机撞墙 + `download()` 硬编码 httpx 不可 hook）→ 官方 SDK 在本机出局，手写 curl_cffi+urllib 混合是本机唯一可靠方案。**R1（精准解析 Task 4 验证）**：curl_cffi.put+data **强制** `Content-Type: application/octet-stream`，`headers={"Content-Type":""}` 无法覆盖 → 破坏 OSS 空 CT 签名（diag_put.py 4 组合全 403）→ Step 2 PUT 回退 urllib 空 CT（L19 证通），详见 L23。spec §0.1 ② 推断「curl_cffi 仿 requests 不加 CT」错（写时没回查 mineru-spike.md :183 已记 curl_cffi.put 破坏签名），L21 教训再现。
+- **证据**：产品 `2044421`（Step4 curl_cffi）；spike「三次 spike」段（urllib/requests 10053 + curl 200 + curl_cffi chrome 200 实测）；L2 mineru table/scan 真跑 PASS；精准解析重构 `646113d`（Step 2 urllib R1 fix）。
 - **普适教训**：**Python urllib/requests/httpx 都基于 OpenSSL，可能被某些 CDN/反爬按 TLS 指纹（JA3）拒绝**（本机 Windows 尤甚——OpenSSL vs Schannel 差异）。**curl 可达 ≠ Python 库可达**。跨平台 CDN 下载的稳健解是 **curl_cffi（impersonate 浏览器指纹）**或 subprocess curl，而非换 urllib/requests/httpx（同 OpenSSL 栈，换库不换栈不解）。**「换 HTTP 库」不能解 TLS 指纹问题——需换 TLS 栈**。
 
 ### L21. spike 读 API 文档 ≠ 真跑验证——PUT 签名 + CDN TLS 两处 L2 才揭出（spike 闭环）
@@ -45,6 +46,15 @@
 - **对策**：**verbatim 文档字节核对用 `Path.read_bytes()` 后 `len()`**（落盘字节，中文 UTF-8 3 字节），非字符数。review A #1 教训沉淀，后续 Task 8 web.md 字节核对用 read_bytes（3408B 整文 / 914B 段 exact match True，正确）。
 - **证据**：review A I1（Task 3 report 1408B vs 实际 2177B）；Task 8 web.md read_bytes 核对正确（review C 确认）。
 - **普适教训**：**字节 ≠ 字符**——中文/emoji 等 UTF-8 多字节字符，`len(str)` 是字符数，`len(path.read_bytes())` 才是字节数。verbatim 契约/文档的字节级核对（diff EQUAL 断言）必须用 read_bytes，否则中文-heavy 内容 self-check 持续误报「字节一致」。延续 L11（content_hash 用 read_bytes 落盘字节口径）——字节口径类计算（hash/len/diff）统一用 read_bytes。
+
+### L23. curl_cffi ≠ requests/httpx 默认 header——PUT+data 强制 octet-stream 破坏 OSS 预签名
+
+- **阶段/功能**：Phase VI · MinerU 精准解析重构 · `convert_mineru` Step 2 PUT 上传 OSS 签名 URL（精准解析 `/api/v4/file-urls/batch` 申请的 OSS 预签名）。
+- **现象**：curl_cffi.put(data=...) 上传 OSS 签名 URL 全 **403 SignatureDoesNotMatch**；diag_put.py 4 组合（默认 / `headers={"Content-Type":""}` / 去 impersonate / 双 header）**全 403**；OSS 返回 StringToSign 第 3 行（Content-Type 位）= `application/octet-stream`，但签名假设 PUT 空 CT。`headers={"Content-Type":""}` 无法覆盖 curl_cffi 的默认 octet-stream。
+- **根因**：**curl_cffi 基于 curl（libcurl），非 requests/httpx**——binary data 默认 `Content-Type: application/octet-stream` 是 curl 的行为（非 requests 风格）；空 CT header 不生效（异于 urllib `{"Content-type": ""}` 阻默认的 L19 对策）。spec §0.1 ② 曾据 API 相似性推断「curl_cffi 仿 requests，put 不加 CT 大概率过签名」——R1 实测证伪：**API 仿 requests ≠ 默认 header 行为同 requests**。
+- **对策**：**预签名 PUT（OSS/S3）用 urllib/httpx 显式控 CT，勿用 curl_cffi**；curl_cffi 仅用于 anti-bot CDN GET（TLS 指纹）。精准解析 4 步栈分治：Step 1 POST + Step 3 GET 轮询 + Step 4 CDN zip（curl_cffi，解 mineru.net api 域可达 + cdn-mineru TLS 指纹）+ Step 2 PUT（urllib 空 CT 例外，匹配 OSS 空 CT 签名）。函数内 `import urllib.request` 局部使用，不污染其他 3 步的 curl_cffi 栈。
+- **证据**：产品 `646113d`（R1 fix Step 2 urllib）；diag_put.py 4 组合全 403 + mineru-spike.md 四次段（curl_cffi.put 破坏签名观测）；L19（urllib 空 CT 200）对照。
+- **普适教训**：**curl_cffi ≠ requests/httpx**——API 表面仿 requests，但底层是 curl，默认 header（CT/UA）行为与 requests 不同（binary data 自动 octet-stream 是 curl 习惯）。涉及 **HTTP 签名**（OSS/S3 预签名、Webhook HMAC）的请求，优先 urllib/httpx 显式控 header，**curl_cffi 仅靠 TLS 指纹解 anti-bot**（其设计初衷）。延续 L21「写新结论前回查既有 spike」：spec §0.1 ② 推断若当时回查 mineru-spike.md :183（已记 curl_cffi.put 破坏签名），不会下「curl_cffi 仿 requests 不加 CT」的错误推断——同一坑两次踩。
 
 ---
 
