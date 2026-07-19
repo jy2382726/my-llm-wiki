@@ -187,9 +187,12 @@ def test_convert_mineru_returns_md(tmp_path, monkeypatch):
     def fake_post(url, *, headers=None, json=None, timeout=None, impersonate=None):
         return FakeResp(json_body={"code": 0, "data": {
             "batch_id": "bid-1", "file_urls": ["https://oss.example.com/signed"]}})
-    def fake_put(url, *, data=None, headers=None, timeout=None, impersonate=None):
-        calls["put_data"] = data
-        return FakeResp(status_code=200)
+    class FakeUrlen:
+        # urllib.request.urlopen 返响应对象；convert_mineru 调 .read() 后丢弃。捕获 req.data 验上传字节。
+        def read(self): return b""
+    def fake_urlopen(req, timeout=None):
+        calls["put_data"] = req.data
+        return FakeUrlen()
     def fake_get(url, *, headers=None, timeout=None, impersonate=None):
         if "extract-results/batch" in url:  # Step 3 轮询
             return FakeResp(json_body={"code": 0, "data": {"extract_result": [
@@ -197,7 +200,7 @@ def test_convert_mineru_returns_md(tmp_path, monkeypatch):
         return FakeResp(content=zip_bytes)  # Step 4 下载 zip
 
     monkeypatch.setattr(curl_cffi.requests, "post", fake_post)
-    monkeypatch.setattr(curl_cffi.requests, "put", fake_put)
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)  # Step 2 PUT 改 urllib（R1 fix）
     monkeypatch.setattr(curl_cffi.requests, "get", fake_get)
 
     pdf = tmp_path / "x.pdf"
@@ -244,7 +247,9 @@ def test_convert_mineru_polls_through_converting(tmp_path, monkeypatch):
         def json(self): return self._body
     monkeypatch.setattr(curl_cffi.requests, "post", lambda *a, **k: FR(
         {"code": 0, "data": {"batch_id": "b", "file_urls": ["https://oss/x"]}}))
-    monkeypatch.setattr(curl_cffi.requests, "put", lambda *a, **k: FR())
+    class _FU:  # urllib urlopen 响应（Step 2 PUT R1 fix）
+        def read(self): return b""
+    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=None: _FU())
     monkeypatch.setattr(curl_cffi.requests, "get", lambda url, **k: FR(
         {"code": 0, "data": {"extract_result": [next(states)]}}) if "extract-results" in url else FR(content=zb))
     pdf = tmp_path / "x.pdf"; pdf.write_bytes(b"%PDF-1.4 x")
@@ -268,7 +273,9 @@ def test_convert_mineru_zip_fullmd_in_subdir(tmp_path, monkeypatch):
         def json(self): return self._body
     monkeypatch.setattr(curl_cffi.requests, "post", lambda *a, **k: FR(
         {"code": 0, "data": {"batch_id": "b", "file_urls": ["https://oss/x"]}}))
-    monkeypatch.setattr(curl_cffi.requests, "put", lambda *a, **k: FR())
+    class _FU:  # urllib urlopen 响应（Step 2 PUT R1 fix）
+        def read(self): return b""
+    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=None: _FU())
     monkeypatch.setattr(curl_cffi.requests, "get", lambda url, **k: FR(
         {"code": 0, "data": {"extract_result": [
             {"state": "done", "full_zip_url": "https://cdn/r.zip"}]}}) if "extract-results" in url else FR(content=zb))

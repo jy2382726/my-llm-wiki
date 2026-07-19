@@ -214,11 +214,17 @@ def convert_mineru(file: Path, token: str = None, model: str = None):
             return None, "failed", _map_mineru_err(d1)
         batch_id = d1["data"]["batch_id"]
         file_url = d1["data"]["file_urls"][0]
-        # Step 2：PUT 上传文件字节到 OSS 签名 URL（curl_cffi 默认不加 Content-Type → 匹配签名）
+        # Step 2：PUT 上传文件字节到 OSS 签名 URL。curl_cffi（基于 curl）PUT+data 强制发
+        # Content-Type: application/octet-stream 破坏 OSS 签名（签名假设空 CT；R1 实测 2026-07-19：
+        # curl_cffi 4 组合全 403，headers={"Content-Type":""} 无法覆盖；urllib 空 CT 200 L19 证通）。
+        # PUT 是 curl_cffi 唯一例外，其余 POST/GET/CDN 仍 curl_cffi（spec §6 R1 fallback）。
+        import urllib.request, urllib.error
         with open(file, "rb") as fh: data = fh.read()
-        r2 = _cffi.put(file_url, data=data, impersonate="chrome", timeout=120)
-        if r2.status_code not in (200, 201):
-            return None, "failed", f"MinerU 上传失败 HTTP {r2.status_code}"
+        up = urllib.request.Request(file_url, data=data, method="PUT", headers={"Content-type": ""})
+        try:
+            urllib.request.urlopen(up, timeout=120).read()
+        except urllib.error.HTTPError as e:
+            return None, "failed", f"MinerU 上传失败 HTTP {e.code}"
         # Step 3：轮询 batch 结果（state ∈ waiting-file/pending/running/converting/done/failed）
         deadline = time.monotonic() + _MINERU_POLL_DEADLINE
         zip_url = None
