@@ -47,14 +47,19 @@ def test_markitdown_real_xlsx(tmp_path):
 
 @pytest.mark.integration
 def test_mineru_real_pdf_table(tmp_path):
-    """L2: 真调 MinerU 在线转含表格 PDF。需网络 + INGEST_PDF_BACKEND=mineru。"""
-    import ingest_front
+    """L2: 真调 MinerU 精准解析转含表格 PDF。需网络 + INGEST_PDF_BACKEND=mineru + MINERU_API_KEY。
+    R1 实测点：curl_cffi.put 是否过 OSS 签名（spec §0.1 ② SDK 证据→预期过）。"""
+    import ingest_front, os
     pdf = FIX / "table_type.pdf"
     if not pdf.exists():
         pytest.skip("无 table_type.pdf fixture")
     if not ingest_front.mineru_mode():
         pytest.skip("INGEST_PDF_BACKEND!=mineru")
-    md, status, err = ingest_front.convert_mineru(pdf)
+    token = os.environ.get("MINERU_API_KEY", "").strip()
+    if not token:
+        pytest.skip("缺 MINERU_API_KEY（喊用户填）")
+    model = os.environ.get("MINERU_MODEL", "vlm")
+    md, status, err = ingest_front.convert_mineru(pdf, token, model)
     assert status == "ok", f"MinerU 转 PDF 失败: {status} {err}"
     assert "|" in md, "MinerU 输出无表格语法（|）"
     assert len(md.strip()) > 50
@@ -62,13 +67,17 @@ def test_mineru_real_pdf_table(tmp_path):
 
 @pytest.mark.integration
 def test_mineru_real_pdf_scan(tmp_path):
-    """L2: 扫描 PDF → MinerU OCR → 含正文（非空白）。"""
-    import ingest_front
+    """L2: 扫描 PDF → MinerU 精准解析 OCR → 含正文（非空白）。"""
+    import ingest_front, os
     pdf = FIX / "scan_type.pdf"
     if not pdf.exists():
         pytest.skip("无 scan_type.pdf fixture")
     if not ingest_front.mineru_mode():
         pytest.skip("INGEST_PDF_BACKEND!=mineru")
-    md, status, err = ingest_front.convert_mineru(pdf)
+    token = os.environ.get("MINERU_API_KEY", "").strip()
+    if not token:
+        pytest.skip("缺 MINERU_API_KEY（喊用户填）")
+    model = os.environ.get("MINERU_MODEL", "vlm")
+    md, status, err = ingest_front.convert_mineru(pdf, token, model)
     assert status in ("ok", "low_text"), f"MinerU 转 scan PDF: {status} {err}"
     assert len(md.strip()) > 20, "扫描 PDF OCR 输出过短"
