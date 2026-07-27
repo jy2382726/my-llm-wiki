@@ -176,7 +176,7 @@ hash: <sha256-of-raw>                   # 增量编译用
 | `summary` | 是 | string | 一句话摘要；纯文本**不含 `[[ ]]`**；≤60 字符；概括本卡核心；topic 枢纽定位句的唯一源（F2） |
 | `aliases` | 是 | list | 其他名字；大小写不敏感全局唯一（§4.4） |
 | `tags` | 是 | list | 嵌套命名空间，禁裸 tag（§3） |
-| `sources` | **仅 `source` 型必填** | list | 指向 `raw/<type>/<id>.md`；其他型省略 |
+| `sources` | **仅 `source` 型必填** | list | 指向 raw 路径——扁平 `raw/<type>/<id>.md` 或 B2 目录式 `raw/<type>/<id>/index.md`（带图，BL-24 扩展）；其他型省略。`source` 卡正文 `## 原文` 段由 compile 机械注入（据本字段，BL-32） |
 | `status` | 是 | enum | `draft\|stable\|stale`（§7） |
 | `confidence` | 是 | enum | `high\|medium\|low`（§7） |
 | `created` | 是 | date | `YYYY-MM-DD` |
@@ -275,6 +275,10 @@ hash: <sha256-of-primary-raw>
 # Karpathy "Compile-Time RAG" gist
 
 <摘要正文>
+
+## 原文
+<!-- BL-32：本段由 compile --commit 机械注入（据 frontmatter sources 生成 markdown link，agent 不手写） -->
+- 📄 [Karpathy "Compile-Time RAG" gist](../../raw/web/karpathy-ctrag.md)
 
 ## 相关
 - [[compile-time-rag]]

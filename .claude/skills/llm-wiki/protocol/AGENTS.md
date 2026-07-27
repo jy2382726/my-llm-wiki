@@ -35,6 +35,7 @@ the agent 在 `vault/` 内接到"编译"指令后，按下列四段顺序执行�
 ### ② 编译单卡（1 主卡 + 关联卡）
 
 - **主卡**：照 SCHEMA §6 对应 type 模板写一张（slug 字符集 / 唯一性见 SCHEMA §4）。
+  - **type 判断**（raw→card type；SCHEMA §2.5「raw type ≠ card type」）：独立完整文献（论文 / 报告 / 完整文章）→ `source` 卡（摘要 + 反链 raw）；碎片 / 辅助 raw → 融入相关 source 卡的 `sources` 或提炼 `concept` / `query`；纯概念 → `concept`；具体实体 → `entity`。建卡决策树（独立性 → 摘要价值 → 唯一性）见 spec `2026-07-27-raw-wiki-reference-design.md` §3.2。`source` 卡的 `## 原文` 段由 compile 机械注入（据 frontmatter `sources`，BL-32），**agent 不手写**。
 - **关联卡**：按本文 §2 选卡启发式选 5–15 张，仅做两类更新（追加 `## 相关` 链接行 / 用 `conflicts` 标注直接冲突，SCHEMA §9 / §14）。
 - 写卡目标：`<vault>/.staging/<slug>.md`（**不直接写 `wiki/`**，见 §3）。
 - compile 时按本文 §4 给 `confidence` 赋值。

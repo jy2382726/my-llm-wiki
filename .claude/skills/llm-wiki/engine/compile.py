@@ -341,6 +341,39 @@ _FM_FIELD_ORDER = (
 _FM_SCALAR_QUOTE_PREFIXES = ("[", "{", "-", '"', "'")
 
 
+def _inject_source_links(card_path, sources, title) -> bool:
+    """BL-32：source 卡正文末尾机械注入 `## 原文` 段（markdown link 指向 raw，Obsidian 可点
+    追溯）。完全由 frontmatter `sources` 派生——agent 不手写（spec 2026-07-27 §3.1/§7.1）。
+
+    幂等：正文已有 `## 原文` 标题行 → 跳过。byte-preserving：read_bytes/write_bytes +
+    检测原行尾、section 跟随（不翻转；对齐 BL-26 口径）。路径转换：sources 存 vault 根
+    相对（raw/...），markdown link 转成 wiki 卡相对（../../raw/...）。
+    返回是否改写（True=注入；False=幂等跳过 / sources 空）。"""
+    if not sources:
+        return False
+    src_list = sources if isinstance(sources, list) else [sources]
+    src_list = [s for s in src_list if isinstance(s, str) and s.strip()]
+    if not src_list:
+        return False
+    raw_bytes = card_path.read_bytes()
+    text = raw_bytes.decode("utf-8")
+    if re.search(r'^## 原文[ \t]*\r?$', text, re.M):        # 幂等（行首 ## 原文 标题；\r? 兼容 CRLF）
+        return False
+    eol = "\r\n" if b"\r\n" in raw_bytes else "\n"
+    lines = []
+    for src in src_list:
+        src_norm = src.strip().replace("\\", "/")
+        p = Path(src_norm)
+        stem = p.stem
+        label = (stem if stem and stem != "index" else p.parent.name) or src_norm
+        if len(src_list) == 1 and title:
+            label = title                              # 单源用卡 title（更可读）
+        lines.append(f"- 📄 [{label}](../../{src_norm})")
+    section = eol * 2 + "## 原文" + eol + eol + eol.join(lines) + eol
+    card_path.write_bytes((text.rstrip() + section).encode("utf-8"))
+    return True
+
+
 def _needs_scalar_quote(s):
     """标量是否需双引号（与 parse_card 对称：避免被误解析）。
     空 / 首尾空白 / 含 ': ' / 以 flow-block 指示符开头 → 引。"""
@@ -1055,6 +1088,12 @@ def commit_session(sid, vault_root) -> dict:
         if dir_name is None:          # type 无效 → skipped（不阻塞其余卡）
             skipped.append(slug)
             continue
+
+        # BL-32：source 卡机械注入 ## 原文 段（markdown link 可点追溯 raw，spec §3.1/§7.1）。
+        # F5 校验已过（用注入前 staging hash）；注入后重算 disk_hash 供后续 final_hash。
+        if card_type == "source":
+            if _inject_source_links(staging_path, fm.get("sources") or [], fm.get("title", "")):
+                disk_hash = compute_file_hash(staging_path)
 
         # F5 updated bump（SCHEMA §14）：action=updated 且旧 wiki 卡存在 → 比对；
         # 实质变更 → _bump_updated_inplace 改写 staging updated=today + 重算 final_hash。

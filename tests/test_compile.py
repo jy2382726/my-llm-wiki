@@ -1925,3 +1925,99 @@ def test_compute_file_hash_content_change_detected(tmp_path):
     a = tmp_path / "a.md"; a.write_bytes(b"# title\n")
     b = tmp_path / "b.md"; b.write_bytes(b"# different\n")
     assert compute_file_hash(a) != compute_file_hash(b)
+
+
+# ============================================================================
+# BL-32 — source 卡 ## 原文 段机械注入（raw↔wiki 可点追溯，spec 2026-07-27 §3.1）
+# compile commit_session 对 type=source 卡据 frontmatter sources 在正文末尾注入
+# `## 原文` 段（markdown link 指向 raw，Obsidian 阅读视图可点跳原文；spec §7.1 compile 机械注入）。
+# ============================================================================
+
+def _write_source_staging(root, slug, sources, title="T", body="# T\n\n正文。\n",
+                          updated="2026-07-27"):
+    """写带 sources 的 source 型 staging 卡（_write_staging_card 不带 sources 参数，故单独建）。"""
+    p = root / ".staging" / f"{slug}.md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    src_yaml = ", ".join(f'"{s}"' for s in sources)
+    fm = (f'id: {slug}\ntype: source\ntitle: {title}\nstatus: stable\n'
+          f'updated: {updated}\nsources: [{src_yaml}]\nhash: ""')
+    p.write_text(f"---\n{fm}\n---\n{body}", encoding="utf-8")
+    return p
+
+
+def test_source_card_gets_raw_links_section(tmp_path):
+    """BL-32：source 卡 commit 后正文末尾含 ## 原文 段 + markdown link 指向 raw。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    (v / "raw" / "doc" / "r1").mkdir(parents=True)
+    (v / "raw" / "doc" / "r1" / "index.md").write_text("# 原始文档\n", encoding="utf-8")
+    _write_source_staging(v, "src1", sources=["raw/doc/r1/index.md"], title="原始文档摘要")
+    h = _staging_hash(v, "src1")
+    _write_journal(v, sid="s1", card="src1", new_content_hash=h,
+                   raw="raw/doc/r1/index.md", action="created")
+    commit_session("s1", str(v))
+    card = (v / "wiki" / "sources" / "src1.md").read_text(encoding="utf-8")
+    assert "## 原文" in card
+    assert "../../raw/doc/r1/index.md" in card          # markdown link 相对 wiki 卡（../../）
+    # manifest content_hash == 注入后卡 hash（注入改了正文，hash 须重算）
+    m = load_manifest(vault_root=str(v))
+    assert m["src1"]["content_hash"] == compute_file_hash(v / "wiki" / "sources" / "src1.md")
+
+
+def test_source_links_idempotent(tmp_path):
+    """BL-32：staging 已含 ## 原文 段（手写/旧版拷来）→ commit 不重复注入。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    (v / "raw" / "doc" / "r1").mkdir(parents=True)
+    (v / "raw" / "doc" / "r1" / "index.md").write_text("# 原\n", encoding="utf-8")
+    body = "# 摘要\n\n正文。\n\n## 原文\n\n- 📄 [旧链](../../raw/doc/r1/index.md)\n"
+    _write_source_staging(v, "src1", sources=["raw/doc/r1/index.md"], body=body)
+    h = _staging_hash(v, "src1")
+    _write_journal(v, sid="s1", card="src1", new_content_hash=h,
+                   raw="raw/doc/r1/index.md", action="created")
+    commit_session("s1", str(v))
+    card = (v / "wiki" / "sources" / "src1.md").read_text(encoding="utf-8")
+    assert card.count("## 原文") == 1                    # 不重复注入
+
+
+def test_non_source_card_no_injection(tmp_path):
+    """BL-32：非 source 卡（concept）不注入 ## 原文 段。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_staging_card(v, "c1", type="concept", title="概念", body="# 概念\n\n定义。\n")
+    h = _staging_hash(v, "c1")
+    _write_journal(v, sid="s1", card="c1", new_content_hash=h, action="created")
+    commit_session("s1", str(v))
+    card = (v / "wiki" / "concepts" / "c1.md").read_text(encoding="utf-8")
+    assert "## 原文" not in card
+
+
+def test_source_links_multi_sources(tmp_path):
+    """BL-32：多源卡（sources 多值）→ ## 原文 段列多条 markdown link。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    (v / "raw" / "web" / "a.md").write_text("# A\n", encoding="utf-8")  # raw/web 由 _setup 建
+    (v / "raw" / "web" / "b.md").write_text("# B\n", encoding="utf-8")
+    _write_source_staging(v, "src1", sources=["raw/web/a.md", "raw/web/b.md"])
+    h = _staging_hash(v, "src1")
+    _write_journal(v, sid="s1", card="src1", new_content_hash=h,
+                   raw="raw/web/a.md", action="created")
+    commit_session("s1", str(v))
+    card = (v / "wiki" / "sources" / "src1.md").read_text(encoding="utf-8")
+    assert card.count("- 📄") == 2
+    assert "../../raw/web/a.md" in card and "../../raw/web/b.md" in card
+
+
+def test_source_links_byte_preserving(tmp_path):
+    """BL-32：CRLF 卡注入后原内容行尾保持（helper 检测原行尾，section 跟随；不翻转）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    (v / "raw" / "doc" / "r1").mkdir(parents=True)
+    (v / "raw" / "doc" / "r1" / "index.md").write_text("# 原\n", encoding="utf-8")
+    _write_source_staging(v, "src1", sources=["raw/doc/r1/index.md"], title="摘要")
+    sp = v / ".staging" / "src1.md"
+    # 规范成 CRLF（先归一 LF 再转 CRLF；防 write_text 平台差异致 \r\r\n 双重）
+    sp.write_bytes(sp.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    h = _staging_hash(v, "src1")                              # BL-26 归一口径，CRLF/LF 同 hash
+    _write_journal(v, sid="s1", card="src1", new_content_hash=h,
+                   raw="raw/doc/r1/index.md", action="created")
+    commit_session("s1", str(v))
+    card_bytes = (v / "wiki" / "sources" / "src1.md").read_bytes()
+    assert b"\r\n" in card_bytes                          # CRLF 保留（未翻成 LF）
+    assert "## 原文".encode() in card_bytes
+    assert b"\r\r\n" not in card_bytes                    # 无双重污染
