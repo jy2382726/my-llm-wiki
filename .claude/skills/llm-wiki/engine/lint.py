@@ -39,6 +39,7 @@ from pathlib import Path
 import datetime
 import fnmatch
 import re
+import sys
 
 from compile import (build_link_index, load_manifest, parse_card, _iter_wiki_cards,
                      _regen_topics_two_zones, _write_manifest, compute_file_hash,
@@ -555,6 +556,17 @@ def run_lint(vault_root) -> list:
     return findings
 
 
+def _ensure_utf8_stdio():
+    """跨平台强制 stdout/stderr UTF-8（BL-25）：不判断平台，统一 utf-8——
+    Linux/Mac 本就 utf-8 则无变化，Windows GBK 则修正。reconfigure 不可用 /
+    stream 已关闭 / 重定向到非 TextIOWrapper 时静默跳过，绝不阻塞脚本逻辑。"""
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def main(argv) -> int:
     """CLI 路由：默认 run_lint 报告；--fix 首交付仅报告不修（配套延期）；
     --refresh-topics（F4）重生全库 topic 卡前两区（显式写动作）。
@@ -562,6 +574,7 @@ def main(argv) -> int:
     argv = list[str]（不含脚本名，sys.argv[1:]）。
     退出码：0=报告 / refresh 完成（不阻断）；1=未知 flag。
     vault_root 推断：最后一个非 flag 位置参数；缺省 = cwd。"""
+    _ensure_utf8_stdio()
     positionals, has_fix, has_refresh, has_unknown = _parse_lint_argv(list(argv))
 
     # --refresh-topics（F4 手动入口 · 显式写动作）：调 compile._regen_topics_two_zones

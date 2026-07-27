@@ -282,7 +282,19 @@ def convert_mineru(file: Path, token: str = None, model: str = None):
         return None, "failed", f"MinerU 异常: {e}"
 
 
+def _ensure_utf8_stdio():
+    """跨平台强制 stdout/stderr UTF-8（BL-25）：不判断平台，统一 utf-8——
+    Linux/Mac 本就 utf-8 则无变化，Windows GBK 则修正。reconfigure 不可用 /
+    stream 已关闭 / 重定向到非 TextIOWrapper 时静默跳过，绝不阻塞脚本逻辑。"""
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def main(argv) -> int:
+    _ensure_utf8_stdio()
     if sys.version_info < (3, 10):
         sys.stderr.write("ingest_front 需 Python ≥3.10（对齐 markitdown）\n")
         return 1

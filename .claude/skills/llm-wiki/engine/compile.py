@@ -1600,12 +1600,24 @@ def _dir_to_type(dir_name):
     return ""
 
 
+def _ensure_utf8_stdio():
+    """跨平台强制 stdout/stderr UTF-8（BL-25）：不判断平台，统一 utf-8——
+    Linux/Mac 本就 utf-8 则无变化，Windows GBK 则修正。reconfigure 不可用 /
+    stream 已关闭 / 重定向到非 TextIOWrapper 时静默跳过，绝不阻塞脚本逻辑。"""
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def main(argv) -> int:
     """CLI 路由：--plan / --commit <sid> / --sync（+ 可选 [vault_path]）。
     调 5b/5d 已测函数；输出走 stdout；退出码见模块 docstring 退出码总表。
 
     argv = list[str]（不含脚本名，sys.argv[1:]）。
     vault_root 推断：最后一个非 flag 位置参数；缺省 = cwd（假定在 vault 内执行）。"""
+    _ensure_utf8_stdio()
     flags, positionals, commit_sid, rename_old, rename_new, restore_slug = _parse_argv(list(argv))
     vault_root = positionals[-1] if positionals else str(Path.cwd())
 

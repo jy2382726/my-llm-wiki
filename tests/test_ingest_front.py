@@ -451,3 +451,37 @@ def test_load_dotenv_missing_file_no_crash(tmp_path):
     """无 .env 静默不崩（向后兼容：用户没建 .env 仍靠 shell env）。"""
     import ingest_front
     ingest_front._load_dotenv(tmp_path / "nonexistent.env")  # 不抛即过
+
+
+# ---------- Task 6: BL-25 _ensure_utf8_stdio 三脚本内联 ----------
+
+
+def test_ensure_utf8_stdio_swallows_attribute_error(monkeypatch):
+    """BL-25: stream 无 reconfigure（AttributeError）→ 不崩。"""
+    import ingest_front
+    class FakeStream:
+        encoding = "ascii"
+        # 无 reconfigure 方法
+    monkeypatch.setattr(ingest_front.sys, "stdout", FakeStream())
+    monkeypatch.setattr(ingest_front.sys, "stderr", FakeStream())
+    ingest_front._ensure_utf8_stdio()  # 不抛
+
+
+def test_ensure_utf8_stdio_swallows_value_error(monkeypatch):
+    """BL-25: reconfigure 抛 ValueError → 不崩。"""
+    import ingest_front
+    class BadStream:
+        def reconfigure(self, **kw): raise ValueError("bad encoding")
+    monkeypatch.setattr(ingest_front.sys, "stdout", BadStream())
+    monkeypatch.setattr(ingest_front.sys, "stderr", BadStream())
+    ingest_front._ensure_utf8_stdio()
+
+
+def test_ensure_utf8_stdio_swallows_oserror(monkeypatch):
+    """BL-25: reconfigure 抛 OSError（已关闭/管道）→ 不崩。"""
+    import ingest_front
+    class ClosedStream:
+        def reconfigure(self, **kw): raise OSError("stream closed")
+    monkeypatch.setattr(ingest_front.sys, "stdout", ClosedStream())
+    monkeypatch.setattr(ingest_front.sys, "stderr", ClosedStream())
+    ingest_front._ensure_utf8_stdio()
