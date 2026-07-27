@@ -95,7 +95,7 @@ raw/web/<信源>/<主题>/<文档>/{index.md, images/}
 
 ### 5. journal + commit
 - `.session/<日期-信源-主题>.jsonl`，每卡一行 JSON（AGENTS §1③）
-- `content_hash` 基于**落盘字节**（`read_bytes()`，**非** `.encode()`——否则 CRLF 漂移，BL-1）
+- `content_hash` 基于**归一化行尾后字节**（`read_bytes()` 后 `replace(b"\r\n", b"\n")`，非 `.encode()`——BL-26 升级，免疫 CRLF 漂移）
 - 多主卡 + 关联卡可**批量**一次 journal + commit
 - `python .claude/skills/llm-wiki/engine/compile.py --commit <sid> <vault>`
 

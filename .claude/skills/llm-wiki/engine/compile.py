@@ -631,8 +631,10 @@ def compute_adapter_version(adapters_dir, type) -> str:
 
 def compute_protocol_version() -> str:
     """当前协议指纹 = sha256(AGENTS.md + SCHEMA.md 内容字节，行尾归一 LF)。
-    normalize 行尾（CRLF→LF）使指纹跨平台稳定（不受 git autocrlf wt 漂移影响）——
-    区别于 content_hash（保落盘字节）：protocol_version 是协议内容指纹，行尾非逻辑。
+    normalize 行尾（CRLF→LF）使指纹跨平台稳定（不受 git autocrlf wt 漂移影响）。
+    BL-26 后 content_hash（compute_file_hash）也归一 CRLF→LF——两者口径一致，
+    均以「归一化行尾后字节」作内容指纹（行尾非逻辑内容，归一后真正反映「内容是否变」）。
+    区别仅在结构：本函数两文件分别 replace 再 concat（非单文件，不复用 compute_file_hash）。
     AGENTS.md / SCHEMA.md 任一改动 → 指纹变（触发 lint protocol_stale）。
     两者须存在；缺失 → 抛 FileNotFoundError（协议文件不该缺）。"""
     ag = (PROTOCOL_DIR / "AGENTS.md").read_bytes().replace(b"\r\n", b"\n")

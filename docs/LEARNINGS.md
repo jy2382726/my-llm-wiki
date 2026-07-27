@@ -3,12 +3,25 @@
 > **来源**：Phase I（T0–T4 · 手工可用）+ Phase II（T5–T7 · 自动化）开发测试过程复盘。
 > **用途**：日后开发的踩坑预警。每条 = 一个可复用教训。
 > **证据基准**：两仓 git log（产品 repo / vault 独立 repo）+ 实施计划修订记录 + Phase II 验收记录。commit hash 标仓库名以避两仓混淆（`产品:` / `vault:`）。
-> **结构**：按开发阶段划分、**倒序**——Phase III（进行中）最新在上；Phase II、Phase I（较早）在下。每条六字段：阶段/功能 · 现象 · 根因 · 对策 · 证据 · 普适教训。
+> **结构**：按开发阶段划分、**倒序**——最新阶段在上（当前：Phase VII · BL-24/25/26 技术债批次）；较早阶段（Phase VI / V / IV / 〇 Phase III / 二 Phase II / 一 Phase I）在下。每条六字段：阶段/功能 · 现象 · 根因 · 对策 · 证据 · 普适教训。
 > **维护**：新增踩坑按 L<n> 追加到对应阶段段。spec/plan 文档对齐缺口已于 v1.4 收口（见各条「对策」里「spec 已显式化」标注），本文不再单列对齐清单。
 
 ---
 
-## Phase VI · BL-3 入库前端（ingest_front 归一化 + MinerU 在线）【最新】
+## Phase VII · BL-24/25/26 技术债批次（hash 口径升级 + stdout UTF-8 + MinerU 图落盘）【最新】
+
+### L24. content_hash「落盘字节」口径在 Windows 行尾漂移下系统性误报——升级「归一化行尾后字节」（L11/L13 superseded）
+
+- **阶段 / 功能**：Phase VII · BL-26 · Task 1-3（`compute_file_hash` 归一化行尾 + 6 处散落 content_hash 改走 helper + 协议文档口径升级）。
+- **现象**：`manifest_hash_stale` lint rule（BL-1）对**纯行尾漂移**（CRLF↔LF，内容零变化）误报——2026-07-26 两轮实证：① `anthropic-contextual-retrieval` lint 报 stale 但 `git diff` 无内容行变化，磁盘纯 LF×24，manifest 记 CRLF hash `3f7c18e3`，归一后匹配；② `domain-ai-rag` commit `f14186a` 后复发，**全程未碰 Obsidian**——证明 compile 重生 topic 卡 + git commit 流程**自身**在 Windows + autocrlf 下产生行尾漂移。每次 commit 都可能复发，lint 持续噪声干扰辨真假问题。
+- **根因**：BL-1/BL-2 的「落盘字节」口径（LEARNINGS L11/L13 对策：`read_bytes()` 不 `.encode()`）是对 L11 早期「`encode()` 内存字符串 hash」缺陷的修正，但**只在「行尾稳定」前提下成立**。Windows + autocrlf + Obsidian + `compile.write_text`（`newline=None` 默认落盘 CRLF）多源触发下行尾不稳定——落盘字节 hash 跟着行尾变 → 内容未改但 hash 变 → manifest 失配 → BL-1 误报 stale。项目内早有反例先例：`compute_protocol_version`（`compile.py:631-639`）早已对协议文件做 `read_bytes().replace(b"\r\n", b"\n")` 行尾归一，注释明写「行尾非逻辑」——只是 content_hash 当初选了「纯字节」口径，在行尾不稳定环境下暴露成系统性缺陷。
+- **对策**：**升级到「归一化行尾后字节」**（推广 `protocol_version` 先例到所有内容指纹）——`compute_file_hash` 加 `.replace(b"\r\n", b"\n")`；6 处散落 content_hash 写入点（regen_topic / commit manifest / F5 staging 校验 ×2 / rename / recover）统一改走 `compute_file_hash`；`compute_adapter_version` 也改走 helper（adapter_version 自动归一）。协议文档同步：AGENTS §1③/§3 + SCHEMA §8.1/§8.5 + 飞书 SOP §5 全改「归一化行尾后字节」。L11/L13 标 `superseded by L24`（双向 reference）。配套：`.gitattributes * text=auto eol=lf`（卫生层，与防误报解耦）。
+- **证据**：产品 `e6c225a`（Task 1 compute_file_hash 归一）+ `a3abdd6`（Task 2 6 处散落改走 helper）+ 本 task（Task 3 协议文档口径升级 + L24）；spec §3.2/§3.4 升级表；A1 验收（vault-test `domain-ai-rag` / `anthropic-contextual-retrieval` lint 清零）。
+- **普适教训**：**「反映磁盘真实变化」≠「反映字节变化」——行尾不是逻辑变化，内容指纹应归一行尾**。L11/L13「落盘字节」是对「内存字符串 hash」的修正，但只解了「字符串 ≠ 字节」一层，没解「字节 ≠ 内容」第二层（行尾漂移使字节变但内容未变）。两层缺陷的对称根治：内容指纹 = 反映「逻辑内容」的字节，须归一所有非逻辑字节差异（行尾是首类）。延续 L22「字节口径类计算（hash/len/diff）统一用 read_bytes」——进一步：**hash 这种「内容指纹」须归一化行尾，len/diff 这种「字节统计」仍按落盘字节**（两者语义不同）。先例推广是低风险路径：项目内已有 `protocol_version` 归一实践 + 论证，「把先例推广到所有内容指纹」比「新发明」风险低。
+
+---
+
+## Phase VI · BL-3 入库前端（ingest_front 归一化 + MinerU 在线）
 
 ### L19. urllib PUT+data 自动加 form-urlencoded Content-Type 破坏 OSS 预签名
 
@@ -115,6 +128,8 @@
 
 ### L11. CRLF + manifest content_hash 跨平台漂移（M3·T8）
 
+> ⚠️ superseded by L24（2026-07-27 BL-26）：本条「落盘字节」口径升级为「归一化行尾后字节」——Windows 行尾不稳定下落盘字节 hash 跟着行尾变致误报。
+
 - **阶段 / 功能**：Phase III · M3 · T8（F9 全量 reformat）。
 - **现象**：reformat 前发现 8/9 卡 manifest `content_hash` ≠ 磁盘卡字节 hash（drift）；lint 未报（`manifest_missing`/`manifest_dangling` 基于存在性，不查 hash 相等）。F9 reformat 顺带 heal（drift=0）。
 - **根因**：M1 retro-fit 脚本用 `hashlib.sha256(new_text.encode("utf-8"))`（**LF 字节**）算 journal `new_content_hash`，但 Windows `Path.write_text`（newline=None）落盘 **CRLF** + git autocrlf → 磁盘字节 CRLF ≠ manifest LF hash。M3 T3 重算校验改用 `read_bytes`（CRLF）但 M1 后未再 commit 直到 T8，漂移潜伏（lint 不查 hash 相等故放过）。
@@ -132,6 +147,8 @@
 - **普适教训**：**round-trip 序列化器的「不变集」须显式定义**——fm 字段值 round-trip（T7 测），但格式细节（frontmatter 后空行 / 缩进 / 引号风格）不在不变集（canonical 化刻意统一）。设计 serialize 时明确「保什么（值）、不保什么（格式）」，避免 reformat 意外移除被当 bug。
 
 ### L13. CRLF hash 在新函数复发（L11 延续）+ brief 判据 bug 由 TDD 首跑兜底（M2·T4/T5）
+
+> ⚠️ superseded by L24（2026-07-27 BL-26）：本条「落盘字节」口径升级为「归一化行尾后字节」——Windows 行尾不稳定下落盘字节 hash 跟着行尾变致误报。
 
 - **阶段 / 功能**：Phase III · M2 · T4（body 重建 `_regen_topic_body`）+ T5（成员反查 + 共享函数 `_regen_topics_two_zones`）。
 - **现象**：① T5 `_regen_topics_two_zones` 用 `hashlib.sha256(new_text.encode("utf-8"))`(LF) 算 hash（L11 复发），reviewer 抓（compile.py 其他 5 处 content_hash 全用 `read_bytes`，T5 是唯一例外）；② T4 brief 的 `_strip_trailing_static_section` 判据（末 `## ` 节含静态 `[[]]` 链接才剥）有 bug——fixture 把 zone②标题与 DV 围栏块拼同 part，`dv.start()` 落 zone②标题后，标题节不含静态链接→判据不成立→不剥→旧 zone①残留，TDD **首跑 GREEN 1 FAIL** 定位。
