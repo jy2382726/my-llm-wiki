@@ -21,7 +21,7 @@ load_manifest / _iter_wiki_cards。stdlib 优先（pathlib/re/datetime/fnmatch�
     - tag_near_dup（全库 tags 大小写近重复）
     - manifest_missing_entry（卡存在但 manifest 无该 slug 条目）
     - manifest_dangling_entry（manifest 有条目但卡文件缺失 或 type 不符）
-    - manifest_hash_stale（卡存在 + manifest 有条目但 content_hash ≠ 磁盘字节；CRLF 漂移兜底；warning，BL-1）
+    - manifest_hash_stale（卡存在 + manifest 有条目但 content_hash ≠ 磁盘卡字节（归一化行尾后字节口径）；被改未 commit 兜底；warning，BL-1；BL-26 行尾归一后纯 CRLF 漂移不再误触发）
     - conflicts_dead_link（conflicts[].card 指向不存在的 slug）
     - unresolved_conflicts（卡有非空 conflicts 字段）
     - stale（自 updated 起 > 阈值天；domain_overrides 命中用其值，否则 stale_days_default）
