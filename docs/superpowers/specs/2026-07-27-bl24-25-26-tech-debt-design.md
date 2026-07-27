@@ -1,6 +1,6 @@
 # BL-24 / BL-25 / BL-26 技术债批次设计
 
-> 版本 v1 · 2026-07-27 · 基础 commit `f7798fe`
+> 版本 v2 · 2026-07-27 · 基础 commit `f7798fe`（v1 commit `1c18e73`；v2 吸收对抗审查 finding F1/F7/F8-F20）
 > 真相源：[`docs/backlog/future-work-and-tech-debt.md`](../../backlog/future-work-and-tech-debt.md) BL-24/25/26 登记 + engine 源码（`compile.py` / `lint.py` / `ingest_front.py`）+ [`docs/LEARNINGS.md`](../../LEARNINGS.md) L11/L13/L20/L23
 > 前置：BL-1/BL-2（`manifest_hash_stale` lint + AGENTS hash 口径，2026-07-18 完成）+ BL-23（MinerU 精准解析，2026-07-19 完成）
 > 范围：三条独立技术债一次性收口——BL-26（高优·系统性）、BL-25（低优·环境）、BL-24（中优·功能缺失）。三债互不依赖，可同批次实施、分模块 review。
@@ -9,7 +9,7 @@
 
 ## 0. 背景与动机
 
-三条债在 2026-07-19 ~ 2026-07-26 的真实入库实测（vault-test）中相继浮出，共同主题是「**Windows + 行尾/编码不稳定**」暴露的工程缺陷：
+三条债在 2026-07-19 ~ 2026-07-26 的真实入库实测（vault-test）中相继浮出。**BL-26 + BL-25 同源**（Windows 跨平台：行尾 + 编码不稳定暴露的工程缺陷），**BL-24 是独立的功能缺失**（MinerU 图落盘，与 Windows 无关）；本批次为工程效率打包同做，三债互不依赖、可分模块 review：
 
 | ID | 来源实测 | 一句话痛点 |
 |---|---|---|
@@ -23,7 +23,7 @@ BL-26 登记时（2026-07-26 首登）疑为 Obsidian 触发；**二次实证**�
 
 ### 0.2 设计期新发现（改变 BL-26 方案权衡）
 
-读 engine 源码时发现一个**项目内已有先例**：`protocol_version`（`compile.py:634-638`）早已对协议文件做 `read_bytes().replace(b"\r\n", b"\n")` 行尾归一，注释明写「区别于 content_hash（保落盘字节）：protocol_version 是协议内容指纹，**行尾非逻辑**」。即项目已论证过「行尾非逻辑内容」并实践了归一化——只是 `content_hash` 当初（LEARNINGS L11 对策）选了「落盘字节」口径，在行尾不稳定环境下暴露成缺陷。
+读 engine 源码时发现一个**项目内已有先例**：`protocol_version`（`compile.py:631-639`）早已对协议文件做 `read_bytes().replace(b"\r\n", b"\n")` 行尾归一，注释明写「区别于 content_hash（保落盘字节）：protocol_version 是协议内容指纹，**行尾非逻辑**」。即项目已论证过「行尾非逻辑内容」并实践了归一化——只是 `content_hash` 当初（LEARNINGS L11 对策）选了「落盘字节」口径，在行尾不稳定环境下暴露成缺陷。
 
 这让 BL-26 的根治方案从「新发明」变成「**把 protocol_version 的归一化推广到所有内容指纹**」——有先例、有论证、低风险。
 
@@ -61,12 +61,12 @@ BL-26 登记时（2026-07-26 首登）疑为 Obsidian 触发；**二次实证**�
 
 | # | 决策点 | 选择 | 理由 |
 |---|---|---|---|
-| D1 | **`adapter_version` 归一？** | **是**（`compute_adapter_version` L628 加 `replace`） | 一行换三个内容指纹（content_hash + raw_hashes + adapter_version）口径统一；堵死 adapter 文件行尾漂移误触发整类重编 |
+| D1 | **`adapter_version` 归一？** | **是**（`compute_adapter_version` L628 改用 `compute_file_hash(ap)`） | `compute_file_hash` 归一后，content_hash + raw_hashes + adapter_version 三字段自动归一；D1 仅需把 L628 散落直算也改走 helper（口径统一），堵死 adapter 文件行尾漂移误触发整类重编 |
 | D2 | **`.gitattributes` + renormalize 强度** | **只加声明，不跑 renormalize** | B 已让 .gitattributes 与防误报解耦；renormalize 产生一次性海量 diff + blame 断层，不值；后续提交自然归一 |
 | D3 | **BL-25 helper 放哪** | **三脚本各内联一份** | 4 行一次性启动配置，DRY 收益低；维持「三脚本各自独立、可单独拷走运行」薄脚本哲学；与现有 `_ENGINE_DIR` 内联风格一致 |
 | D4 | **`convert_mineru` 返回签名** | **4-tuple `(md, status, err, images)`** | 现有 3-tuple 加一位最自然；调用点仅 main L361 + 测试；YAGNI（不预判字段膨胀，若后续 BL-24 b / BL-20 再扩可升 dict） |
-| D5 | **BL-24 落盘结构** | **扁平 + `.assets/` + 链接改写** | 不动 `_unique_stem`/`_index.json` 扁平假设；与 markitdown/copy 分支一致；中间态灵活（agent 搬 raw 时重组对齐飞书 SOP） |
-| D6 | **链接改写范围** | **仅 Markdown 图片语法 `![alt](images/…)`** | 改写是资源引用迁移，只动资源引用；过度匹配（`<img>` / 文本字面）误伤正文说明文字 |
+| D5 | **BL-24 落盘结构** | **扁平 + `images/` + 链接改写**（待 §5.1 spike 验证） | 不动 `_unique_stem`/`_index.json` 扁平假设；中间态 `.ingest-in/<stem>.md` + `.ingest-in/<stem>.images/`；用 `images/` 对齐飞书 B2 省 agent 转换 |
+| D6 | **链接改写范围** | **仅 Markdown 图片语法 `![alt](images/…)`**（待 §5.1 spike 验证 title/HTML 变体） | 改写是资源引用迁移，只动资源引用；过度匹配（`<img>` / 文本字面）误伤正文说明文字 |
 
 ---
 
@@ -108,7 +108,7 @@ def compute_file_hash(path) -> str:
 - `raw_hashes`：plan L853 + commit `_derive_raw_hashes`（L1088/1517/1536）全走 `compute_file_hash` → 自动归一
 - lint `manifest_hash_stale`：lint.py:388 调 `compute_file_hash` → 自动归一
 
-**需单独改的**（消灭散落直算，统一走 helper，顺带 DRY——类 BL-17）：
+**需单独改的**（⚠️ **必要**，非可选 DRY——这 6 处是 content_hash 的写入点：commit/rename/recover/regen_topic/F5；若不归一，manifest 记未归一 hash，lint 归一后仍误报 stale，BL-26 对 commit 后的卡失效。统一走 `compute_file_hash` 既归一又消散落）：
 - L570（`_regen_topic` 改卡后）`hashlib.sha256(card.read_bytes())` → `compute_file_hash(card)`
 - L628（`compute_adapter_version`）`hashlib.sha256(ap.read_bytes())` → `compute_file_hash(ap)`（D1：adapter_version 归一；**单文件**结构，直接复用 helper）
 - L738（commit manifest content_hash）→ `compute_file_hash(card_path)`
@@ -125,9 +125,10 @@ def compute_file_hash(path) -> str:
   * text=auto eol=lf
   ```
 - **不跑 `git add --renormalize`**（D2）——避免一次性海量 diff；后续新提交自然归一。
+- **隐式副作用**（预期内、无实际危害）：现有 CRLF 文件继续 CRLF 落盘，首次被修改时才改写为 LF；B 已让 hash 免疫行尾，故仅 git diff 偶下行尾噪声，不影响 lint。
 - 与「防误报」解耦：纯 git diff 卫生价值。
 
-### 3.4 协议文档同步（口径修订）
+### 3.4 协议文档同步（⚠️ 口径升级——协议行为变更，非措辞修订）
 
 | 文件 | 行 | 现状 | 改为 |
 |---|---|---|---|
@@ -135,9 +136,11 @@ def compute_file_hash(path) -> str:
 | SCHEMA.md | L524 | 「content_hash = 卡文件本身的 sha256」 | 「content_hash = 卡文件内容的 sha256（**行尾归一 CRLF→LF**，同 protocol_version 口径）」 |
 | SCHEMA.md | L557 | 「（**落盘字节口径**，`compute_file_hash`）」 | 「（**归一化行尾后字节口径**，`compute_file_hash` 内 replace CRLF→LF）」 |
 | 飞书 SOP | §5 | 「content_hash 基于**落盘字节**（read_bytes，非 .encode——否则 CRLF 漂移，BL-1）」 | 同步为归一口径 + 注 BL-26 |
-| LEARNINGS | L11/L13 | 「落盘字节」编码规范 | 措辞修订「归一化行尾后字节」+ 注 BL-26 升级；新增 **L24** 沉淀 |
+| LEARNINGS | L11/L13 | 「落盘字节」编码规范 | L11/L13 标 **「superseded by L24」** + 措辞改「归一化行尾后字节」；新增 **L24** 顶部标「升级 L11/L13 口径」（双向 reference） |
 
 **LEARNINGS L24（新增）要点**：BL-1/BL-2 的「落盘字节」是对 L11（encode→read_bytes）的修正，但只在「行尾稳定」前提下成立；Windows + autocrlf + Obsidian + compile.write_text 多源触发下行尾不稳定，落盘字节 hash 跟着行尾变 → 误报。根治 = 升级到「归一化行尾后字节」（推广 protocol_version 先例）。教训：**「反映磁盘真实变化」≠「反映字节变化」——行尾不是逻辑变化，内容指纹应归一行尾**。
+
+**全文 grep 兜底**（plan task，L16 教训适用）：上述 5 处是已知行号，实施时须 `grep -rn "content_hash\|read_bytes\|落盘字节\|行尾归一"` 全协议 + docs，确认无遗漏的「落盘字节」口径措辞漏改。
 
 ### 3.5 数据流（改后）
 
@@ -149,6 +152,8 @@ lint 比对：compute_file_hash(磁盘) vs manifest content_hash  ← 两侧都�
   → 纯 CRLF↔LF 漂移：两侧同 hash → 不报 stale ✅
   → 真实内容变化：hash 变 → 仍报 stale ✅
 ```
+
+**升级后语义**：stale warning 数量下降（行尾漂移被滤），**报告的全是真内容变化**（仍 warning 级别，不改 severity）——用户可信任「lint 报的 stale 即真问题」。
 
 ---
 
@@ -183,7 +188,7 @@ def _ensure_utf8_stdio():
 
 ### 5.1 前置 spike（必做，对齐 LEARNINGS L21「spike 要真跑」）
 
-实施第一步：拿真 MinerU zip（辽宁奥瑞金评估报告或任意带图 PDF 的解析产物）看 `full.md` 的**图片链接实际格式**——确认是 `![](images/xxx.jpg)` 还是含变体（`./images/x`、带 title、HTML `<img>`）。据实写改写正则（D6）。若格式混乱超预期，回头评估落盘结构（D5）。
+**plan Task 0（编码前 spike，对齐 LEARNINGS L21）**：拿真 MinerU zip（辽宁奥瑞金评估报告或任意带图 PDF 的解析产物）看 `full.md` 的**图片链接实际格式**——确认是 `![](images/xxx.jpg)` 还是含变体（`./images/x`、带 title `![](images/x "t")`、HTML `<img>`）、images 是否带子目录。**D5（落盘结构）+ D6（改写正则）均待此 spike 验证后定稿**——若格式混乱超预期，回头修订 D5/D6。
 
 ### 5.2 改动
 
@@ -197,6 +202,8 @@ def convert_mineru(file, token=None, model=None):
 
 zip 解析段（L269-275）扩展：取 full.md 的同时遍历 `zf.namelist()`，收集 `images/` 开头条目 → `{basename: bytes}`。
 
+**全部 ~12 处 return 同步 4-tuple**（L231/234/247/255/261/264/268/274/277/278/280/282）：失败路径补 `images={}`、唯一 ok 路径（L278）补实际 images dict——漏任一处，对应失败路径解构报错（仅 mineru 失败时爆雷，happy-path 测试覆盖度低，须显式列全）。
+
 **② main ok 分支落盘 + 改链**（ingest_front.py:361-367）：
 
 ```python
@@ -205,29 +212,29 @@ if status != "ok":
     e = _entry(f, status, "mineru-online"); e["quality_note"] = err or ""
     entries.append(e); continue
 stem = _unique_stem(ingest_dir, f.stem)
-# 图落 .ingest-in/<stem>.assets/（D5 扁平结构，不动 _unique_stem/_index.json）
+# 图落 .ingest-in/<stem>.images/（D5 扁平结构 + 对齐飞书 B2 命名，省 agent 转换）
 if images:
-    assets_dir = ingest_dir / f"{stem}.assets"
-    assets_dir.mkdir(parents=True, exist_ok=True)
+    img_dir = ingest_dir / f"{stem}.images"
+    img_dir.mkdir(parents=True, exist_ok=True)
     for name, data in images.items():
-        (assets_dir / name).write_bytes(data)
-    # md 图片链接改写（D6 仅 ![](images/…) → ![](<stem>.assets/…)）
-    md = _rewrite_image_links(md, f"{stem}.assets")
+        (img_dir / name).write_bytes(data)
+    # md 图片链接改写（D6 仅 ![](images/…) → ![](<stem>.images/…)）
+    md = _rewrite_image_links(md, f"{stem}.images")
 (ingest_dir / f"{stem}.md").write_text(md, encoding="utf-8")
 entries.append(_entry(f, "ok", "mineru-online", stem=stem, version=model, images_count=len(images)))
 ```
 
-`_rewrite_image_links(md, new_dir)`：正则 `!\[([^\]]*)\]\(images/([^)]+)\)` → `![\1]({new_dir}/\2)`（仅图片语法，D6）。
+`_rewrite_image_links(md, new_dir)`：正则 `!\[([^\]]*)\]\(images/([^)\s]+)(?:\s+"[^"]*")?\)` → `![\1]({new_dir}/\2)`（仅图片语法，D6；支持可选 title；**最终正则待 §5.1 spike 验证 MinerU 实际链接格式后定**）。
 
-**③ `_entry` 加 `images_count`**（ingest_front.py:62-73）——默认 0，供 agent 编排 + 质量参考。
+**③ `_entry` 加 `images_count=0` 参数**（ingest_front.py:62，跟现有 `version=""` 默认参数风格；unsupported 等分支不显式传 → defaults 0）——供 agent 编排 + 质量参考。
 
-**④ agent 编排文档化**（refs/SKILL.md 或 BL-3 spec 补一段）：
+**④ agent 编排提示**（⚠️ 本批次仅 engine 落盘；raw 搬运属 agent 编排层，详细文档化移出本批次、入 backlog）：
 
-PDF 经 ingest_front 后，`.ingest-in/<stem>.md` + `.assets/` **一起搬** `raw/<type>/<id>.md` + `raw/<type>/<id>.assets/`（或重组为 `raw/<type>/<id>/images/` 对齐飞书 SOP B2「raw 留图保真」——中间态灵活，raw 落点由 agent 编排定）。
+PDF 经 ingest_front 后，agent 编排需将 `.ingest-in/<stem>.md` + `.ingest-in/<stem>.images/` **一起搬** raw——落点对齐飞书 SOP B2「raw 留图保真」（如 `raw/<type>/<id>.md` + 同名 images 目录，或 `raw/<type>/<id>/{index.md, images/}`）。
 
 ### 5.3 lint/compile 兼容
 
-`.assets/` 是图片目录（非 .md）：`compile rglob("*.md")` 不扫、lint `raw_type_unknown` 只查 .md 的 type 首段 → 图片不干扰（飞书 SOP §2 已实测 images/ 不报，.assets/ 同理）。
+`.images/` 是图片目录（非 .md）：`compile rglob("*.md")` 不扫、lint `raw_type_unknown` 只查 .md 的 type 首段 → 图片不干扰（飞书 SOP §2 已实测 images/ 不报）。
 
 ---
 
@@ -243,12 +250,12 @@ PDF 经 ingest_front 后，`.ingest-in/<stem>.md` + `.assets/` **一起搬** `ra
 
 ### 6.2 BL-25
 
-- **单元**：传一个无 `reconfigure` 的假 stream → `_ensure_utf8_stdio()` 不崩（AttributeError 兜底）。
+- **单元**：三类异常各 mock 一条——① 假 stream 无 `reconfigure`（AttributeError）；② mock `reconfigure` 抛 ValueError；③ mock 抛 OSError。验证 `_ensure_utf8_stdio()` 均不崩。
 - **手工验收**（不可机器回归）：Windows GBK 控制台跑 compile/lint，中文路径/标题不乱码。记入验收清单。
 
 ### 6.3 BL-24
 
-- **单元**：合成 zip fixture（full.md + 2 图）→ `convert_mineru`（mock curl_cffi）返回 md + images dict 2 项；main 落盘后 `.ingest-in/<stem>.assets/` 有 2 文件 + md 链接改写正确。
+- **单元**：合成 zip fixture（full.md + 2 图）→ `convert_mineru`（mock curl_cffi）返回 md + images dict 2 项；main 落盘后 `.ingest-in/<stem>.images/` 有 2 文件 + md 链接改写正确。
 - **L2**（skipped 若无 MINERU_API_KEY）：真 MinerU 跑带图 PDF 验图落盘 + 链接可达。
 
 ---
@@ -257,17 +264,19 @@ PDF 经 ingest_front 后，`.ingest-in/<stem>.md` + `.assets/` **一起搬** `ra
 
 | # | 验收项 | 验证方法 |
 |---|---|---|
-| A1 | BL-26：纯 CRLF↔LF 漂移不报 stale | 单元测 GREEN + 真验：vault-test 跑 lint，原 stale 卡（domain-ai-rag / anthropic-contextual-retrieval）清零 |
+| A1 | BL-26：纯 CRLF↔LF 漂移不报 stale | 单元测 GREEN + **前置：一次性迁移历史 manifest content_hash**（现有 stale 卡的 manifest 记旧未归一 hash，lint 归一后仍不等，须 rehash 脚本或全 vault 重 commit 一轮用新口径重写）→ 真验：vault-test 跑 lint，原 stale 卡（domain-ai-rag / anthropic-contextual-retrieval）清零 |
 | A2 | BL-26：真实内容变化仍报 stale | 单元测（改内容 → stale） |
 | A3 | BL-26：三指纹口径统一 | adapter_version/content_hash/raw_hashes 全走归一；散落 `sha256(x.read_bytes())` 消灭 |
 | A4 | BL-26：协议文档口径一致 | AGENTS L54 / SCHEMA L524/557 / 飞书 SOP §5 全改「归一化行尾后字节」 |
 | A5 | BL-25：跨平台 UTF-8 | 单元测不崩 + Windows 手工验中文不乱码 + Linux 跑 pytest 全绿（无回归） |
 | A6 | BL-24：图落盘 + 链接改写 | 单元测 + L2 真 PDF 图落盘 |
-| A7 | 全量回归 | pytest ≥ 173 passed + 5 skipped 不退化；真 vault lint 0 `manifest_hash_stale`（既有 stale 全清） |
+| A7 | 全量回归 | pytest **既有 173 passed + 5 skipped 不退** + **新增 ≥ 5 passed**（BL-26 归一测 ≥ 3 + BL-24 落盘测 ≥ 2）；真 vault lint 0 `manifest_hash_stale`（A1 迁移后既有 stale 全清） |
 
 ---
 
 ## 8. 改动清单（文件级）
+
+**实施顺序**（每条独立 commit / 独立 review）：① **BL-26** 先行（核心协议变更先落地 + 历史 hash 迁移）→ ② **BL-25**（独立小改）→ ③ **BL-24**（含 §5.1 spike，独立落盘）。
 
 **engine（`.claude/skills/llm-wiki/engine/`）**：
 - `compile.py`：`compute_file_hash`（L607）归一 + 6 处散落 content_hash（L570/738/1043/1067/1349/1501）改走 helper + `compute_adapter_version`（L628）改用 `compute_file_hash(ap)` + `_ensure_utf8_stdio` 内联 + main 调用
@@ -282,7 +291,7 @@ PDF 经 ingest_front 后，`.ingest-in/<stem>.md` + `.assets/` **一起搬** `ra
 - `LEARNINGS.md`：L11/L13 措辞修订 + 新增 L24
 - `backlog/future-work-and-tech-debt.md`：BL-24/25/26 状态 ⬜→✅ + 维护日志
 - `guides/feishu-md-ingest-sop.md` §5：hash 口径同步
-- refs/SKILL.md（或 BL-3 spec）：BL-24 agent 编排搬 .assets/ 文档
+- refs/SKILL.md agent 编排提示：移出本批次、入 backlog（F18）——本批次仅 engine 落盘
 
 **配置**：
 - 产品 repo 根 `.gitattributes`（新增）
@@ -305,4 +314,4 @@ PDF 经 ingest_front 后，`.ingest-in/<stem>.md` + `.assets/` **一起搬** `ra
 
 ---
 
-*spec v1 · 2026-07-27 · 待用户 review 后转 writing-plans 出实施计划。*
+*spec v2 · 2026-07-27 · 吸收对抗审查 finding（F1 历史 hash 迁移 / F7 push back：6 处散落直算为必要非 scope creep / F3 return ~12 处 / F8-F20 文档与测试强化）。待用户 review 后转 writing-plans 出实施计划。*
