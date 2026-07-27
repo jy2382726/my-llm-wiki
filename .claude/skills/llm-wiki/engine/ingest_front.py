@@ -69,6 +69,43 @@ def _rewrite_image_links(md: str, new_dir: str) -> str:
     return _IMG_LINK_RE.sub(lambda m: f'![{m.group(1)}]({new_dir}/{m.group(2)})', md)
 
 
+# BL-24 扩展（Task 11）：raw 图链规整正则——任意 …images/<file> 前缀 → 裸 images/<file>。
+# 与 _IMG_LINK_RE / _rewrite_image_links 反向（它给 .ingest-in 扁平 images/→<stem>.images/）；
+# 本正则规整 .ingest-in 带过来的 <stem>.images/、遗留裸 images/、./images/、foo/images/ 等任一
+# 前缀 → 统一裸 images/<file>（B2 目录式 index.md + 同目录 images/，相对引用天然成立）。
+_RAW_IMG_RE = re.compile(r'!\[([^\]]*)\]\([^)\s]*images/([^)\s]+)(?:\s+"[^"]*")?\)')
+
+
+def place_raw_images(vault, stem, raw_type, raw_id) -> int:
+    """BL-24 扩展（Task 11）：agent 建 raw md 后调，把 `.ingest-in/<stem>.images/` 的图落到
+    `raw/<raw_type>/<raw_id>/images/`（B2 目录式），并把 `raw/<raw_type>/<raw_id>/index.md`
+    里的图链（任意 `<prefix>images/<file>` 前缀——.ingest-in 带过来的 `<stem>.images/` 或遗留裸
+    `images/`）规整成裸 `images/<file>`（index.md + 同目录 images/，相对引用天然成立，零 stem 前缀）。
+
+    前提：agent 已按 `images_count` 决定布局——有图则写 `raw/<raw_type>/<raw_id>/index.md`
+    （B2 目录式）；无图则写 `raw/<raw_type>/<raw_id>.md`（扁平）。本 helper 只在有图时激活。
+
+    无图（`.ingest-in/<stem>.images/` 不存在或无文件）→ no-op，返回 0（agent 已写扁平 md）。
+    返回落盘图数。"""
+    src = Path(vault) / INGEST_DIR / f"{stem}.images"
+    if not src.is_dir():
+        return 0
+    files = [p for p in src.iterdir() if p.is_file()]
+    if not files:
+        return 0  # 空目录（无图）→ no-op
+    dst = Path(vault) / "raw" / raw_type / str(raw_id) / "images"
+    dst.mkdir(parents=True, exist_ok=True)
+    for f in files:
+        (dst / f.name).write_bytes(f.read_bytes())
+    # 改写 raw/<raw_type>/<raw_id>/index.md 图链（任意前缀 → 裸 images/）
+    index_md = dst.parent / "index.md"
+    if index_md.is_file():
+        md = index_md.read_text(encoding="utf-8")
+        md = _RAW_IMG_RE.sub(r'![\1](images/\2)', md)
+        index_md.write_text(md, encoding="utf-8")
+    return len(files)
+
+
 def _entry(file: Path, status: str, converter: str = "", stem: str = None,
            version: str = "", images_count: int = 0) -> dict:
     return {
@@ -316,6 +353,15 @@ def main(argv) -> int:
     if sys.version_info < (3, 10):
         sys.stderr.write("ingest_front 需 Python ≥3.10（对齐 markitdown）\n")
         return 1
+    # BL-24 扩展（Task 11）：--place-raw-images 子命令——agent 搬 .ingest-in/<stem>.images/
+    # 到 raw/<type>/<id>/images/（B2 目录式）+ 规整图链。子命令短路在 _load_dotenv 前（不需 MinerU env）。
+    if argv and argv[0] == "--place-raw-images":
+        if len(argv) != 5:
+            sys.stderr.write("用法: ingest_front.py --place-raw-images <vault> <stem> <raw_type> <raw_id>\n")
+            return 1
+        _, vault, stem, raw_type, raw_id = argv
+        print(place_raw_images(vault, stem, raw_type, raw_id))
+        return 0
     _load_dotenv()  # 加载 Skill 根 .env 注入 env（shell 优先），后续 _read_mineru_token/model 读到
     if len(argv) != 2:
         sys.stderr.write("用法: ingest_front.py <input-path> <vault>\n")

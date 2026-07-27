@@ -573,3 +573,92 @@ def test_rewrite_image_links_only_image_syntax():
     out = ingest_front._rewrite_image_links(md, "stem.images")
     assert "stem.images/a.jpg" in out        # 图片语法已改
     assert "images/ 目录说明" in out           # 正文字面未动
+
+
+# ---------- Task 11: BL-24 扩展 place_raw_images（agent 搬 .ingest-in 图到 raw）----------
+
+
+def test_place_raw_images_lands_to_b2_dir(tmp_path):
+    """BL-24 扩展：.ingest-in/<stem>.images/{a.jpg,b.png} + raw/doc/<id>/index.md
+    （含 <stem>.images/<file> 链）→ place_raw_images → raw/doc/<id>/images/ 落盘
+    + index.md 图链规整成裸 images/<file>（B2 目录式 index.md + 同目录 images/）。"""
+    import ingest_front
+    v = tmp_path / "vault"
+    stem = "note"
+    raw_id = "note-2026"
+    # .ingest-in 暂存图（BL-24 main 已落盘）
+    img_dir = v / ".ingest-in" / f"{stem}.images"
+    img_dir.mkdir(parents=True)
+    (img_dir / "a.jpg").write_bytes(b"JPGDATA")
+    (img_dir / "b.png").write_bytes(b"PNGDATA")
+    # agent 已写 B2 目录式 raw md（图链暂带 <stem>.images/ 前缀——agent 拷 md 时原样带过来）
+    raw_dir = v / "raw" / "doc" / raw_id
+    raw_dir.mkdir(parents=True)
+    (raw_dir / "index.md").write_text(
+        f"# t\n![]({stem}.images/a.jpg) ![]({stem}.images/b.png)", encoding="utf-8")
+    # 调 helper
+    n = ingest_front.place_raw_images(v, stem, "doc", raw_id)
+    # 落盘 2 图
+    assert n == 2
+    assert (raw_dir / "images" / "a.jpg").read_bytes() == b"JPGDATA"
+    assert (raw_dir / "images" / "b.png").read_bytes() == b"PNGDATA"
+    # 图链规整成裸 images/（剥 stem 前缀）
+    md_out = (raw_dir / "index.md").read_text(encoding="utf-8")
+    assert "![](images/a.jpg)" in md_out
+    assert "![](images/b.png)" in md_out
+    assert f"{stem}.images/" not in md_out  # stem 前缀已剥
+
+
+def test_place_raw_images_normalizes_legacy_bare_images(tmp_path):
+    """遗留裸 images/<file> 链（无 stem 前缀）→ 规整后仍是裸 images/<file>（不误伤，无双重前缀）。"""
+    import ingest_front
+    v = tmp_path / "vault"
+    stem = "note"
+    raw_id = "r1"
+    img_dir = v / ".ingest-in" / f"{stem}.images"
+    img_dir.mkdir(parents=True)
+    (img_dir / "x.jpg").write_bytes(b"X")
+    raw_dir = v / "raw" / "doc" / raw_id
+    raw_dir.mkdir(parents=True)
+    # index.md 含遗留裸 images/ 链（agent 拷旧 md 未加 stem 前缀）
+    (raw_dir / "index.md").write_text("# t\n![](images/x.jpg)", encoding="utf-8")
+    n = ingest_front.place_raw_images(v, stem, "doc", raw_id)
+    assert n == 1
+    md_out = (raw_dir / "index.md").read_text(encoding="utf-8")
+    assert md_out == "# t\n![](images/x.jpg)"  # 仍裸 images/，无 stem.images/images/ 双重前缀
+
+
+def test_place_raw_images_noop_when_no_images(tmp_path):
+    """.ingest-in/<stem>.images/ 不存在 → no-op，返 0，不建 raw/<id>/images/、不改 md。"""
+    import ingest_front
+    v = tmp_path / "vault"
+    raw_id = "r2"
+    raw_dir = v / "raw" / "doc" / raw_id
+    raw_dir.mkdir(parents=True)
+    (raw_dir / "index.md").write_text("# t\n正文无图", encoding="utf-8")
+    # .ingest-in/<stem>.images/ 不存在（images_count==0 时 agent 写扁平 raw/<id>.md，
+    # 本 helper 不应被调；即使误调也安全 no-op）
+    n = ingest_front.place_raw_images(v, "note", "doc", raw_id)
+    assert n == 0
+    assert not (raw_dir / "images").exists()  # 不建空目录
+    # md 未动
+    assert (raw_dir / "index.md").read_text(encoding="utf-8") == "# t\n正文无图"
+
+
+def test_place_raw_images_other_type(tmp_path):
+    """raw_type 路由非 doc 硬编码：raw_type=web → raw/web/<id>/images/ 落点。"""
+    import ingest_front
+    v = tmp_path / "vault"
+    stem = "url-cap"
+    raw_id = "web-r1"
+    img_dir = v / ".ingest-in" / f"{stem}.images"
+    img_dir.mkdir(parents=True)
+    (img_dir / "p.jpg").write_bytes(b"P")
+    raw_dir = v / "raw" / "web" / raw_id
+    raw_dir.mkdir(parents=True)
+    (raw_dir / "index.md").write_text(
+        f"# t\n![]({stem}.images/p.jpg)", encoding="utf-8")
+    n = ingest_front.place_raw_images(v, stem, "web", raw_id)
+    assert n == 1
+    assert (raw_dir / "images" / "p.jpg").read_bytes() == b"P"
+    assert "![](images/p.jpg)" in (raw_dir / "index.md").read_text(encoding="utf-8")
