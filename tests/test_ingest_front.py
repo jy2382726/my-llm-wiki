@@ -442,6 +442,10 @@ def test_mineru_branch_skipped_when_token_missing(tmp_path, monkeypatch, capsys)
     import ingest_front
     monkeypatch.delenv("INGEST_PDF_BACKEND", raising=False)  # 默认 mineru
     monkeypatch.delenv("MINERU_API_KEY", raising=False)
+    # 隔离 .env 注入：main() 调 _load_dotenv 会从 Skill .env 重新注入 MINERU_API_KEY，
+    # 单 delenv 不够（开发机配了 .env 时被绕过）→ mock _read_mineru_token 强制 token 缺失，
+    # 使测试在「有 .env」与「无 .env」环境都确定通过（finishing 合并验证发现，预存 BL-3 隔离 bug）。
+    monkeypatch.setattr(ingest_front, "_read_mineru_token", lambda: "")
     monkeypatch.setattr(ingest_front, "check_mineru_reachable", lambda timeout=5: True)  # 网络通
     bombed = {"hit": False}
     def bomb(*a, **k):
