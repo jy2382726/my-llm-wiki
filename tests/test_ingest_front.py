@@ -560,6 +560,10 @@ def test_mineru_main_lands_images_and_rewrites_links(tmp_path, monkeypatch):
     md_out = (vault / ".ingest-in" / f"{stem}.md").read_text(encoding="utf-8")
     assert f"{stem}.images/a.jpg" in md_out
     assert "images/a.jpg" not in md_out.replace(f"{stem}.images/a.jpg", "")  # 原链接已改
+    # I-1（BL-24 review）：_entry.images_count 入 _index.json（A6 关键产出，须有断言防回归）
+    import json
+    idx = json.loads((vault / ".ingest-in" / "_index.json").read_text(encoding="utf-8"))
+    assert idx[0]["images_count"] == 1
 
 
 def test_rewrite_image_links_only_image_syntax():
