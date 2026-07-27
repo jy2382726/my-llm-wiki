@@ -205,10 +205,62 @@ def test_convert_mineru_returns_md(tmp_path, monkeypatch):
 
     pdf = tmp_path / "x.pdf"
     pdf.write_bytes(b"%PDF-1.4 fake content")
-    md, status, err = ingest_front.convert_mineru(pdf, "fake-token", "vlm")
+    md, status, err, _ = ingest_front.convert_mineru(pdf, "fake-token", "vlm")
     assert status == "ok" and err is None, f"err={err}"
     assert md == md_text and "中" in md  # 钉 UTF-8 解码
     assert calls["put_data"] == b"%PDF-1.4 fake content"  # 验 PUT 上传了文件字节
+
+
+def test_convert_mineru_returns_md_and_images(tmp_path, monkeypatch):
+    """BL-24: convert_mineru 返回 4-tuple，images dict 含 zip 内 images/* 全部（含 orphan）。"""
+    pytest.importorskip("curl_cffi")
+    import ingest_front
+    import curl_cffi.requests
+    monkeypatch.setattr(ingest_front.time, "sleep", lambda s: None)
+
+    import io, zipfile
+    pdf = tmp_path / "x.pdf"; pdf.write_bytes(b"%PDF-1.4 fake")
+    md_text = "# t\n![](images/a.jpg) ![](images/b.png)"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("full.md", md_text)
+        zf.writestr("images/a.jpg", b"JPGDATA")
+        zf.writestr("images/b.png", b"PNGDATA")
+        zf.writestr("images/orphan.jpg", b"ORPHAN")  # orphan：zip 有但 md 无引用
+    zip_bytes = buf.getvalue()
+
+    class FakeResp:
+        def __init__(self, *, status_code=200, json_body=None, content=b""):
+            self.status_code = status_code
+            self._json = json_body
+            self.content = content
+        def json(self):
+            return self._json
+
+    def fake_post(url, *, headers=None, json=None, timeout=None, impersonate=None):
+        return FakeResp(json_body={"code": 0, "data": {
+            "batch_id": "b", "file_urls": ["https://oss.example.com/signed"]}})
+    class FakeUrlen:
+        def read(self): return b""
+    def fake_urlopen(req, timeout=None):
+        return FakeUrlen()
+    def fake_get(url, *, headers=None, timeout=None, impersonate=None):
+        if "extract-results/batch" in url:
+            return FakeResp(json_body={"code": 0, "data": {"extract_result": [
+                {"state": "done", "full_zip_url": "https://cdn.example.com/r.zip"}]}})
+        return FakeResp(content=zip_bytes)
+
+    monkeypatch.setattr(curl_cffi.requests, "post", fake_post)
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setattr(curl_cffi.requests, "get", fake_get)
+
+    md, status, err, images = ingest_front.convert_mineru(pdf, "tok", "vlm")
+    assert status == "ok"
+    assert md == md_text
+    assert set(images.keys()) == {"a.jpg", "b.png", "orphan.jpg"}  # 全部 images/* 提取（含 orphan）
+    assert images["a.jpg"] == b"JPGDATA"
+    assert images["b.png"] == b"PNGDATA"
+    assert images["orphan.jpg"] == b"ORPHAN"
 
 
 def test_convert_mineru_rate_limited(tmp_path, monkeypatch):
@@ -223,7 +275,7 @@ def test_convert_mineru_rate_limited(tmp_path, monkeypatch):
         lambda *a, **k: FakeResp())
     pdf = tmp_path / "x.pdf"
     pdf.write_bytes(b"%PDF-1.4 fake")
-    md, status, err = ingest_front.convert_mineru(pdf, "fake-token", "vlm")
+    md, status, err, _ = ingest_front.convert_mineru(pdf, "fake-token", "vlm")
     assert status == "rate_limited" and md is None
 
 
@@ -253,7 +305,7 @@ def test_convert_mineru_polls_through_converting(tmp_path, monkeypatch):
     monkeypatch.setattr(curl_cffi.requests, "get", lambda url, **k: FR(
         {"code": 0, "data": {"extract_result": [next(states)]}}) if "extract-results" in url else FR(content=zb))
     pdf = tmp_path / "x.pdf"; pdf.write_bytes(b"%PDF-1.4 x")
-    md, status, err = ingest_front.convert_mineru(pdf, "t", "vlm")
+    md, status, err, _ = ingest_front.convert_mineru(pdf, "t", "vlm")
     assert status == "ok" and md == "# ok", f"err={err}"
 
 
@@ -280,7 +332,7 @@ def test_convert_mineru_zip_fullmd_in_subdir(tmp_path, monkeypatch):
         {"code": 0, "data": {"extract_result": [
             {"state": "done", "full_zip_url": "https://cdn/r.zip"}]}}) if "extract-results" in url else FR(content=zb))
     pdf = tmp_path / "x.pdf"; pdf.write_bytes(b"%PDF-1.4 x")
-    md, status, err = ingest_front.convert_mineru(pdf, "t", "vlm")
+    md, status, err, _ = ingest_front.convert_mineru(pdf, "t", "vlm")
     assert status == "ok" and md == "# 子目录里的 md", f"err={err}"
 
 
@@ -293,7 +345,7 @@ def test_convert_mineru_token_err_mapped(tmp_path, monkeypatch):
         def json(self): return {"code": "A0202", "msg": "token error"}
     monkeypatch.setattr(curl_cffi.requests, "post", lambda *a, **k: FR())
     pdf = tmp_path / "x.pdf"; pdf.write_bytes(b"%PDF-1.4 x")
-    md, status, err = ingest_front.convert_mineru(pdf, "bad-token", "vlm")
+    md, status, err, _ = ingest_front.convert_mineru(pdf, "bad-token", "vlm")
     assert status == "failed" and md is None
     assert "token" in err and "MINERU_API_KEY" in err  # _map_mineru_err 映射
 

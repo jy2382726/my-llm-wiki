@@ -209,7 +209,8 @@ def convert_mineru(file: Path, token: str = None, model: str = None):
     """MinerU 精准解析 API（Bearer token，异步 4 步，全 curl_cffi）：
     POST file-urls/batch 申请上传 URL → PUT 上传 → GET 轮询（state 含 converting）→
     下载 full_zip_url zip + zipfile 解压取 full.md。
-    返回 (md|None, status, err|None)。status ∈ {ok, failed, rate_limited, low_text}。
+    返回 (md|None, status, err|None, images)。images = {filename: bytes}（zip 内
+    images/* 全提取）；status != 'ok' 时 images={}。status ∈ {ok, failed, rate_limited, low_text}。
     token/model 为 None 时从 env 读（_read_mineru_token/_read_mineru_model）——
     向后兼容旧 convert_mineru(f) 调用（Task 1 不改 main）。测试显式传避免依赖 env。
     真相源：spec 2026-07-19 §0.1/§3 + §6 R1 + mineru-spike.md。Step 2 PUT 用 urllib 空 CT
@@ -217,6 +218,7 @@ def convert_mineru(file: Path, token: str = None, model: str = None):
     fallback）；Step 1 POST / Step 3 GET 轮询 / Step 4 CDN zip 仍 curl_cffi（PUT 是唯一例外）。"""
     import io, zipfile
     from curl_cffi import requests as _cffi
+    images = {}  # 失败路径默认空，ok 路径在 zip 解析段填充
     token = token or _read_mineru_token()
     model = model or _read_mineru_model()
     auth = {"Authorization": f"Bearer {token}"}
@@ -228,10 +230,10 @@ def convert_mineru(file: Path, token: str = None, model: str = None):
                              "enable_table": True, "enable_formula": True, "language": "ch"}],
                   "model_version": model})
         if r1.status_code == 429:
-            return None, "rate_limited", "MinerU 限流（提交撞顶）"
+            return None, "rate_limited", "MinerU 限流（提交撞顶）", {}
         d1 = r1.json()
         if d1.get("code") != 0:
-            return None, "failed", _map_mineru_err(d1)
+            return None, "failed", _map_mineru_err(d1), {}
         batch_id = d1["data"]["batch_id"]
         file_url = d1["data"]["file_urls"][0]
         # Step 2：PUT 上传文件字节到 OSS 签名 URL。curl_cffi（基于 curl）PUT+data 强制发
@@ -244,7 +246,7 @@ def convert_mineru(file: Path, token: str = None, model: str = None):
         try:
             urllib.request.urlopen(up, timeout=120).read()
         except urllib.error.HTTPError as e:
-            return None, "failed", f"MinerU 上传失败 HTTP {e.code}"
+            return None, "failed", f"MinerU 上传失败 HTTP {e.code}", {}
         # Step 3：轮询 batch 结果（state ∈ waiting-file/pending/running/converting/done/failed）
         deadline = time.monotonic() + _MINERU_POLL_DEADLINE
         zip_url = None
@@ -252,34 +254,38 @@ def convert_mineru(file: Path, token: str = None, model: str = None):
             r3 = _cffi.get(f"{_MINERU_PRECISION_BASE}/extract-results/batch/{batch_id}",
                 headers=auth, impersonate="chrome", timeout=60)
             if r3.status_code == 429:
-                return None, "rate_limited", "MinerU 限流（轮询撞顶）"
+                return None, "rate_limited", "MinerU 限流（轮询撞顶）", {}
             item = r3.json()["data"]["extract_result"][0]
             st = item.get("state")
             if st == "done":
                 zip_url = item.get("full_zip_url"); break
             if st == "failed":
-                return None, "failed", f"MinerU 解析失败: {item.get('err_msg')}"
+                return None, "failed", f"MinerU 解析失败: {item.get('err_msg')}", {}
             time.sleep(_MINERU_POLL_INTERVAL)  # waiting-file/pending/running/converting 继续
         if zip_url is None:
-            return None, "failed", "MinerU 轮询超时"
+            return None, "failed", "MinerU 轮询超时", {}
         # Step 4：下载 zip（cdn-mineru CDN，curl_cffi impersonate 解 TLS 指纹）+ 解压取 full.md
         r4 = _cffi.get(zip_url, impersonate="chrome", timeout=120)
         if r4.status_code != 200:
-            return None, "failed", f"MinerU zip 下载失败 HTTP {r4.status_code}"
+            return None, "failed", f"MinerU zip 下载失败 HTTP {r4.status_code}", {}
         with zipfile.ZipFile(io.BytesIO(r4.content)) as zf:
             names = zf.namelist()
             md_name = "full.md" if "full.md" in names else next(
                 (n for n in names if n.endswith("full.md")), None)
             if md_name is None:
-                return None, "failed", "MinerU zip 内无 full.md"
+                return None, "failed", "MinerU zip 内无 full.md", {}
             md = zf.read(md_name).decode("utf-8", "replace")
+            # BL-24: 提取 images/* → {basename: bytes}（遍历全部条目，含 orphan）
+            for n in names:
+                if n.startswith("images/") and not n.endswith("/"):
+                    images[Path(n).name] = zf.read(n)
         if not md.strip():
-            return None, "low_text", "MinerU 返回空文本"
-        return md, "ok", None
+            return None, "low_text", "MinerU 返回空文本", {}
+        return md, "ok", None, images
     except ModuleNotFoundError:
-        return None, "failed", "MinerU 需 curl_cffi：pip install curl_cffi（urllib/requests 被 cdn-mineru anti-bot 拒）"
+        return None, "failed", "MinerU 需 curl_cffi：pip install curl_cffi（urllib/requests 被 cdn-mineru anti-bot 拒）", {}
     except Exception as e:
-        return None, "failed", f"MinerU 异常: {e}"
+        return None, "failed", f"MinerU 异常: {e}", {}
 
 
 def _ensure_utf8_stdio():
