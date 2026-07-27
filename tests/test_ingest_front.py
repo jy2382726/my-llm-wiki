@@ -662,3 +662,22 @@ def test_place_raw_images_other_type(tmp_path):
     assert n == 1
     assert (raw_dir / "images" / "p.jpg").read_bytes() == b"P"
     assert "![](images/p.jpg)" in (raw_dir / "index.md").read_text(encoding="utf-8")
+
+
+def test_place_raw_images_preserves_line_endings(tmp_path):
+    """BL-24 扩展（Task 12 review concern#2）：place_raw_images 重写图链 byte-preserving，
+    不把 LF→CRLF（Windows read_text/write_text 会污染行尾；read_bytes/write_bytes 不翻转）。"""
+    import ingest_front
+    v = tmp_path / "vault"
+    stem = "doc-lf"
+    (v / ".ingest-in" / f"{stem}.images").mkdir(parents=True)
+    (v / ".ingest-in" / f"{stem}.images" / "a.jpg").write_bytes(b"JPG")
+    raw_dir = v / "raw" / "doc" / stem
+    raw_dir.mkdir(parents=True)
+    index_md = raw_dir / "index.md"
+    index_md.write_bytes(b"# t\n![](stem.images/a.jpg)\nbody line\n")  # LF 字节
+    n = ingest_front.place_raw_images(v, stem, "doc", stem)
+    assert n == 1
+    out = index_md.read_bytes()
+    assert b"\r\n" not in out                       # 无 CRLF 污染
+    assert b"![](images/a.jpg)" in out              # 链改写对

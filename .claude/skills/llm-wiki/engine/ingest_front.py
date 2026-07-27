@@ -98,11 +98,14 @@ def place_raw_images(vault, stem, raw_type, raw_id) -> int:
     for f in files:
         (dst / f.name).write_bytes(f.read_bytes())
     # 改写 raw/<raw_type>/<raw_id>/index.md 图链（任意前缀 → 裸 images/）
+    # byte-preserving（read_bytes/write_bytes）：只改图链子串，不翻转行尾（Windows
+    # read_text/write_text 会 LF→CRLF 污染，虽被 BL-26 归一 + .gitattributes 兜底，但 helper
+    # 该自身干净，不依赖 BL-26——Task 12 review concern#2）。
     index_md = dst.parent / "index.md"
     if index_md.is_file():
-        md = index_md.read_text(encoding="utf-8")
+        md = index_md.read_bytes().decode("utf-8")
         md = _RAW_IMG_RE.sub(r'![\1](images/\2)', md)
-        index_md.write_text(md, encoding="utf-8")
+        index_md.write_bytes(md.encode("utf-8"))
     return len(files)
 
 
