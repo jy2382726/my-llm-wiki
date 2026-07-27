@@ -34,6 +34,12 @@ Phase IV 技术债批次（2026-07-18）**收口**：精选 4 条债——BL-1�
 
 **BL-24 扩展：raw 图搬运层（2026-07-27，用户反馈触发）已完成**：BL-24 engine 层只落 `.ingest-in/` 图、缺 agent 搬运层致 raw 图断（用户反馈「raw 下图不显示」）；补 `place_raw_images(vault,stem,raw_type,raw_id)` helper（落 `raw/<type>/<id>/images/` + 独立 `_RAW_IMG_RE` 规整图链裸 `images/`）+ `--place-raw-images` CLI + `refs/ingest.md` B2 混合 agent 工作流文档。**关键决策**：raw 布局 B2 混合（有图→`raw/<type>/<id>/{index.md,images/}` 图链裸 images/ 零改写；无图→`raw/<type>/<id>.md` 扁平）——compile/lint 结构无关（已证实）。辽宁奥瑞金 raw flat→B2 实迁验证（11 图含 orphan + 引用同步 + 卡 hash 重算，lint 0/0/0）；helper byte-preserving（不污染行尾）。**BL-28 消解**（agent 编排文档化本扩展完成，backlog BL-28 ✅）。pytest 185→**190 passed** + 5 skipped。
 
+**BL-30 可选测试增强（2026-07-27）已完成**：BL-24/25/26 final review 累积的 4 条 optional 测挂账落地——`_ensure_utf8_stdio` happy-path spy / `--place-raw-images` CLI smoke / byte-preserving CRLF 保持 / `place_raw_images` 端到端；④ 真跑「分布式推理与量化部署.pdf」（MinerU vlm，images_count=27 含 8 orphan 全搬）作真实出口证据。pytest 190→**195 passed** + 5 skipped。
+
+**BL-32 raw↔wiki 引用关系（2026-07-27，用户发现 Obsidian 图谱 raw 漂浮触发）已完成**：三层职责分离——层1 frontmatter `sources` 机器契约（compile/lint 按 path 读，不动）/ 层2 source 卡正文 `## 原文` 段 markdown link（compile `_inject_source_links` 机械注入，Obsidian 可点跳 raw 原文）/ 层3 graph filter `-path:raw/`（隐 raw 节点；filter 不影响 link 可点性）+ source 建卡决策树明文进 AGENTS §1②（独立完整文献→source 卡；碎片→融入）。graph.json 随库分发（`.gitignore` 解除例外）。两库（vault-test+vault）回填。pytest 195→**200 passed** + 5 skipped。详见 [spec](docs/superpowers/specs/2026-07-27-raw-wiki-reference-design.md) + [plan](docs/superpowers/plans/2026-07-27-raw-wiki-reference.md)。
+
+**Skill 文档自闭环解耦（2026-07-27，用户原则）已完成**：Skill/vault 说明文档（AGENTS/SCHEMA/adapters/refs/templates/SKILL）禁引用项目 docs（specs/plans/backlog/LEARNINGS）——内容内联，迁移不断链。删 ~56 处 `spec §x.x` / `附录 C` / `LEARNINGS` 出处标注 + SCHEMA/AGENTS 来源声明改自身权威（不再「spec 上位契约，以 spec 为准」）+ §16/§7 自检矩阵删「spec 来源」列。engine 脚本注释按用户「不改」保留。pytest 200 passed 保持。原则进「开发约定」+ 记 memory。
+
 - engine 已完整实施（产品 repo `.claude/skills/llm-wiki/engine/`）：`compile.py`（plan/commit/sync + archive/restore/rename/recover）+ `lint.py`（**18 rule**）+ `ingest_front.py`（BL-3 归一化前端）+ `protocol/`（SCHEMA + AGENTS + adapters/）。
 - `src/` 仍空（Path A，预留 Path B）；`tests/` 不再空——含 `test_compile.py` / `test_lint.py` / `test_ingest_front.py` / `test_ingest_front_integration.py`（L2）+ `fixtures/` + `conftest.py` + `requirements-dev.txt`。
 - **动手前先读**：[设计 spec](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)（版本号由文档内管理）；做 Phase III 加读 [Phase III backlog](docs/superpowers/specs/2026-07-13-phase-iii-backlog.md) + [开发流程手册](docs/prompts/2026-07-13-phase-iii-development-flow.md)；任何实施前读 [LEARNINGS.md](docs/LEARNINGS.md)（踩坑预警）。
@@ -56,7 +62,8 @@ my-llm-wiki/            # 产品 repo（本仓库）
 
 - **技术栈已锁定（Path A）**：编译器即 Claude Code（读 `.claude/skills/llm-wiki/protocol/AGENTS.md`，无独立工具）；engine 薄脚本用 **Python**（stdlib 优先、**基本零依赖**——compile/lint 零第三方 import；`ingest_front.convert_mineru`/`check_mineru_reachable` 用 `curl_cffi`（精准解析 API 3 步：POST / GET 轮询 / CDN zip + **Step 2 PUT urllib 空 CT 例外**），因本机 Windows OpenSSL vs cdn-mineru CDN TLS 栈级不兼容 + 官方 SDK 用 httpx 同撞墙且不可 hook，无纯 stdlib/requests 解，2026-07-18 用户授权 BL-3 局部用、2026-07-19 扩精准解析全栈；详见 LEARNINGS L20/L23），落点 `.claude/skills/llm-wiki/engine/`（`compile.py` / `lint.py` / `ingest_front.py`）；markitdown 经 subprocess CLI 调（不 import）。`src/` 在 Path A 下**保持空**（预留给 Path B 产品化）。详见 [设计 spec §4.3](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)。
 - **Skill / vault 解耦**：KB 管理能力（engine + 协议）在产品 repo `.claude/skills/llm-wiki/`（单一 Skill，5 动词入口）；vault 是纯内容（raw/wiki/manifest/config），无治理 md。进 vault 子目录操作时，agent 靠已加载的 Skill（非 vault 内 CLAUDE.md）拿上下文。详见 [重构 spec](docs/superpowers/specs/2026-07-18-skill-vault-decouple-design.md)。
-- 协议可移植：vault 的编译器协议真相源是 `vault/AGENTS.md`（agent 无关，跨 Codex / openclaw），见 [设计 spec §9](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)。
+- **Skill 文档自闭环**：Skill/vault 说明文档（AGENTS/SCHEMA/adapters/refs/templates/SKILL）禁引用项目 docs（specs/plans/backlog/LEARNINGS）——内容直接内联，迁移不断链（2026-07-27 原则，详见 memory `skill-vault-self-contained-no-docs-refs`）。engine 脚本注释不强制。
+- 协议可移植：编译器协议真相源是产品 repo `.claude/skills/llm-wiki/protocol/AGENTS.md`（Phase V 起 vault 无 AGENTS.md、纯内容；agent 无关，跨 Codex / openclaw），见 [设计 spec §9](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)。
 
 ## 工作规范（原文引入 · 未翻译）
 
