@@ -59,7 +59,7 @@ def test_mineru_real_pdf_table(tmp_path):
     if not token:
         pytest.skip("缺 MINERU_API_KEY（喊用户填）")
     model = os.environ.get("MINERU_MODEL", "vlm")
-    md, status, err = ingest_front.convert_mineru(pdf, token, model)
+    md, status, err, _images = ingest_front.convert_mineru(pdf, token, model)
     assert status == "ok", f"MinerU 转 PDF 失败: {status} {err}"
     assert "|" in md, "MinerU 输出无表格语法（|）"
     assert len(md.strip()) > 50
@@ -78,6 +78,6 @@ def test_mineru_real_pdf_scan(tmp_path):
     if not token:
         pytest.skip("缺 MINERU_API_KEY（喊用户填）")
     model = os.environ.get("MINERU_MODEL", "vlm")
-    md, status, err = ingest_front.convert_mineru(pdf, token, model)
+    md, status, err, _images = ingest_front.convert_mineru(pdf, token, model)
     assert status in ("ok", "low_text"), f"MinerU 转 scan PDF: {status} {err}"
     assert len(md.strip()) > 20, "扫描 PDF OCR 输出过短"
