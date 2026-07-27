@@ -1,0 +1,2 @@
+# BL-26 行尾卫生：统一 LF（hash 归一已免疫，此文件仅 git diff 卫生）
+* text=auto eol=lf
