@@ -685,3 +685,108 @@ def test_place_raw_images_preserves_line_endings(tmp_path):
     out = index_md.read_bytes()
     assert b"\r\n" not in out                       # 无 CRLF 污染
     assert b"![](images/a.jpg)" in out              # 链改写对
+
+
+# ---------- BL-30：可选测试增强四条（_ensure_utf8_stdio spy / CLI smoke / CRLF 保持 / place 端到端）----------
+
+
+def test_ensure_utf8_stdio_happy_path_calls_reconfigure(monkeypatch):
+    """BL-25 M1 / BL-30 ①：happy-path——reconfigure 可用时确实被调（encoding=utf-8）。
+    现有 3 异常兜底测只验「不崩」；本测钉死「成功时真调了 reconfigure」——函数体若被掏空
+    （改成 pass）异常测照样过，但 UTF-8 修正功能丢了，本测抓此回归。"""
+    import ingest_front
+    calls = []
+
+    class SpyStream:
+        def reconfigure(self, **kw):
+            calls.append(kw)
+
+    monkeypatch.setattr(ingest_front.sys, "stdout", SpyStream())
+    monkeypatch.setattr(ingest_front.sys, "stderr", SpyStream())
+    ingest_front._ensure_utf8_stdio()
+    assert len(calls) == 2  # stdout + stderr 各一次
+    assert all(c == {"encoding": "utf-8", "errors": "replace"} for c in calls)
+
+
+def test_place_raw_images_cli_routes_and_lands(tmp_path):
+    """BL-24 ext M1 / BL-30 ②：--place-raw-images CLI 子命令路由可达——main 解析 argv →
+    调 helper → rc=0 + 图落 raw + 链改写。helper 5 直调测不覆盖 main L361-367 的路由/参数解析。"""
+    import ingest_front
+    v = tmp_path / "vault"
+    stem = "cli-doc"
+    raw_id = "cli-r1"
+    (v / ".ingest-in" / f"{stem}.images").mkdir(parents=True)
+    (v / ".ingest-in" / f"{stem}.images" / "a.jpg").write_bytes(b"JPG")
+    raw_dir = v / "raw" / "doc" / raw_id
+    raw_dir.mkdir(parents=True)
+    (raw_dir / "index.md").write_text(f"# t\n![]({stem}.images/a.jpg)", encoding="utf-8")
+    rc = ingest_front.main(["--place-raw-images", str(v), stem, "doc", raw_id])
+    assert rc == 0
+    assert (raw_dir / "images" / "a.jpg").read_bytes() == b"JPG"
+    assert "![](images/a.jpg)" in (raw_dir / "index.md").read_text(encoding="utf-8")
+
+
+def test_place_raw_images_cli_bad_args_returns_1(capsys):
+    """BL-30 ② 补充：参数数错（len(argv) != 5）→ rc=1 + stderr usage。钉 main 参数解析边界。"""
+    import ingest_front
+    rc = ingest_front.main(["--place-raw-images", "v", "stem", "doc"])  # 4 个（少 raw_id）
+    assert rc == 1
+    assert "用法" in capsys.readouterr().err
+
+
+def test_place_raw_images_preserves_crlf(tmp_path):
+    """BL-24 ext M3 / BL-30 ③：CRLF 行尾 byte-preserving——helper 不归一行尾（CRLF→CRLF）。
+    与 preserves_line_endings（LF→LF）互补，钉死双向契约：堵「主动归一行尾」回归（有人受
+    BL-26 归一思路误导给 helper 加 md.replace(\\r\\n,\\n)——LF 测抓不到，因 LF 输入归一后仍 LF；
+    本测 CRLF 输入被归一成 LF 即报：assert b"\\r\\n" in out 失败）。"""
+    import ingest_front
+    v = tmp_path / "vault"
+    stem = "doc-crlf"
+    (v / ".ingest-in" / f"{stem}.images").mkdir(parents=True)
+    (v / ".ingest-in" / f"{stem}.images" / "a.jpg").write_bytes(b"JPG")
+    raw_dir = v / "raw" / "doc" / stem
+    raw_dir.mkdir(parents=True)
+    index_md = raw_dir / "index.md"
+    index_md.write_bytes(b"# t\r\n![](stem.images/a.jpg)\r\nbody line\r\n")  # CRLF 字节
+    n = ingest_front.place_raw_images(v, stem, "doc", stem)
+    assert n == 1
+    out = index_md.read_bytes()
+    assert b"![](images/a.jpg)" in out               # 链改写对
+    assert b"\r\r\n" not in out                       # 无双重污染
+    assert out.count(b"\r\n") == out.count(b"\n")     # 换行仍全 CRLF（未被翻成裸 LF / 未归一）
+
+
+def test_place_raw_images_end_to_end_main_to_raw(tmp_path, monkeypatch):
+    """BL-24 ext I2 / BL-30 ④：真端到端——main ingest 落 .ingest-in/<stem>.images/ →
+    模拟 agent 拷 .ingest-in/<stem>.md 到 raw/doc/<id>/index.md → main --place-raw-images
+    → raw 落图 + 链改写。唯一跨 main+helper 集成测，钉两段命名契约（.ingest-in stem 索引图源、
+    raw_id 是 raw 目标——两参数解耦，本测显式覆盖）。"""
+    import ingest_front
+    # 段 1：main ingest（mock convert_mineru 返 md + 2 图）
+    md = "# t\n![](images/a.jpg) ![](images/b.jpg)"
+    monkeypatch.setattr(ingest_front, "convert_mineru",
+                        lambda f, t, m: (md, "ok", None, {"a.jpg": b"JA", "b.jpg": b"JB"}))
+    monkeypatch.setattr(ingest_front, "check_mineru_reachable", lambda timeout=5: True)
+    monkeypatch.setattr(ingest_front, "_read_mineru_token", lambda: "tok")
+    pdf = tmp_path / "in.pdf"
+    pdf.write_bytes(b"%PDF-1.4 fake")
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    rc = ingest_front.main([str(pdf), str(vault)])
+    assert rc == 0
+    stem = "in"
+    assert (vault / ".ingest-in" / f"{stem}.images" / "a.jpg").exists()  # main 段已落图
+    # 段 2：模拟 agent byte 拷 .ingest-in/<stem>.md → raw/doc/<id>/index.md（图链 <stem>.images/ 原样带过来）
+    raw_id = "end2end-r1"
+    raw_dir = vault / "raw" / "doc" / raw_id
+    raw_dir.mkdir(parents=True)
+    src_md = vault / ".ingest-in" / f"{stem}.md"
+    (raw_dir / "index.md").write_bytes(src_md.read_bytes())
+    # 段 3：main --place-raw-images 路由调 helper（stem 索引图源、raw_id 落 raw 目标）
+    rc = ingest_front.main(["--place-raw-images", str(vault), stem, "doc", raw_id])
+    assert rc == 0
+    assert (raw_dir / "images" / "a.jpg").read_bytes() == b"JA"
+    assert (raw_dir / "images" / "b.jpg").read_bytes() == b"JB"
+    md_out = (raw_dir / "index.md").read_text(encoding="utf-8")
+    assert "![](images/a.jpg)" in md_out and "![](images/b.jpg)" in md_out
+    assert f"{stem}.images/" not in md_out           # stem 前缀已剥成裸 images/
