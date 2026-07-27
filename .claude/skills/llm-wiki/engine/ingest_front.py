@@ -8,7 +8,7 @@
 未识别 unsupported）→ 产 .ingest-in/<id>.md + _index.json。止步于此；
 type 识别 + 去 chrome + 落 raw/<type>/ 由 agent 编排（语义）。spec v3。
 """
-import sys, os, json, shutil, subprocess, datetime, time
+import sys, os, json, shutil, subprocess, datetime, time, re
 from pathlib import Path
 
 _SKILL_DIR = Path(__file__).resolve().parent.parent  # engine/ 父 = skill 根（.claude/skills/llm-wiki/，对齐 compile _ENGINE_DIR）
@@ -59,7 +59,18 @@ def _unique_stem(ingest_dir: Path, stem: str) -> str:
     return candidate
 
 
-def _entry(file: Path, status: str, converter: str = "", stem: str = None, version: str = "") -> dict:
+# BL-24 D6：图片链接改写正则（据 Task 7 spike 定稿：alt 空、无 title、无 ./、扁平 64-hex.jpg）
+_IMG_LINK_RE = re.compile(r'!\[([^\]]*)\]\(images/([^)\s]+)(?:\s+"[^"]*")?\)')
+
+
+def _rewrite_image_links(md: str, new_dir: str) -> str:
+    """BL-24 D6：md 内 ![](images/xxx) → ![](new_dir/xxx)（仅图片语法，保留 alt + 可选 title）。
+    正则据 Task 7 spike 验证 MinerU full.md 实际格式定稿：alt 全空、无 title、无 ./、扁平。"""
+    return _IMG_LINK_RE.sub(lambda m: f'![{m.group(1)}]({new_dir}/{m.group(2)})', md)
+
+
+def _entry(file: Path, status: str, converter: str = "", stem: str = None,
+           version: str = "", images_count: int = 0) -> dict:
     return {
         "id": stem if stem is not None else file.stem,
         "source_path": str(file).replace("\\", "/"),
@@ -70,6 +81,7 @@ def _entry(file: Path, status: str, converter: str = "", stem: str = None, versi
         "status": status,
         "suggested_type": "",
         "quality_note": "",
+        "images_count": images_count,
     }
 
 
@@ -376,13 +388,21 @@ def main(argv) -> int:
                 e["quality_note"] = "MinerU 不可用（网络不可达或缺 MINERU_API_KEY），整支跳过"
                 entries.append(e); continue
             else:
-                md, status, err = convert_mineru(f, token, model)
+                md, status, err, images = convert_mineru(f, token, model)
                 if status != "ok":
                     e = _entry(f, status, "mineru-online"); e["quality_note"] = err or ""
                     entries.append(e); continue
                 stem = _unique_stem(ingest_dir, f.stem)
+                # BL-24: 图落 .ingest-in/<stem>.images/（D5 扁平 + 对齐飞书 B2）
+                if images:
+                    img_dir = ingest_dir / f"{stem}.images"
+                    img_dir.mkdir(parents=True, exist_ok=True)
+                    for name, data in images.items():
+                        (img_dir / name).write_bytes(data)
+                    md = _rewrite_image_links(md, f"{stem}.images")
                 (ingest_dir / f"{stem}.md").write_text(md, encoding="utf-8")
-                entries.append(_entry(f, "ok", "mineru-online", stem=stem, version=model))
+                entries.append(_entry(f, "ok", "mineru-online", stem=stem,
+                                      version=model, images_count=len(images)))
         else:
             entries.append(_entry(f, "unsupported"))
 

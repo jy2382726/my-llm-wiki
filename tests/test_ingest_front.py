@@ -537,3 +537,35 @@ def test_ensure_utf8_stdio_swallows_oserror(monkeypatch):
     monkeypatch.setattr(ingest_front.sys, "stdout", ClosedStream())
     monkeypatch.setattr(ingest_front.sys, "stderr", ClosedStream())
     ingest_front._ensure_utf8_stdio()
+
+
+# ---------- Task 9: BL-24 main 落盘 + 改链 + _entry.images_count ----------
+
+
+def test_mineru_main_lands_images_and_rewrites_links(tmp_path, monkeypatch):
+    """BL-24: main ok 分支落 <stem>.images/ + md 链接改写 images/→<stem>.images/。"""
+    import ingest_front
+    # mock convert_mineru 返 md + 2 images（同 Task 8 mock，直接 monkeypatch convert_mineru）
+    md = "# t\n![](images/a.jpg)"
+    monkeypatch.setattr(ingest_front, "convert_mineru",
+                        lambda f, t, m: (md, "ok", None, {"a.jpg": b"JPGDATA"}))
+    monkeypatch.setattr(ingest_front, "check_mineru_reachable", lambda timeout=5: True)
+    monkeypatch.setattr(ingest_front, "_read_mineru_token", lambda: "tok")
+    pdf = tmp_path / "in.pdf"; pdf.write_bytes(b"%PDF-1.4 fake")
+    vault = tmp_path / "vault"; vault.mkdir()
+    rc = ingest_front.main([str(pdf), str(vault)])
+    assert rc == 0
+    stem = "in"
+    assert (vault / ".ingest-in" / f"{stem}.images" / "a.jpg").read_bytes() == b"JPGDATA"
+    md_out = (vault / ".ingest-in" / f"{stem}.md").read_text(encoding="utf-8")
+    assert f"{stem}.images/a.jpg" in md_out
+    assert "images/a.jpg" not in md_out.replace(f"{stem}.images/a.jpg", "")  # 原链接已改
+
+
+def test_rewrite_image_links_only_image_syntax():
+    """BL-24 D6: 仅改 ![](images/…) 图片语法，不碰正文 images/ 字面。"""
+    import ingest_front
+    md = '见 ![](images/a.jpg) 与 images/ 目录说明'
+    out = ingest_front._rewrite_image_links(md, "stem.images")
+    assert "stem.images/a.jpg" in out        # 图片语法已改
+    assert "images/ 目录说明" in out           # 正文字面未动
