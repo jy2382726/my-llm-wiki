@@ -1909,3 +1909,19 @@ def test_adapter_version_changes_with_content(tmp_path):
     v2 = compile.compute_adapter_version(str(ad), "web")
     assert v1 != "", "adapter_version 不应为空"
     assert v1 != v2, "web.md 内容变了，adapter_version 应变"
+
+
+def test_compute_file_hash_normalizes_crlf_lf(tmp_path):
+    """BL-26: CRLF 与 LF 同内容 → 同 hash（归一化行尾，免疫 Windows 漂移）。"""
+    lf = tmp_path / "lf.md"
+    lf.write_bytes(b"# title\nbody line\n")
+    crlf = tmp_path / "crlf.md"
+    crlf.write_bytes(b"# title\r\nbody line\r\n")
+    assert compute_file_hash(lf) == compute_file_hash(crlf)
+
+
+def test_compute_file_hash_content_change_detected(tmp_path):
+    """BL-26: 真实内容变化 → hash 变（归一不掩盖真变化）。"""
+    a = tmp_path / "a.md"; a.write_bytes(b"# title\n")
+    b = tmp_path / "b.md"; b.write_bytes(b"# different\n")
+    assert compute_file_hash(a) != compute_file_hash(b)

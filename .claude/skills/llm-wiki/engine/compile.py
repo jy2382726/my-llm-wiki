@@ -605,9 +605,10 @@ _MANIFEST_NAME = ".compile-manifest.json"
 
 
 def compute_file_hash(path) -> str:
-    """文件字节的 sha256（hex），read_bytes() 落盘字节口径（跨平台，L11/L13）。
-    raw 文件 / 卡文件通用——旧名 compute_raw_hash 误导（非 raw 专用，lint 算卡 hash 也复用，BL-15）。"""
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    """文件内容的 sha256（hex）——**归一化行尾后字节**（read_bytes 后 replace CRLF→LF），
+    CRLF/LF 同 hash，免疫 Windows 行尾漂移（BL-26，对齐 protocol_version L637 归一先例）。
+    取代旧「纯落盘字节」口径（L11/L13，superseded by L24）——行尾非逻辑内容，归一后真正反映「内容是否变」。"""
+    return hashlib.sha256(Path(path).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
 def _derive_raw_hashes(root, raw):
