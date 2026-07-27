@@ -3,10 +3,10 @@
 
 依赖：markitdown 走 subprocess（不 import）；MinerU 精准解析 API 4 步主 curl_cffi
 （impersonate=chrome 解 cdn-mineru TLS 指纹；Step 2 PUT 例外用 urllib 空 CT——curl_cffi PUT
-强制 octet-stream 破坏 OSS 空 CT 签名，R1 实测 2026-07-19；2026-07-18 起授权局部放宽零依赖；详见 mineru-spike.md）。
+强制 octet-stream 破坏 OSS 空 CT 签名；2026-07-18 起授权局部放宽零依赖）。
 职责：递归扫描输入 → 按扩展名分流（md 拷 / Office+文本 markitdown / pdf+图片 MinerU /
 未识别 unsupported）→ 产 .ingest-in/<id>.md + _index.json。止步于此；
-type 识别 + 去 chrome + 落 raw/<type>/ 由 agent 编排（语义）。spec v3。
+type 识别 + 去 chrome + 落 raw/<type>/ 由 agent 编排（语义）。
 """
 import sys, os, json, shutil, subprocess, datetime, time, re
 from pathlib import Path
@@ -171,7 +171,7 @@ def _markitdown_version(force_refresh: bool = False) -> str:
 
 
 # ---------- MinerU 在线分支（精准解析 API，全 curl_cffi）----------
-# spec 2026-07-19 §3 + §0.1：本机实测 mineru.net ✅ / cdn-mineru 仅 curl_cffi 通（OpenSSL 被拒）。
+# 本机实测 mineru.net ✅ / cdn-mineru 仅 curl_cffi 通（OpenSSL 被拒）。
 # 精准解析 API（Bearer token，≤200MB/200页，vlm/pipeline 模型）；轻量 API 已退役。
 _MINERU_PRECISION_BASE = "https://mineru.net/api/v4"  # 精准解析 API 域（POST 申请 / PUT 上传 / GET 轮询）
 _MINERU_POLL_INTERVAL = 3   # 轮询间隔（秒）
@@ -201,13 +201,13 @@ def _read_mineru_token() -> str:
 
 
 def _read_mineru_model() -> str:
-    """MINERU_MODEL env（默认 vlm；可选 pipeline）。spec 2026-07-19 D4。"""
+    """MINERU_MODEL env（默认 vlm；可选 pipeline）。"""
     return os.environ.get("MINERU_MODEL", "vlm").strip() or "vlm"
 
 
 def _load_dotenv(dotenv_path=None):
     """读 .env（默认 _SKILL_DIR/.env）注入 os.environ——shell env 优先（不覆盖已设），
-    跳过注释/空行/无等号行，去引号；无文件不崩。dotenv_path 测试注入用。spec 2026-07-19 .env 配置。"""
+    跳过注释/空行/无等号行，去引号；无文件不崩。dotenv_path 测试注入用。"""
     p = Path(dotenv_path) if dotenv_path else _SKILL_DIR / ".env"
     if not p.is_file():
         return
@@ -265,9 +265,9 @@ def convert_mineru(file: Path, token: str = None, model: str = None):
     images/* 全提取）；status != 'ok' 时 images={}。status ∈ {ok, failed, rate_limited, low_text}。
     token/model 为 None 时从 env 读（_read_mineru_token/_read_mineru_model）——
     向后兼容旧 convert_mineru(f) 调用（Task 1 不改 main）。测试显式传避免依赖 env。
-    真相源：spec 2026-07-19 §0.1/§3 + §6 R1 + mineru-spike.md。Step 2 PUT 用 urllib 空 CT
-    （curl_cffi PUT+data 强制 octet-stream 破坏 OSS 空 CT 签名，R1 实测 2026-07-19；spec §6 R1
-    fallback）；Step 1 POST / Step 3 GET 轮询 / Step 4 CDN zip 仍 curl_cffi（PUT 是唯一例外）。"""
+    Step 2 PUT 用 urllib 空 CT（curl_cffi PUT+data 强制 octet-stream 破坏 OSS 空 CT 签名，
+    本机实测 curl_cffi 4 组合全 403）；Step 1 POST / Step 3 GET 轮询 / Step 4 CDN zip 仍
+    curl_cffi（PUT 是唯一例外）。"""
     import io, zipfile
     from curl_cffi import requests as _cffi
     images = {}  # 失败路径默认空，ok 路径在 zip 解析段填充
@@ -289,9 +289,9 @@ def convert_mineru(file: Path, token: str = None, model: str = None):
         batch_id = d1["data"]["batch_id"]
         file_url = d1["data"]["file_urls"][0]
         # Step 2：PUT 上传文件字节到 OSS 签名 URL。curl_cffi（基于 curl）PUT+data 强制发
-        # Content-Type: application/octet-stream 破坏 OSS 签名（签名假设空 CT；R1 实测 2026-07-19：
-        # curl_cffi 4 组合（默认/空CT/无impersonate/双header）全 403，headers={"Content-Type":""} 无法覆盖；urllib 空 CT 200 L19 证通）。
-        # PUT 是 curl_cffi 唯一例外，其余 POST/GET/CDN 仍 curl_cffi（spec §6 R1 fallback）。
+        # Content-Type: application/octet-stream 破坏 OSS 签名（签名假设空 CT；本机实测
+        # curl_cffi 4 组合（默认/空CT/无impersonate/双header）全 403，headers={"Content-Type":""} 无法覆盖；urllib 空 CT PUT 通）。
+        # PUT 是 curl_cffi 唯一例外，其余 POST/GET/CDN 仍 curl_cffi。
         import urllib.request, urllib.error
         with open(file, "rb") as fh: data = fh.read()
         up = urllib.request.Request(file_url, data=data, method="PUT", headers={"Content-type": ""})

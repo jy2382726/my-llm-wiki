@@ -1,13 +1,13 @@
 # adapter: video
 
-> **接口契约 stub（spec §8.1 非目标）**。视频摄入属 §2.2 明确非目标——**仅维护接口契约、不实现**，除非出现视频来源需求**且**用户显式批准（spec §2.3 越界守则）。
+> **接口契约 stub（非目标）**。视频摄入属明确非目标——**仅维护接口契约、不实现**，除非出现视频来源需求**且**用户显式批准（越界守则）。
 >
-> 接缝存在 ≠ 现在就插。本文件仅钉死未来接入时的端口契约，编译器 / lint / 索引 / Obsidian 届时一行不改（hexagonal architecture，spec §1.2）。
+> 接缝存在 ≠ 现在就插。本文件仅钉死未来接入时的端口契约，编译器 / lint / 索引 / Obsidian 届时一行不改（hexagonal architecture）。
 
 ## 输入（未来）
 
 - 视频文件 / URL。
-- 推荐转录：Whisper / funasr ASR（spec §8.1）。
+- 推荐转录：Whisper / funasr ASR。
 
 ## 输出（未来）
 
@@ -42,6 +42,6 @@ sources: [raw/video/<id>.md]
 | tag 数量 | 3–8 个 |
 | frontmatter 必填 | SCHEMA §5 通用 10 字段 + `sources`（source 型） |
 
-## 触发条件（spec §2.2）
+## 触发条件
 
 出现视频来源需求 + 用户显式批准 → 方可充实本契约并实现 adapter。在此之前保持 stub。

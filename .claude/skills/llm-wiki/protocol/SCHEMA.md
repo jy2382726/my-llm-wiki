@@ -2,7 +2,7 @@
 
 > **权威性**：本文档是 my-llm-wiki 知识库的**卡片契约真相源**——字段、模板、规则以本文档为准。被 `AGENTS.md`（编译器协议）、`.claude/skills/llm-wiki/engine/compile.py` / `lint.py`（机械复验）、所有编译产出的卡引用。
 >
-> **来源**：照 spec v1.6 §5（分类系统）+ §6（卡片契约）+ 附录 C 的 C1 / C3 / C4 / C5 / C7 落盘。spec 是上位契约；本文档**不引入新决策**，仅把 spec 的可机器判别约束钉到落盘文件。凡本文档与 spec 冲突，以 spec 为准。
+> **定位**：本文档是卡片契约的落盘真相源——字段、模板、规则的可机器判别约束钉到此文件，供 engine（compile.py / lint.py）机械复验、所有编译产出的卡遵循。
 >
 > **路径约定**：本文档内 `raw/` `wiki/` `.search/` 均相对 vault 根（即 `<vault>/raw/...`）；`.session/` `.staging/` `.cache/` 同（编译期瞬态，gitignored）。engine / protocol / templates 在 Skill（`.claude/skills/llm-wiki/`）。frontmatter `sources:` 同理。
 >
@@ -26,13 +26,13 @@
 13. [config.example 键清单](#13-configexample-键清单)
 14. [updated bump 规则](#14-updated-bump-规则)
 15. [论文 source vs entity（不重复原则）](#15-论文-source-vs-entity不重复原则)
-16. [附录 C 约束自检矩阵](#16-附录-c-约束自检矩阵)
+16. [约束自检矩阵](#16-约束自检矩阵)
 
 ---
 
 ## 1. 三轴分类（type / aliases / tags）
 
-三者不是"三种分类方式"，而是三个**不同维度**——结构 / 身份 / 语境，不在同一维度故不打架（spec §5.1）。
+三者不是"三种分类方式"，而是三个**不同维度**——结构 / 身份 / 语境，不在同一维度故不打架。
 
 | 机制 | 本质 | 取值 | 物理体现 | 解决的问题 |
 |------|------|------|----------|-----------|
@@ -48,7 +48,7 @@
 
 **通用字段**（所有 type 必填）：`id` `type` `title` `aliases` `tags` `status` `confidence` `created` `updated` `hash`。
 
-**8 种 type 锁定**（spec §5.2），每种 1:1 映射 `wiki/` 下的一个物理子目录：
+**8 种 type 锁定**，每种 1:1 映射 `wiki/` 下的一个物理子目录：
 
 | type | 含义 | 落盘目录 | 专属字段 |
 |------|------|----------|----------|
@@ -58,16 +58,16 @@
 | `topic` | 主题枢纽页（某 tag 的物理化身，Dataview 维护） | `wiki/topics/` | `tag-of`（物化的 tag） |
 | `comparison` | 对比分析（X vs Y） | `wiki/comparisons/` | `compares`（被对比的 slug 列表） |
 | `howto` | 操作指南 / 教程 / 最佳实践 | `wiki/howtos/` | — |
-| `decision` | 决策记录 / 权衡（ADR 风格） | `wiki/decisions/` | `decision-status`（`proposed\|accepted\|rejected\|superseded`，见 §7 与附录 C4） |
+| `decision` | 决策记录 / 权衡（ADR 风格） | `wiki/decisions/` | `decision-status`（`proposed\|accepted\|rejected\|superseded`，见 §7） |
 | `query` | FAQ（从反复提问中沉淀） | `wiki/queries/` | `question`（FAQ 问题文本） |
 
-> type 集合**闭合**：新增 type 须用户显式批准（spec §2.3 越界守则）。8 type 之外无其他值。
+> type 集合**闭合**：新增 type 须用户显式批准（越界守则）。8 type 之外无其他值。
 
 ---
 
 ## 2.5 raw type 标准集（raw 路径首段，BL-3）
 
-**raw type**（raw 路径首段 `raw/<type>/`）与 card type（§2，编卡产物）是**两层**——raw type 定来源形态，card type 定知识形态（LEARNINGS L3）。固定 **6 类封闭集**，`doc` 兼任本地办公文档主类 + 通用兜底：
+**raw type**（raw 路径首段 `raw/<type>/`）与 card type（§2，编卡产物）是**两层**——raw type 定来源形态，card type 定知识形态。固定 **6 类封闭集**，`doc` 兼任本地办公文档主类 + 通用兜底：
 
 | raw type | 覆盖 | adapter 桩 |
 |---|---|---|
@@ -88,7 +88,7 @@
 
 ## 3. tags 命名规范
 
-**命名规范（锁定，spec §5.3）**：
+**命名规范（锁定）**：
 
 1. **只允许嵌套命名空间**（`domain/ai/rag`），**禁止裸 tag**（`rag`）——避免大小写 / 同义词爆炸。
 2. tag 由 `lint.py` 巡检**近重复**（`domain/AI` vs `domain/ai`）。
@@ -97,7 +97,7 @@
 
 **种子示例（参考，非预设词表；随用随长）**：`domain/ai` `domain/knowledge-base` `domain/tooling` `status/draft` `status/stable` `status/stale`。
 
-> 预设 domain 词表属 spec §10 实施期决策（首轮 ingest 后定），本文档**不预设**。
+> 预设 domain 词表属实施期决策（首轮 ingest 后定），本文档**不预设**。
 
 **首轮 ingest 实际产生的 domain 词表种子**（T4 · RAG 主题 · 2026-07-13；随用随长，非锁死）：
 
@@ -111,7 +111,7 @@
 
 ## 4. aliases 与 slug 规则
 
-### 4.1 slug 字符集与唯一性（锁定，spec §5.4）
+### 4.1 slug 字符集与唯一性（锁定）
 
 - **字符集**：`[a-z0-9-]`（kebab-case、纯 ASCII）。中文概念用英文 slug，中文名走 `aliases` / `title`。
 - **禁用 Windows 保留名**：`con` `prn` `aux` `nul` `com1`–`com9` `lpt1`–`lpt9` 等。理由：保证跨 agent / 跨平台（Windows 文件系统、Codex / openclaw）可移植。
@@ -119,7 +119,7 @@
 
 ### 4.2 卡片改名机制（slug 变更）
 
-**禁止直接重命名文件**（断所有 `[[old-slug]]` 双链 + 留 manifest 死条目）。两条路径（spec §5.4）：
+**禁止直接重命名文件**（断所有 `[[old-slug]]` 双链 + 留 manifest 死条目）。两条路径：
 
 1. **手工**：新建卡 → 旧卡 `aliases` 加 `old-slug` 兜底 → 删旧卡；或
 2. **脚本**：`compile.py --rename <old> <new>`（迁移 manifest 条目 + 全库替换双链 + 旧 slug 入 `aliases`）。
@@ -140,7 +140,7 @@
 
 ## 5. 卡片 frontmatter 契约（通用模板）
 
-照 spec §6 原样落通用模板（spec §6 SCHEMA 块）：
+通用模板（字段总览见下表）：
 
 ```markdown
 ---
@@ -150,7 +150,7 @@ title: 编译时 RAG
 summary: 用 LLM 当编译器，把原始文档一次性编译成结构化双链知识卡，查询时只读 wiki
 aliases: [Compile-Time RAG, 编译期RAG, ctrag]
 tags: [domain/ai/rag, domain/architecture]
-# sources: [raw/papers/<id>.md]         # 仅 source 类型必填、反向链到 raw（§5.2）；本卡为 concept，不带
+# sources: [raw/papers/<id>.md]         # 仅 source 类型必填、反向链到 raw；本卡为 concept，不带
 status: stable                          # draft|stable|stale（生命周期）
 confidence: high                        # high|medium|low（认知可靠度，与 status 正交）
 created: 2026-07-12
@@ -328,7 +328,7 @@ SORT file.name ASC
 （按主题重要性自选 2–4 张，非全量；嵌入只服务人类视图，Agent 检索读到 `![[slug]]` 字符串不展开）
 ```
 
-> topic 枢纽页**三区结构**（spec §5.5 v1.4）：① 静态成员列表（Agent 可读链接，编译期双写，**全量**）② Dataview 动态表（人类扫全貌，`TABLE title, status, confidence`，`WHERE` 排除自身）③ 核心导读嵌入（`![[slug]]` 整篇嵌入，人类精读；agent 编制时按主题重要性**自选若干、非全量**）。结构完整性由 lint `topic_structure` 规则保障（T10）。
+> topic 枢纽页**三区结构**（v1.4）：① 静态成员列表（Agent 可读链接，编译期双写，**全量**）② Dataview 动态表（人类扫全貌，`TABLE title, status, confidence`，`WHERE` 排除自身）③ 核心导读嵌入（`![[slug]]` 整篇嵌入，人类精读；agent 编制时按主题重要性**自选若干、非全量**）。结构完整性由 lint `topic_structure` 规则保障（T10）。
 
 > **前两区机械重生（F4 · compile.py）**：zone ①静态成员列表 + ②Dataview 表由 `compile.py` 机械重生——① `--commit` 后自动重生全库 topic 卡的前两区（成员按 `tag-of` 反查全库含子 tag，定位句派生成员卡 `summary`）；② `lint.py --refresh-topics` 手动触发（compile 间手改 tag 时刷前两区）。两入口复用同一重生函数（DRY）。zone ③核心导读嵌入由 agent 手编，机械重生**不触碰**；重生只改前两区，③原样保留。重生不 bump `updated`（机械重组非语义编辑，§14）。
 
@@ -386,7 +386,7 @@ hash: <sha256-of-primary-raw>
 - [[web-adapter]]
 ```
 
-### 6.7 decision（专属字段 `decision-status`，附录 C4）
+### 6.7 decision（专属字段 `decision-status`）
 
 ```markdown
 ---
@@ -396,7 +396,7 @@ title: 决策：采用编译时 RAG 而非运行时向量 RAG
 summary: 决策记录：采用编译时 RAG 而非运行时向量 RAG
 aliases: [adr:ctrag]
 tags: [domain/architecture, domain/decision]
-decision-status: accepted                # 枚举：proposed|accepted|rejected|superseded（附录 C4）
+decision-status: accepted                # 枚举：proposed|accepted|rejected|superseded
 status: stable
 confidence: high
 created: 2026-07-12
@@ -416,7 +416,7 @@ hash: <sha256-of-primary-raw>
 - [[compile-time-rag]]
 ```
 
-`decision-status` 枚举（锁定，附录 C4）：`proposed` `accepted` `rejected` `superseded`。
+`decision-status` 枚举（锁定）：`proposed` `accepted` `rejected` `superseded`。
 
 > `decision-status`（决策状态）与 `status`（生命周期）**解耦**——一张 `decision` 卡可 `decision-status: accepted` 且 `status: stale`。
 
@@ -451,7 +451,7 @@ hash: <sha256-of-primary-raw>
 
 ## 7. status / confidence 双轴
 
-**正交，勿合并**（spec §6 + 附录 C3）。
+**正交，勿合并**。
 
 ### 7.1 `status` — 生命周期（时间驱动）
 
@@ -484,14 +484,14 @@ hash: <sha256-of-primary-raw>
 
 > 两轴可组合——如 `stable` + `low` = 定稿但内容存疑。
 
-### 7.3 stale 阈值来源（附录 C3）
+### 7.3 stale 阈值来源
 
 - **默认**：`config.example` 的 `stale_days_default`（默认 **90**）。
 - **覆盖**：`domain_overrides` 映射，键为 tag 通配、值为天数。例：`{domain/ai/*: 30, domain/math/*: 365}`。
 - **选取规则**：卡的 `tags` 命中某 override 用其值；否则 fallback `stale_days_default`。
-- `domain_overrides` 初值属 spec §10 实施期决策（首轮 ingest 后定）。
+- `domain_overrides` 初值属实施期决策（首轮 ingest 后定）。
 
-### 7.4 防塌缩（附录 C3）
+### 7.4 防塌缩
 
 `lint.py` 统计 confidence 分布：
 
@@ -502,7 +502,7 @@ hash: <sha256-of-primary-raw>
 
 ## 8. hash 契约与 manifest 结构
 
-### 8.1 manifest 结构（锁定，spec §6；v1.2 改 card-slug 主键）
+### 8.1 manifest 结构（锁定；v1.2 改 card-slug 主键）
 
 committed 文件：`vault/.compile-manifest.json`（vault 根）。以 **card slug 为主键**（slug 全局唯一，§4.1），**覆盖全库卡**（含手写卡）：
 
@@ -568,7 +568,7 @@ committed 文件：`vault/.compile-manifest.json`（vault 根）。以 **card sl
 
 ## 9. 矛盾标注 conflicts
 
-新 source 与既有卡冲突时，在持有较新 / 对立主张的卡的 frontmatter 写 `conflicts` 字段（spec §6，锁定 B4）。
+新 source 与既有卡冲突时，在持有较新 / 对立主张的卡的 frontmatter 写 `conflicts` 字段（锁定 B4）。
 
 **格式**：
 
@@ -585,18 +585,18 @@ conflicts:
 - `conflicts` 为**可选字段**，无冲突省略。
 - `lint.py` 暴露**未决冲突** + `conflicts` 死链（引用了已删卡）。
 - `conflicts` 可被查询过滤（如排除带 conflicts 的卡）。
-- `conflicts` **双向写** / 自动清除的具体判据属 AGENTS.md 实施细节（spec §10 边界声明）。
+- `conflicts` **双向写** / 自动清除的具体判据属 AGENTS.md 实施细节。
 
 ---
 
 ## 10. 双链与孤儿规则
 
-### 10.1 双链规则（spec §6）
+### 10.1 双链规则
 
 - 用 `[[slug]]`（解析序见 §4.3）。
 - **每张卡 ≥ 2 出链**。
 
-### 10.2 孤儿规则（type-aware，spec §7）
+### 10.2 孤儿规则（type-aware）
 
 **孤儿卡 = 0 入链 = lint 缺陷**，但以下两型**豁免**：
 
@@ -622,7 +622,7 @@ conflicts:
 
 **生成方式**：由 `compile.py` **机械重组**（读全库 frontmatter 的 `slug` / `title` / `status` 字段，**不走 LLM**，省 token）。
 
-**格式规则**（附录 C1）：
+**格式规则**：
 
 1. **按 type 分组**（8 组，对应 §2）。
 2. 每条目 = `slug + title + status + summary`（summary 必填，内联一行；纯文本不用 `[[ ]]`）。
@@ -657,7 +657,7 @@ conflicts:
 
 **性质**：append-only；按 compile session 聚合。
 
-**每条记录字段**（附录 C1）：
+**每条记录字段**：
 
 | 字段 | 说明 |
 |------|------|
@@ -675,9 +675,9 @@ conflicts:
 
 ## 13. config.example 键清单
 
-**文件位置**：`templates/config.example`（在 Skill `.claude/skills/llm-wiki/templates/`，bootstrap 种子）；`<vault>/config` 是 committed partial override（用户从 example 拷贝并填值，残缺键回落 engine DEFAULTS，spec §3/#3）。
+**文件位置**：`templates/config.example`（在 Skill `.claude/skills/llm-wiki/templates/`，bootstrap 种子）；`<vault>/config` 是 committed partial override（用户从 example 拷贝并填值，残缺键回落 engine DEFAULTS）。
 
-**键清单**（附录 C7）：
+**键清单**：
 
 | 键 | 默认值 | 说明 |
 |----|--------|------|
@@ -687,13 +687,13 @@ conflicts:
 | `stale_days_default` | `90` | stale 阈值默认值（见 §7.3） |
 | `domain_overrides` | `{}` | stale 阈值按 tag 通配覆盖（见 §7.3） |
 
-> `compile_batch_limit`（默认 10）= **单次 `--commit` 的 raw 上限**。session 可跨多个 batch（每 batch 后落 checkpoint 支持续编）。**batch = commit 粒度，session = 续编粒度，二者不同**（附录 C7）。
+> `compile_batch_limit`（默认 10）= **单次 `--commit` 的 raw 上限**。session 可跨多个 batch（每 batch 后落 checkpoint 支持续编）。**batch = commit 粒度，session = 续编粒度，二者不同**。
 
 ---
 
 ## 14. updated bump 规则
 
-**bump 条件**（附录 C7）：**正文 / frontmatter 实质变更**才 bump `updated`。`compile.py --commit` 对 `action: updated` 的卡比对旧 wiki 卡与 staging 卡（`_has_substantive_change`），实质变更 → 改写 staging `updated: <today>` 后落盘。
+**bump 条件**：**正文 / frontmatter 实质变更**才 bump `updated`。`compile.py --commit` 对 `action: updated` 的卡比对旧 wiki 卡与 staging 卡（`_has_substantive_change`），实质变更 → 改写 staging `updated: <today>` 后落盘。
 
 **不 bump**：
 
@@ -707,7 +707,7 @@ conflicts:
 
 ## 15. 论文 source vs entity（不重复原则）
 
-**附录 C5（锁定）**：一篇论文按其主要角色分两张卡，**摘要唯一放 `source` 卡**。
+**（锁定）**：一篇论文按其主要角色分两张卡，**摘要唯一放 `source` 卡**。
 
 | 角色 | 卡型 | 内容 |
 |------|------|------|
@@ -732,26 +732,26 @@ venue: "..."
 
 ---
 
-## 16. 附录 C 约束自检矩阵
+## 16. 约束自检矩阵
 
-> Gate T1（G-SCHEMA）要求 C1 / C3 / C4 / C5 / C7 约束在本文档中均有**可机器判别落点**（字段名 / 枚举 / 格式定义齐全）。逐条对照如下。
+> C1 / C3 / C4 / C5 / C7 约束在本文档中均有**可机器判别落点**（字段名 / 枚举 / 格式定义齐全）。逐条对照如下。
 
-| 约束 | spec 来源 | SCHEMA.md 落点（section / 字段） | 机器判别要素 |
-|------|-----------|----------------------------------|--------------|
-| **C1-a** INDEX.md 格式 | 附录 C1 | §11 | 按 type 分组；条目 = `slug+title+status+summary`（summary 必填、纯文本不用 `[[ ]]`）；`<!-- human-notes:start -->…<!-- human-notes:end -->` 标记对 |
-| **C1-b** log.md 格式 | 附录 C1 | §12 | append-only；字段集 `{date, sid, raw_path, sha256, card_ids[], tokens, model}`；>1000 行轮转为 `log-YYYY-MM.md` |
-| **C1-c** SCHEMA.md = §5+§6 落盘 + 每型完整模板 | 附录 C1 | §1–§10（全文）+ §6（8 型完整模板） | — |
-| **C3-a** status 语义 + 状态机 | 附录 C3 | §7.1 | 枚举 `draft\|stable\|stale`；转换表 |
-| **C3-b** stale 阈值来源 | 附录 C3 | §7.3 | `stale_days_default=90`；`domain_overrides` 映射；命中规则 |
-| **C3-c** confidence 语义 + 判据 | 附录 C3 | §7.2 | 枚举 `high\|medium\|low`；证据→等级判据表 |
-| **C3-d** 防塌缩 | 附录 C3 | §7.4 | 分母 = `status=stable`；阈值 >80% high 警告 |
-| **C4** decision-status | 附录 C4 | §2（字段行）+ §6.7（模板）+ §7（解耦声明） | 枚举 `proposed\|accepted\|rejected\|superseded`；与 `status` 解耦 |
-| **C5** 论文 source vs entity 不重复 | 附录 C5 | §15 | entity 卡不复制摘要；`primary-source: [[<source-slug>]]` 单向反链；两卡可并存 |
-| **C7-a** config.example 键 | 附录 C7 | §13 | `model` / `api_endpoint` / `compile_batch_limit=10` / `stale_days_default=90` / `domain_overrides={}` |
-| **C7-b** updated bump 规则 | 附录 C7 | §14 | 正文/frontmatter 实质变更才 bump；`## 相关`追加 / lint 自动修不 bump |
+| 约束 | SCHEMA.md 落点（section / 字段） | 机器判别要素 |
+|------|----------------------------------|--------------|
+| **C1-a** INDEX.md 格式 | §11 | 按 type 分组；条目 = `slug+title+status+summary`（summary 必填、纯文本不用 `[[ ]]`）；`<!-- human-notes:start -->…<!-- human-notes:end -->` 标记对 |
+| **C1-b** log.md 格式 | §12 | append-only；字段集 `{date, sid, raw_path, sha256, card_ids[], tokens, model}`；>1000 行轮转为 `log-YYYY-MM.md` |
+| **C1-c** 完整模板落盘 | §1–§10（全文）+ §6（8 型完整模板） | — |
+| **C3-a** status 语义 + 状态机 | §7.1 | 枚举 `draft\|stable\|stale`；转换表 |
+| **C3-b** stale 阈值来源 | §7.3 | `stale_days_default=90`；`domain_overrides` 映射；命中规则 |
+| **C3-c** confidence 语义 + 判据 | §7.2 | 枚举 `high\|medium\|low`；证据→等级判据表 |
+| **C3-d** 防塌缩 | §7.4 | 分母 = `status=stable`；阈值 >80% high 警告 |
+| **C4** decision-status | §2（字段行）+ §6.7（模板）+ §7（解耦声明） | 枚举 `proposed\|accepted\|rejected\|superseded`；与 `status` 解耦 |
+| **C5** 论文 source vs entity 不重复 | §15 | entity 卡不复制摘要；`primary-source: [[<source-slug>]]` 单向反链；两卡可并存 |
+| **C7-a** config.example 键 | §13 | `model` / `api_endpoint` / `compile_batch_limit=10` / `stale_days_default=90` / `domain_overrides={}` |
+| **C7-b** updated bump 规则 | §14 | 正文/frontmatter 实质变更才 bump；`## 相关`追加 / lint 自动修不 bump |
 
-> 本矩阵不含 C2（选卡启发式 / 编译原子性 → AGENTS.md）、C6（Tier 触发 → `lint.py`）、C8（Dataview 前置 → README）——这些不在 SCHEMA.md 落点范围（spec §10 step 分工）。
+> 本矩阵不含 C2（选卡启发式 / 编译原子性 → AGENTS.md）、C6（Tier 触发 → `lint.py`）、C8（Dataview 前置 → README）——这些不在 SCHEMA.md 落点范围。
 
 ---
 
-*文档结束。本文件是 spec v1.6 §5 / §6 / 附录 C 的落盘真相源；规则变更先改 spec，再同步本文件。*
+*文档结束。本文件是卡片契约真相源；规则变更直接改本文件（并同步 engine 实现）。*

@@ -1,6 +1,6 @@
 # adapter: doc
 
-> **契约桩（BL-3）**。描述本地办公文档（Word/Excel/PPT/PDF 报告/本地笔记）+ 通用兜底 → `raw/doc/<id>.md` 的转换契约。ingest_front 归一化（Office→markitdown、PDF/图片→MinerU）产出中间 md；agent 按本契约去 chrome + 提元数据后落 raw。spec §1.1.1 / §1.2。
+> **契约桩（BL-3）**。描述本地办公文档（Word/Excel/PPT/PDF 报告/本地笔记）+ 通用兜底 → `raw/doc/<id>.md` 的转换契约。ingest_front 归一化（Office→markitdown、PDF/图片→MinerU）产出中间 md；agent 按本契约去 chrome + 提元数据后落 raw。
 >
 > `doc` 兼两职：本地办公文档主类 + agent 分不清 type 时的通用兜底（SCHEMA §2.5）。
 

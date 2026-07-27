@@ -343,7 +343,7 @@ _FM_SCALAR_QUOTE_PREFIXES = ("[", "{", "-", '"', "'")
 
 def _inject_source_links(card_path, sources, title) -> bool:
     """BL-32：source 卡正文末尾机械注入 `## 原文` 段（markdown link 指向 raw，Obsidian 可点
-    追溯）。完全由 frontmatter `sources` 派生——agent 不手写（spec 2026-07-27 §3.1/§7.1）。
+    追溯）。完全由 frontmatter `sources` 派生——agent 不手写。
 
     幂等：正文已有 `## 原文` 标题行 → 跳过。byte-preserving：read_bytes/write_bytes +
     检测原行尾、section 跟随（不翻转；对齐 BL-26 口径）。路径转换：sources 存 vault 根

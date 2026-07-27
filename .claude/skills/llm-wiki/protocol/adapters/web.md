@@ -1,13 +1,13 @@
 # adapter: web
 
-> **契约桩（T3 骨架）**。描述网页来源 → `raw/web/<id>.md` 的转换契约。由 the agent 按本契约执行（Claude Code 原生 WebFetch / 手工剪藏），Python 仅做确定性后处理（markdown 清洗 / frontmatter 注入）。spec §4.3。
+> **契约桩（T3 骨架）**。描述网页来源 → `raw/web/<id>.md` 的转换契约。由 the agent 按本契约执行（Claude Code 原生 WebFetch / 手工剪藏），Python 仅做确定性后处理（markdown 清洗 / frontmatter 注入）。
 >
-> 本文件钉死**产出结构契约**（复现性约束，spec §4.3），把跨 agent 的 LLM 输出方差框在结构层。抓取 / 清洗细节属 T4 充实范围（首篇 web ingest 时按实际补）。
+> 本文件钉死**产出结构契约**（复现性约束），把跨 agent 的 LLM 输出方差框在结构层。抓取 / 清洗细节属 T4 充实范围（首篇 web ingest 时按实际补）。
 
 ## 输入
 
 - 网页 URL 或本地剪存的 HTML / Markdown。
-- **能力边界（spec §4.3）**：不自动抓 JS 渲染页——靠手工剪藏入库 + 后处理清洗。自动抓任意网页属非目标。
+- **能力边界**：不自动抓 JS 渲染页——靠手工剪藏入库 + 后处理清洗。自动抓任意网页属非目标。
 
 ## 转换流程
 
@@ -49,7 +49,7 @@ hash: <sha256-of-primary-raw>
 - [[...]]
 ~~~
 
-## 占位默认（复现性约束 · spec §4.3）
+## 占位默认（复现性约束）
 
 | 项 | 默认规则 |
 |----|----------|

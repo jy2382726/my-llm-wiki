@@ -5,7 +5,7 @@ description: 运维 my-llm-wiki 知识库 vault——bootstrap/ingest/lint/curat
 
 # llm-wiki Skill
 
-运维 my-llm-wiki 知识库（vault）。5 个动词 × 显式 `<vault>` 路径。**cwd 始终 = 产品 repo 根，绝不 cd 进 vault**（LEARNINGS L10）。
+运维 my-llm-wiki 知识库（vault）。5 个动词 × 显式 `<vault>` 路径。**cwd 始终 = 产品 repo 根，绝不 cd 进 vault**（cd 进 vault 会让 engine 的 cwd 相对路径 + `git -C vault` 失效）。
 
 ## 何时用
 

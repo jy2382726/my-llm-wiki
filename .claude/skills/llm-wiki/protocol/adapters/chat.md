@@ -1,8 +1,8 @@
 # adapter: chat
 
-> **契约桩（T3 骨架）**。描述对话日志（ChatGPT / Claude 导出 JSONL / Markdown 对话）→ `raw/chat/<id>.md` 的转换契约。由 the agent 按本契约执行，Python 仅做确定性后处理。spec §4.3。
+> **契约桩（T3 骨架）**。描述对话日志（ChatGPT / Claude 导出 JSONL / Markdown 对话）→ `raw/chat/<id>.md` 的转换契约。由 the agent 按本契约执行，Python 仅做确定性后处理。
 >
-> 本文件钉死**产出结构契约**（复现性约束，spec §4.3）。对话清洗 / Q&A 抽取细节属 T4 充实范围。
+> 本文件钉死**产出结构契约**（复现性约束）。对话清洗 / Q&A 抽取细节属 T4 充实范围。
 
 ## 输入
 
@@ -28,7 +28,7 @@ wiki/concepts/<id>.md     # 次选：concept 型（概念澄清）
 | 内容性质 | type | 专属字段 |
 |----------|------|----------|
 | 反复提问沉淀的 FAQ | `query` | `question`（FAQ 问题文本，SCHEMA §6.8） |
-| 对话中达成的决策 / 权衡 | `decision` | `decision-status`（SCHEMA §6.7 + 附录 C4） |
+| 对话中达成的决策 / 权衡 | `decision` | `decision-status`（SCHEMA §6.7） |
 | 概念澄清 / 解释 | `concept` | 无（SCHEMA §6.1） |
 
 > 由 the agent 按内容性质选；一篇 raw 默认产 1 主卡。
@@ -58,7 +58,7 @@ hash: <sha256-of-primary-raw>
 - [[...]]
 ~~~
 
-## 占位默认（复现性约束 · spec §4.3）
+## 占位默认（复现性约束）
 
 | 项 | 默认规则 |
 |----|----------|

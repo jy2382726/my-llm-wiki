@@ -1,8 +1,8 @@
 # adapter: paper
 
-> **契约桩（T3 骨架）**。描述论文（PDF / arXiv / HTML 全文）→ `raw/paper/<id>.md` 的转换契约。由 the agent 按本契约执行（Claude Code 原生可读 PDF），Python 仅做确定性后处理。spec §4.3。
+> **契约桩（T3 骨架）**。描述论文（PDF / arXiv / HTML 全文）→ `raw/paper/<id>.md` 的转换契约。由 the agent 按本契约执行（Claude Code 原生可读 PDF），Python 仅做确定性后处理。
 >
-> 本文件钉死**产出结构契约**（复现性约束，spec §4.3）。PDF 解析 / 元数据抽取细节属 T4 充实范围。
+> 本文件钉死**产出结构契约**（复现性约束）。PDF 解析 / 元数据抽取细节属 T4 充实范围。
 
 ## 输入
 
@@ -22,7 +22,7 @@ wiki/sources/<id>.md      # 主产物：source 型卡（摘要唯一放此）
 wiki/entities/<id>.md     # 可选：entity(paper) 卡（被多卡引用为实体时，§15）
 ```
 
-## 论文 source vs entity 不重复原则（SCHEMA §15 / 附录 C5）
+## 论文 source vs entity 不重复原则（SCHEMA §15）
 
 一篇论文按主要角色分两张卡，**摘要唯一放 `source` 卡**：
 
@@ -87,7 +87,7 @@ hash: ""
 ---
 ~~~
 
-## 占位默认（复现性约束 · spec §4.3）
+## 占位默认（复现性约束）
 
 | 项 | 默认规则 |
 |----|----------|
