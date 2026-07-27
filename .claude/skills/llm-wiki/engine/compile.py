@@ -567,7 +567,7 @@ def _regen_topics_two_zones(vault_root):
             continue
         new_text = _replace_body_preserving_fm(text, new_body)
         card.write_text(new_text, encoding="utf-8")
-        changed[slug] = hashlib.sha256(card.read_bytes()).hexdigest()
+        changed[slug] = compute_file_hash(card)
     return changed
 
 
@@ -626,7 +626,7 @@ def compute_adapter_version(adapters_dir, type) -> str:
     ap = Path(adapters_dir) / f"{type}.md"
     if not ap.exists():
         return ""
-    return hashlib.sha256(ap.read_bytes()).hexdigest()
+    return compute_file_hash(ap)
 
 
 def compute_protocol_version() -> str:
@@ -736,7 +736,7 @@ def sync_manifest(vault_root) -> list[str]:
             "type": fm.get("type", ""),
             "origin": "manual",
             "raw_hashes": {},
-            "content_hash": hashlib.sha256(card_path.read_bytes()).hexdigest(),
+            "content_hash": compute_file_hash(card_path),
             "adapter_version": "",
             "protocol_version": compute_protocol_version(),
             "last_session": "",
@@ -1041,7 +1041,7 @@ def commit_session(sid, vault_root) -> dict:
         if not staging_path.exists():
             suspect.append(slug)
             continue
-        disk_hash = hashlib.sha256(staging_path.read_bytes()).hexdigest()
+        disk_hash = compute_file_hash(staging_path)
         if disk_hash != new_hash:
             suspect.append(slug)
             continue
@@ -1065,7 +1065,7 @@ def commit_session(sid, vault_root) -> dict:
                 new_text = staging_path.read_text(encoding="utf-8")
                 if _has_substantive_change(old_text, new_text):
                     _bump_updated_inplace(staging_path)
-                    final_hash = hashlib.sha256(staging_path.read_bytes()).hexdigest()
+                    final_hash = compute_file_hash(staging_path)
 
         # bump 后 updated 值（final_hash != disk_hash 当作 bump 发生 → today；否则原 fm updated）
         updated_val = (datetime.date.today().isoformat()
@@ -1347,7 +1347,7 @@ def rename_card(vault_root, old, new) -> dict:
     old_path.unlink()
 
     # ⑤ manifest 迁移 + regen INDEX + _write_manifest 最后写
-    new_hash = hashlib.sha256(new_path.read_bytes()).hexdigest()
+    new_hash = compute_file_hash(new_path)
     manifest[new] = dict(entry)
     manifest[new]["content_hash"] = new_hash
     del manifest[old]
@@ -1499,7 +1499,7 @@ def recover(vault_root) -> dict:
         card_path = root / "wiki" / dir_name / f"{slug}.md" if dir_name else None
         actual_hash = None
         if card_path and card_path.exists():
-            actual_hash = hashlib.sha256(card_path.read_bytes()).hexdigest()
+            actual_hash = compute_file_hash(card_path)
 
         staging_path = staging_dir / f"{slug}.md"
         staging_exists = staging_path.exists()

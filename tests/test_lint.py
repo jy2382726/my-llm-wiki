@@ -297,7 +297,6 @@ def test_topic_structure_compliant_not_reported(tmp_path):
 # ============================================================================
 # Phase III · M2 · F4 — lint --refresh-topics 手动入口（调 compile 共享函数）
 # ============================================================================
-import hashlib as _hl2
 
 
 def _topic_card_fm(slug="t1", tag_of="domain/x"):
@@ -340,7 +339,7 @@ def test_refresh_topics_syncs_manifest(tmp_path, monkeypatch):
     lint.main(["--refresh-topics", str(v)])
     import json as _json
     m = _json.loads((v / ".compile-manifest.json").read_text(encoding="utf-8"))
-    new_disk_hash = _hl2.sha256((v/"wiki"/"topics"/"t1.md").read_bytes()).hexdigest()
+    new_disk_hash = compute_file_hash(v/"wiki"/"topics"/"t1.md")
     assert m["t1"]["content_hash"] == new_disk_hash
     assert m["t1"]["content_hash"] != "oldhash"
 
@@ -630,3 +629,28 @@ def test_run_lint_aggregates_raw_type_unknown(tmp_path):
     findings = lint.run_lint(v)
     rules = [f["rule"] for f in findings]
     assert "raw_type_unknown" in rules
+
+
+# ============================================================================
+# 技术债 BL-26 — manifest content_hash 归一（CRLF/LF 漂移不误报 stale）
+# ============================================================================
+# Task 1 已让 compute_file_hash 归一化行尾；此测是 end-state 回归守卫：manifest 记归一
+# hash（写入点 = commit/recover/sync/refresh-topics/rename），磁盘 CRLF↔LF 纯漂移不报 stale。
+# 注：Task 1 后此测直接 PASS（它测的是 compute_file_hash 归一，而非写入点是否调它）；
+# Task 2 真正的 RED 在 test_compile.py 全量（写入点改 compute_file_hash 后 expected hash 失配）。
+# ============================================================================
+
+def test_stale_not_triggered_by_pure_crlf_lf_drift(tmp_path):
+    """BL-26：manifest 记归一 hash，磁盘 CRLF↔LF 漂移不报 manifest_hash_stale。"""
+    root = tmp_path
+    (root / "wiki").mkdir()
+    card = root / "wiki" / "c.md"
+    card.write_bytes(b"# c\nbody\n")  # LF
+    man = {"c": {"type": "source", "content_hash": compute_file_hash(card),
+                 "adapter_version": "", "raw_hashes": {}, "confidence": "medium",
+                 "tags": [], "origin": "manual", "last_session": "", "updated": ""}}
+    (root / ".compile-manifest.json").write_text(json.dumps(man), encoding="utf-8")
+    # 磁盘 LF → CRLF（纯行尾漂移，内容不变）
+    card.write_bytes(card.read_bytes().replace(b"\n", b"\r\n"))
+    findings = run_lint(root)
+    assert not any(f["rule"] == "manifest_hash_stale" for f in findings)

@@ -26,12 +26,12 @@ from compile import (
 
 
 import datetime as _dt
-import hashlib as _hl
 
 
 def _staging_hash(root, slug):
-    """算 <vault>/.staging/<slug>.md 的真实 sha256（重算校验测试用）。"""
-    return _hl.sha256((root / ".staging" / f"{slug}.md").read_bytes()).hexdigest()
+    """算 <vault>/.staging/<slug>.md 的真实 sha256（重算校验测试用）。
+    BL-26：归一化行尾（与 compile 写入点 compute_file_hash 同口径）。"""
+    return compute_file_hash(root / ".staging" / f"{slug}.md")
 
 
 def test_parse_card_round_trip(tmp_path):
@@ -1091,7 +1091,7 @@ def test_regen_topics_two_zones_writes_and_returns_hashes(tmp_path):
     assert "- [[mem1]] — M1 摘要" in new_text
     assert "[[stale]]" not in new_text
     assert "![[mem1]]" in new_text
-    assert changed["t1"] == _hl.sha256((v / "wiki" / "topics" / "t1.md").read_bytes()).hexdigest()
+    assert changed["t1"] == compute_file_hash(v / "wiki" / "topics" / "t1.md")
 
 
 def test_regen_topics_two_zones_idempotent(tmp_path):
@@ -1159,10 +1159,10 @@ def test_commit_regens_topic_after_member_committed(tmp_path):
     _write_card(v, "topics", "t1", topic_fm, topic_body)
     _write_manifest(v, {
         "old-mem": {"type": "concept", "origin": "manual", "raw_hashes": {},
-                    "content_hash": _hl.sha256((v/"wiki"/"concepts"/"old-mem.md").read_bytes()).hexdigest(),
+                    "content_hash": compute_file_hash(v/"wiki"/"concepts"/"old-mem.md"),
                     "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
         "t1": {"type": "topic", "origin": "manual", "raw_hashes": {},
-               "content_hash": _hl.sha256((v/"wiki"/"topics"/"t1.md").read_bytes()).hexdigest(),
+               "content_hash": compute_file_hash(v/"wiki"/"topics"/"t1.md"),
                "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
     })
     new_fm = ('id: member-a\ntype: concept\ntitle: Member A\nsummary: 新成员摘要\n'
@@ -1178,7 +1178,7 @@ def test_commit_regens_topic_after_member_committed(tmp_path):
     assert "stale text" not in topic_after
     assert "![[old-mem]]" in topic_after
     m = load_manifest(vault_root=str(v))
-    new_t1_hash = _hl.sha256((v/"wiki"/"topics"/"t1.md").read_bytes()).hexdigest()
+    new_t1_hash = compute_file_hash(v/"wiki"/"topics"/"t1.md")
     assert m["t1"]["content_hash"] == new_t1_hash
     assert m["t1"]["updated"] == "2026-07-13"      # 不 bump
 
@@ -1204,7 +1204,7 @@ def test_commit_topic_member_change_reflected(tmp_path):
     _write_card(v, "topics", "t1", topic_fm, topic_body)
     _write_manifest(v, {
         "t1": {"type": "topic", "origin": "manual", "raw_hashes": {},
-               "content_hash": _hl.sha256((v/"wiki"/"topics"/"t1.md").read_bytes()).hexdigest(),
+               "content_hash": compute_file_hash(v/"wiki"/"topics"/"t1.md"),
                "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
     })
     new_fm = ('id: switcher\ntype: concept\ntitle: Switcher\nsummary: 切换者\n'
@@ -1367,7 +1367,7 @@ def test_rename_migrates_manifest_and_replaces_links(tmp_path):
                 "# R\n引用 [[old-slug]]\n")
     _write_manifest(v, {
         "old-slug": {"type": "concept", "origin": "manual", "raw_hashes": {},
-                     "content_hash": _hl.sha256((v/"wiki"/"concepts"/"old-slug.md").read_bytes()).hexdigest(),
+                     "content_hash": compute_file_hash(v/"wiki"/"concepts"/"old-slug.md"),
                      "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
         "referrer": {"type": "concept", "origin": "manual", "raw_hashes": {},
                      "content_hash": "x", "adapter_version": "",
@@ -1465,7 +1465,7 @@ def test_recover_window_a_staging_residue_journal_nonempty(tmp_path):
     # wiki 有一张卡（baseline hash）
     _write_card(v, "concepts", "foo",
                 'id: foo\ntype: concept\nupdated: 2026-07-13\nhash: ""', "# foo\n")
-    foo_disk_hash = _hl.sha256((v/"wiki"/"concepts"/"foo.md").read_bytes()).hexdigest()
+    foo_disk_hash = compute_file_hash(v/"wiki"/"concepts"/"foo.md")
     _write_manifest(v, {
         "foo": {"type": "concept", "origin": "manual", "raw_hashes": {},
                 "content_hash": foo_disk_hash, "adapter_version": "",
@@ -1478,7 +1478,7 @@ def test_recover_window_a_staging_residue_journal_nonempty(tmp_path):
                    action="updated")
     result = recover(str(v))
     # wiki 卡未变（baseline）
-    assert _hl.sha256((v/"wiki"/"concepts"/"foo.md").read_bytes()).hexdigest() == foo_disk_hash
+    assert compute_file_hash(v/"wiki"/"concepts"/"foo.md") == foo_disk_hash
     # staging 删除
     assert not (v / ".staging" / "foo.md").exists()
     # journal 清空
@@ -1494,7 +1494,7 @@ def test_recover_window_b_partial_replace_manifest_converges(tmp_path):
     # wiki 卡 = new hash（已被 os.replace 覆盖）
     new_fm = 'id: foo\ntype: concept\ntitle: New\nupdated: 2026-07-13\nhash: ""'
     _write_card(v, "concepts", "foo", new_fm, "# foo new\n")
-    new_disk_hash = _hl.sha256((v/"wiki"/"concepts"/"foo.md").read_bytes()).hexdigest()
+    new_disk_hash = compute_file_hash(v/"wiki"/"concepts"/"foo.md")
     # manifest 仍记旧 hash（baseline）
     _write_manifest(v, {
         "foo": {"type": "concept", "origin": "manual", "raw_hashes": {},
@@ -1517,7 +1517,7 @@ def test_recover_window_c_manifest_already_converged(tmp_path):
     v = tmp_path / "vault"; _setup_minimal_vault(v)
     _write_card(v, "concepts", "foo",
                 'id: foo\ntype: concept\nupdated: 2026-07-13\nhash: ""', "# foo\n")
-    disk_hash = _hl.sha256((v/"wiki"/"concepts"/"foo.md").read_bytes()).hexdigest()
+    disk_hash = compute_file_hash(v/"wiki"/"concepts"/"foo.md")
     _write_manifest(v, {
         "foo": {"type": "concept", "origin": "manual", "raw_hashes": {},
                 "content_hash": disk_hash, "adapter_version": "",
@@ -1556,7 +1556,7 @@ def test_recover_idempotent(tmp_path):
     v = tmp_path / "vault"; _setup_minimal_vault(v)
     _write_card(v, "concepts", "foo",
                 'id: foo\ntype: concept\nupdated: 2026-07-13\nhash: ""', "# foo\n")
-    disk_hash = _hl.sha256((v/"wiki"/"concepts"/"foo.md").read_bytes()).hexdigest()
+    disk_hash = compute_file_hash(v/"wiki"/"concepts"/"foo.md")
     _write_manifest(v, {
         "foo": {"type": "concept", "origin": "manual", "raw_hashes": {},
                 "content_hash": "old", "adapter_version": "",
@@ -1602,7 +1602,7 @@ def test_recover_updated_rescue_from_staging(tmp_path):
     result = recover(str(v))
     # 救数据：staging 落盘到 wiki
     assert (v / "wiki" / "concepts" / "foo.md").exists()
-    assert _hl.sha256((v/"wiki"/"concepts"/"foo.md").read_bytes()).hexdigest() == staging_h
+    assert compute_file_hash(v/"wiki"/"concepts"/"foo.md") == staging_h
     m = load_manifest(vault_root=str(v))
     assert m["foo"]["content_hash"] == staging_h   # manifest 收敛到 new（=磁盘）
     assert not (v / ".staging" / "foo.md").exists()
@@ -1645,7 +1645,7 @@ def test_rename_replaces_links_and_skips_old(tmp_path):
     # manifest 注册 old
     (v / ".compile-manifest.json").write_text(
         json.dumps({"old": {"type": "concept", "content_hash":
-            _hl.sha256(old.read_bytes()).hexdigest()}}), encoding="utf-8")
+            compute_file_hash(old)}}), encoding="utf-8")
 
     result = compile.rename_card(str(v), "old", "new")
 
