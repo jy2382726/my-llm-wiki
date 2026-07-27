@@ -375,7 +375,7 @@ def _check_manifest_dangling(cards, manifest, findings):
 
 def _check_manifest_hash_stale(cards, manifest, findings):
     """manifest_hash_stale：卡在 wiki/ + manifest 有 dict 条目 + content_hash 存在
-    且 ≠ 磁盘卡字节 hash（read_bytes，跨平台口径 L11/L13）。severity=warning（BL-1）。
+    且 ≠ 磁盘卡字节 hash（归一化行尾后字节，compute_file_hash 口径，L24）。severity=warning（BL-1）。
     archived 卡不在 cards（_iter_wiki_cards 扫 wiki/），自然豁免（与 dangling 一致）；
     manual 卡（raw_hashes={}）也查——content_hash 须与磁盘一致。"""
     for c in cards:
@@ -388,7 +388,7 @@ def _check_manifest_hash_stale(cards, manifest, findings):
         if compute_file_hash(c["path"]) != man_hash:
             findings.append({"rule": "manifest_hash_stale", "slug": c["slug"],
                              "severity": "warning",
-                             "msg": "manifest content_hash ≠ 磁盘卡字节（被改未 commit / CRLF 漂移）"})
+                             "msg": "manifest content_hash ≠ 磁盘卡字节（被改未 commit）"})
 
 
 def _check_raw_lost(manifest, vault_root, findings):

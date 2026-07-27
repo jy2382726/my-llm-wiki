@@ -1727,7 +1727,7 @@ def test_compute_protocol_version_deterministic():
 
 def test_compute_protocol_version_normalizes_crlf(tmp_path, monkeypatch):
     """protocol_version 行尾归一（CRLF wt == LF wt），跨平台不受 git autocrlf 漂移影响。
-    区别于 content_hash（保落盘字节）：protocol_version 是协议内容指纹，行尾非逻辑。"""
+    protocol_version 是协议内容指纹，行尾归一；BL-26 后 content_hash 也归一，两者口径一致。"""
     import compile
     proto = tmp_path / "protocol"
     proto.mkdir()
