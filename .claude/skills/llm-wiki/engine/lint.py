@@ -477,8 +477,9 @@ def _check_tier1_index(root, findings):
 
 def _check_protocol_stale(cards, manifest, findings):
     """protocol_stale：卡在 wiki/ + manifest 有 dict 条目 + protocol_version ≠ 当前。
-    severity=warning。落后卡 = 候选重编清单（§9.4）。条目无 protocol_version（异常 / 未迁移）
-    亦报（msg 区分）。"""
+    severity=warning。落后卡 = 候选重编清单（§9.4）。条目无 protocol_version（异常 / 老格式）
+    亦报（msg 区分，两分支均指向候选重编——不提供一键 migrate：协议变更性质不同，盲刷
+    protocol_version 会掩盖该重编的卡，见 BL-31）。"""
     current = compute_protocol_version()
     for c in cards:
         entry = manifest.get(c["slug"])
@@ -486,7 +487,7 @@ def _check_protocol_stale(cards, manifest, findings):
             continue
         pv = entry.get("protocol_version")
         if pv != current:
-            msg = ("无 protocol_version（未迁移？跑 --migrate-protocol-version）"
+            msg = ("无 protocol_version（老格式？候选重编：compile --commit 补字段）"
                    if not pv else
                    "protocol_version 落后于当前协议（候选重编）")
             findings.append({"rule": "protocol_stale", "slug": c["slug"],
