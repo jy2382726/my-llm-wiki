@@ -5,7 +5,7 @@
 **以报告为主**（不阻断编译、不改卡 / raw / manifest）。**语义判断**（术语归一 / tag 合并建议 /
 语义近重复 / stale 复查）由 the agent 周期性跑（AGENTS §6）。
 
-**实现进度**：`run_lint`（20 类结构 Finding）已实现（T5e + M1 summary/topic_structure + M4 raw_lost/references_archived + Skill/vault 解耦 protocol_stale + raw_hashes_stale + raw_unanchored）；CLI `main`
+**实现进度**：`run_lint`（21 类结构 Finding）已实现（T5e + M1 summary/topic_structure + M4 raw_lost/references_archived + Skill/vault 解耦 protocol_stale + raw_hashes_stale + raw_unanchored + isolated_source）；CLI `main`
 已实现（T5f，默认跑 run_lint 报告 + 汇总）。`--refresh-topics`（F4）已实现：重生全库 topic 卡前两区
 （显式写动作，调 compile._regen_topics_two_zones）。配套延期：`--fix`（破坏性自动修，首交付仅报告）。
 语义层（术语归一 / tag 合并 / 语义近重复 / stale 复查）由 the agent 周期性跑（AGENTS §6），不在本脚本。
@@ -13,8 +13,9 @@
 复用 compile（同目录 import）：build_link_index（broken_link 解析）/ parse_card /
 load_manifest / _iter_wiki_cards。stdlib 优先（pathlib/re/datetime/fnmatch），runtime 零依赖。
 
-检查清单（20 rule，SCHEMA §7 / §10.2 / §9 / §8 / §5.3 / 附录 C3/C6）：
+检查清单（21 rule，SCHEMA §7 / §10.2 / §9 / §8 / §5.3 / 附录 C3/C6）：
     - orphan（0 入链 = 缺陷；topic/source 豁免；只计静态 [[wikilink]]）
+    - isolated_source（source 卡无出链无入链 = 孤立；提示分层建模/融入或标 standalone；warning；BL-37；与 orphan 互补——orphan 豁免 source，本 rule 专查 source）
     - broken_link（[[x]] 经 slug 精确或 alias 大小写不敏感未命中）
     - missing_frontmatter（卡无 frontmatter 或通用必填字段缺）
     - summary（summary 含 [[ ]] 双链；缺 summary 由 missing_frontmatter 查）
@@ -261,6 +262,22 @@ def _check_orphan(c, inbound, findings):
         findings.append({"rule": "orphan", "slug": c["slug"],
                          "severity": "warning",
                          "msg": f"0 入链（type={ctype or '未知'}，非 topic/source 豁免）"})
+
+
+def _check_isolated_source(c, inbound, findings):
+    """isolated_source：source 卡全卡 [[slug]] 出链 == 0 且入链 == 0 → warning（BL-37）。
+    提示 agent 评估分层建模（AGENTS §1②b）/ 网络融入（§1②c）。与 orphan 不同——
+    orphan（§10.2）豁免 source（靠被反链衡量）；本 rule 专查 source 连接度。
+    standalone: true 声明独立主题（如 aorijing 评估报告）豁免。签名同构 _check_orphan。"""
+    if not c["fm"] or c["fm"].get("type") != "source":
+        return
+    if c["fm"].get("standalone") == "true":               # 豁免（字符串，parse_card 不解析 bool）
+        return
+    outlinks = list(_extract_links(_strip_fenced_blocks(c["body"])))  # 全卡出链（去围栏）
+    if not outlinks and inbound.get(c["slug"], 0) == 0:   # 无出链且无入链
+        findings.append({"rule": "isolated_source", "slug": c["slug"],
+                         "severity": "warning",
+                         "msg": "source 卡孤立（无出链/入链）：评估分层建模或网络融入，或标 standalone: true 声明独立主题"})
 
 
 def _check_broken_link(c, slugs, alias_to_slug, archived_slugs, findings):
@@ -598,6 +615,7 @@ def run_lint(vault_root) -> list:
         _check_summary(c, findings)
         _check_topic_structure(c, findings)
         _check_orphan(c, inbound, findings)
+        _check_isolated_source(c, inbound, findings)   # BL-37：source 连接度兜底
         _check_broken_link(c, slugs, alias_to_slug, archived_slugs, findings)
         _check_conflicts(c, slugs, findings)
         _check_stale(c, config, findings)

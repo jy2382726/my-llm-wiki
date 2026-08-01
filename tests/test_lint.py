@@ -807,3 +807,61 @@ def test_lint_raw_unanchored_skips_images_dir(tmp_path):
     findings = run_lint(str(v))
     assert not any(f["rule"] == "raw_unanchored" for f in findings)
 
+
+# ============================================================================
+# BL-37 — isolated_source（source 卡无出链无入链 = 孤立；warning）
+# ============================================================================
+# 与 orphan 互补——orphan（§10.2）豁免 source（靠被反链衡量）；本 rule 专查 source 连接度。
+# 复用现有 _setup_lint_vault/_write_card/_fm/_write_manifest helper（test_lint.py 现有风格）。
+# ============================================================================
+
+def _make_isolated_source_vault(tmp_path, slug="iso-src", body="正文无出链",
+                                fm_extra=""):
+    """造最小 vault：1 张 source 卡。body 默认无 [[]]（出链=0）+ 无其他卡（入链=0）。
+    fm_extra 追加 frontmatter 字段（如 standalone）；返回 vault root（Path）。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    fm = _fm(slug, type="source") + fm_extra
+    _write_card(v, "sources", slug, fm, f"# T\n{body}\n")
+    _write_manifest(v, {})
+    return v
+
+
+def test_isolated_source_warns_zero_links(tmp_path):
+    """source 卡无出链无入链 → warning。"""
+    v = _make_isolated_source_vault(tmp_path, "iso-src")
+    findings = [f for f in run_lint(str(v)) if f["rule"] == "isolated_source"]
+    assert len(findings) == 1 and findings[0]["slug"] == "iso-src"
+
+
+def test_isolated_source_silent_with_outlink(tmp_path):
+    """source 正文/相关引 [[x]] → 出链>0 → 不报。"""
+    v = _make_isolated_source_vault(tmp_path, "iso-src",
+                                    body="正文引 [[retrieval-augmented-generation]]")
+    findings = [f for f in run_lint(str(v)) if f["rule"] == "isolated_source"]
+    assert not findings
+
+
+def test_isolated_source_silent_with_inlink(tmp_path):
+    """另一卡引用本 source → 入链>0 → 不报。"""
+    v = _make_isolated_source_vault(tmp_path, "iso-src")
+    _write_card(v, "concepts", "c", _fm("c"), "# C\n[[iso-src]]")
+    findings = [f for f in run_lint(str(v)) if f["rule"] == "isolated_source"]
+    assert not findings
+
+
+def test_isolated_source_standalone_exempt(tmp_path):
+    """source 卡 standalone: true + 无链 → 豁免不报。"""
+    v = _make_isolated_source_vault(tmp_path, "iso-src",
+                                    fm_extra='\nstandalone: "true"')
+    findings = [f for f in run_lint(str(v)) if f["rule"] == "isolated_source"]
+    assert not findings
+
+
+def test_isolated_source_only_source_type(tmp_path):
+    """concept 卡孤立 → 不触发 isolated_source（归 orphan，不重复）。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_card(v, "concepts", "c", _fm("c"), "# C\n正文")
+    _write_manifest(v, {})
+    findings = [f for f in run_lint(str(v)) if f["rule"] == "isolated_source"]
+    assert not findings
+
