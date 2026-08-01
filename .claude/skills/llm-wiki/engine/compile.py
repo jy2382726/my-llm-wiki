@@ -655,7 +655,8 @@ def _derive_raw_hashes(root, sources):
     遍历每个 source，**存在**的文件记 {规范路径: compute_file_hash}（路径 \\→/），
     不存在的源不记（与单源「文件存在才记」一致）。commit/sync/recover 共用，口径统一。
     origin / adapter_version 由调用方按各自语义处理（commit：journal raw 主源；
-    sync：sources[0] 主源；recover：entry raw 主源）——本 helper 只管 raw_hashes。"""
+    sync：sources[0] 主源；recover：entry raw 主源、adapter_version 留空待下次 commit
+    重建——manifest 临时态）——本 helper 只管 raw_hashes。"""
     hashes = {}
     for src in sources:
         if src and (Path(root) / src).exists():

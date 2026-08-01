@@ -1936,6 +1936,26 @@ def test_rederive_raw_hashes(tmp_path):
     assert compile.rederive_raw_hashes(str(root)) == {"rederived": []}
 
 
+def test_commit_then_rederive_is_noop(tmp_path):
+    """commit 已按 frontmatter sources 写多源 raw_hashes → rederive 不应变
+    （commit 与 rederive 派生口径一致；抓 origin/av 副线分歧回归）。"""
+    import compile
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    (v / "raw" / "web" / "a.md").write_text("raw A\n", encoding="utf-8")
+    (v / "raw" / "web" / "b.md").write_text("raw B\n", encoding="utf-8")
+    _write_source_staging(v, "src1", sources=["raw/web/a.md", "raw/web/b.md"], title="T")
+    h = _staging_hash(v, "src1")
+    _write_journal(v, sid="s1", card="src1", new_content_hash=h,
+                   raw="raw/web/a.md", action="created")
+    commit_session("s1", str(v))
+    m = load_manifest(vault_root=str(v))
+    assert m["src1"]["raw_hashes"] == {
+        "raw/web/a.md": compute_file_hash(v / "raw" / "web" / "a.md"),
+        "raw/web/b.md": compute_file_hash(v / "raw" / "web" / "b.md")}
+    # commit 写的与 rederive 算的口径一致 → no-op
+    assert compile.rederive_raw_hashes(str(v)) == {"rederived": []}
+
+
 def test_load_config_parses_domain_overrides_block(tmp_path):
     """BL-17：_load_config 解析 domain_overrides block → dict（非 "" 覆盖 DEFAULTS）。
     compile 旧 _load_config 单行 regex 把 `domain_overrides:` 解析成 ""，覆盖 DEFAULTS {}，
