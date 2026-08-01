@@ -557,6 +557,42 @@ def test_protocol_stale_flags_missing_version(tmp_path):
     assert "重编" in stale[0]["msg"]
 
 
+def test_protocol_stale_e2e_protocol_change(tmp_path, monkeypatch):
+    """BL-19: 真改协议文件 → pv 变 → lint 全卡 stale → migrate 刷 → 清零（闭环）。"""
+    import shutil, lint, compile
+    root = _setup_lint_vault(tmp_path)
+    # 拷协议到 tmp（避免污染真 protocol/）+ monkeypatch PROTOCOL_DIR
+    tmp_proto = tmp_path / "proto"
+    shutil.copytree(compile.PROTOCOL_DIR, tmp_proto)
+    monkeypatch.setattr(compile, "PROTOCOL_DIR", tmp_proto)
+    pv0 = compile.compute_protocol_version()
+    # 建两张卡 + manifest pv=pv0（完整 frontmatter 10 字段，复用 test_lint.py:507-516 现有
+    # protocol_stale 测模板——缺字段会被 missing_frontmatter 分支跳过，验不到 stale）
+    (root / "wiki/concepts/a.md").write_text(
+        "---\nid: a\ntype: concept\ntitle: A\nsummary: s\naliases: []\n"
+        "tags: [domain/x]\nstatus: stable\nconfidence: high\n"
+        "created: 2026-07-18\nupdated: 2026-07-18\nhash: h\n---\n# A\nbody\n", encoding="utf-8")
+    (root / "wiki/concepts/b.md").write_text(
+        "---\nid: b\ntype: concept\ntitle: B\nsummary: s\naliases: []\n"
+        "tags: [domain/x]\nstatus: stable\nconfidence: high\n"
+        "created: 2026-07-18\nupdated: 2026-07-18\nhash: h\n---\n# B\nbody\n", encoding="utf-8")
+    compile._write_manifest(root, {"a": {"type": "concept", "protocol_version": pv0},
+                                   "b": {"type": "concept", "protocol_version": pv0}})
+    # 改协议文件（追加注释字节）→ pv 变
+    (tmp_proto / "AGENTS.md").write_text(
+        (tmp_proto / "AGENTS.md").read_text(encoding="utf-8") + "\n<!-- test mutation -->\n",
+        encoding="utf-8")
+    pv1 = compile.compute_protocol_version()
+    assert pv0 != pv1                                # 协议变更 → pv 真变
+    # lint → 全卡 stale（manifest pv0 ≠ 当前 pv1）
+    stale = [f for f in lint.run_lint(root) if f["rule"] == "protocol_stale"]
+    assert {f["slug"] for f in stale} == {"a", "b"}
+    # migrate 刷 pv → lint 清零（**必须 force=True**：默认 force=False 只补「缺 protocol_version
+    # 键」的条目，而 a/b 已有 pv0 旧值非缺 → 不会被刷 → 清零失败。compile.py:1441 签名）
+    compile.migrate_protocol_version(root, force=True)   # force=True 刷所有 ≠ 当前的条目
+    assert not [f for f in lint.run_lint(root) if f["rule"] == "protocol_stale"]
+
+
 def test_raw_type_single_source_mirror():
     """SCHEMA §2.5 raw type 集 == compile bootstrap == lint 白名单（防 BL-17 式漂移）。"""
     import re
