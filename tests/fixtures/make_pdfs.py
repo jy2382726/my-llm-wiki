@@ -3,11 +3,11 @@
 生成 5 份 fixture：
   - text_type.pdf   reportlab 合成（纯文字单栏）
   - table_type.pdf  reportlab 合成（含 Table，验 MinerU 输出含 `|` 表格语法）
-  - scan_type.pdf   **本机无 ImageMagick 降级为文字型 PDF 占位**（真扫描 PDF OCR 验证待 IM 环境）
+  - scan_type.pdf   Pillow 合成图片型 PDF（文字是像素 → MinerU 必须 OCR，验 OCR 能力）
   - sample.xlsx     openpyxl 合成（含 =SUM 计算单元格，验 spec §9 取计算值口径）
   - sample.docx     python-docx 合成（标题 + 段落 + 表格，验 Office 结构转换）
 
-依赖（tests/requirements-dev.txt，仅测试期，不进 engine）：reportlab / openpyxl / python-docx。
+依赖（tests/requirements-dev.txt，仅测试期，不进 engine）：reportlab / Pillow / openpyxl / python-docx。
 
 运行：.venv/Scripts/python.exe tests/fixtures/make_pdfs.py
 """
@@ -17,6 +17,8 @@ from pathlib import Path
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Table
+
+from PIL import Image, ImageDraw, ImageFont
 
 from openpyxl import Workbook
 from docx import Document
@@ -69,27 +71,19 @@ def make_table_pdf() -> Path:
 
 
 def make_scan_pdf() -> Path:
-    """本机无 ImageMagick → 降级为文字型 PDF 占位（README 明记）。
+    """Pillow 合成图片型 PDF（文字是像素 → MinerU 必须 OCR，验 OCR 能力）。
 
-    plan Task 9 Step 2 备选：无 IM 时从公开扫描 PDF 取（记来源）——本机也无现成可用的
-    公开扫描 PDF（版权 / 来源不可控），故选 controller 预判的方案 A：文字型 PDF 占位。
-    test_mineru_real_pdf_scan 接受文字型 PDF（MinerU 仍解析 state=ok），README 明记
-    「真扫描 PDF 的 OCR 质量验证待 IM 环境」。
+    英文避 CJK 字体跨平台依赖；load_default(size=) 放大字号保证 OCR 可读
+    （纯库零系统字体依赖，truetype(arial.ttf) 在 Linux CI 会 FileNotFoundError）。
     """
+    img = Image.new("RGB", (1200, 500), "white")
+    d = ImageDraw.Draw(img)
+    font = ImageFont.load_default(size=80)   # Pillow ≥10.1 支持 size（实测 12.3.0）；免 truetype 系统字体依赖
+    d.text((60, 100), "OCR Scan Test 1234567890", fill="black", font=font)
+    d.text((60, 220), "The quick brown fox jumps over the lazy dog.", fill="black", font=font)
+    d.text((60, 340), "Pack my box with five dozen liquor jugs.", fill="black", font=font)
     out = FIX / "scan_type.pdf"
-    doc = SimpleDocTemplate(str(out), pagesize=A4,
-                            leftMargin=40, rightMargin=40, topMargin=40, bottomMargin=40)
-    styles = getSampleStyleSheet()
-    story = [
-        Paragraph("Scan-Type PDF (DEGRADED: text-type placeholder)", styles["Title"]),
-        Paragraph("本文件应为扫描版图片型 PDF（验 OCR），但本机无 ImageMagick 无法合成。"
-                  "降级为文字型 PDF 占位——MinerU 解析后 state=ok，test_mineru_real_pdf_scan "
-                  "断言 len(md.strip()) > 20 仍可满足。", styles["Normal"]),
-        Paragraph("Real scanned-PDF OCR quality validation is deferred to an environment "
-                  "with ImageMagick installed (magick convert -density 150 text.pdf "
-                  "-compress JPEG scan.pdf).", styles["Normal"]),
-    ]
-    doc.build(story)
+    img.save(out, "PDF", resolution=150)
     return out
 
 

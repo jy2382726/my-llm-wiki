@@ -9,7 +9,7 @@ L2 集成测试样本（`pytest -m integration` 真跑用）。**一次性合成
 |---|---|---|---|
 | `text_type.pdf` | 文字型 PDF（单栏纯文字） | reportlab `Paragraph` | 本脚本合成（公有内容） |
 | `table_type.pdf` | 文字型 PDF（含 3 列 `Table`） | reportlab `Table` | 本脚本合成（公有内容） |
-| `scan_type.pdf` | **降级为文字型 PDF 占位** | reportlab `Paragraph` | 本脚本合成（公有内容） |
+| `scan_type.pdf` | 图片型 PDF（像素文字，验 OCR） | Pillow `ImageDraw` | 本脚本合成（公有内容） |
 | `sample.xlsx` | Office xlsx（含 `=SUM` 计算单元格） | openpyxl | 本脚本合成（公有内容） |
 | `sample.docx` | Office docx（标题 + 段落 + 表格） | python-docx | 本脚本合成（公有内容） |
 
@@ -20,27 +20,20 @@ L2 集成测试样本（`pytest -m integration` 真跑用）。**一次性合成
 ```
 
 依赖（`tests/requirements-dev.txt`，仅测试期，**不进 engine runtime**）：
-`reportlab` / `openpyxl` / `python-docx`。engine 自身零第三方 import（Path A 红线）。
+`reportlab` / `Pillow` / `openpyxl` / `python-docx`。engine 自身零第三方 import（Path A 红线）。
 
-## scan_type.pdf 降级说明（重要）
+## scan_type.pdf 图片型 PDF 说明（OCR 验证）
 
-**plan Task 9 Step 2 原方案**：用 ImageMagick 把 `text_type.pdf` 渲染成图片型扫描 PDF——
+`scan_type.pdf` 由 Pillow 合成为**图片型 PDF**（文字是像素，非可选文本）——MinerU
+必须走 OCR 才能提取正文，`test_mineru_real_pdf_scan` 据此验证真实 OCR 能力
+（断言 OCR 输出含 `fox` / `quick` 等词，非平凡通过）。
 
-```bash
-magick convert -density 150 text_type.pdf -compress JPEG scan_type.pdf
-```
-
-**本机约束**：本机无 ImageMagick（`magick` 不在 PATH；`/c/WINDOWS/system32/convert` 是
-Windows 文件系统工具**非** IM 图像 convert），且无现成可用的公开扫描 PDF（版权 / 来源
-不可控）。故走 controller 预判的**方案 A**：降级为**文字型 PDF 占位**。
-
-- `test_mineru_real_pdf_scan` 接受文字型 PDF——MinerU 解析后 `state=ok`，断言
-  `len(md.strip()) > 20` 仍满足（OCR 不被触发但 pipeline 走通）。
-- **真扫描 PDF 的 OCR 质量验证待 IM 环境**：在有 ImageMagick 的机器上 `magick convert`
-  合成真扫描 PDF 替换本文件后重跑 `test_mineru_real_pdf_scan`，确认 OCR 输出非空白。
-
-这是 plan Task 9 Step 2「无 IM 则从公开扫描 PDF 取，记来源」精神的本地化降级：本机既无
-IM 也无可用公开扫描 PDF，降级为文字型 + 明记。
+- 用 `PIL.ImageDraw` + `ImageFont.load_default(size=80)`（Pillow ≥10.1 支持 size 参数）
+  渲染英文短句到位图，再 `img.save(out, "PDF", resolution=150)` 存单页图片型 PDF。
+- **英文避 CJK 字体跨平台依赖**；`load_default(size=)` 是纯库位图字体，零系统字体依赖
+  （`truetype(arial.ttf)` 在 Linux CI 会 `FileNotFoundError`，故弃用）。
+- 替代了早期「ImageMagick 渲染文字 PDF 为扫描件」的方案——Pillow 纯 pip 库，无需
+  系统级 IM 安装，跨平台可移植。
 
 ## ⚠ pytest 全绿 ≠ ingest_front 可用
 

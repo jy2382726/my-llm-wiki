@@ -67,7 +67,11 @@ def test_mineru_real_pdf_table(tmp_path):
 
 @pytest.mark.integration
 def test_mineru_real_pdf_scan(tmp_path):
-    """L2: 扫描 PDF → MinerU 精准解析 OCR → 含正文（非空白）。"""
+    """L2: 图片型扫描 PDF → MinerU 精准解析 OCR → 含正文（验真 OCR 识别，非空白非平凡通过）。
+
+    scan_type.pdf 由 Pillow 合成为图片型（文字是像素，无可选文本）→ MinerU 必须 OCR。
+    宽松断言：OCR 输出含 `fox` 或 `quick` 任一即过（避死 assert 字符串在 OCR 漏字符时 flaky）。
+    """
     import ingest_front, os
     pdf = FIX / "scan_type.pdf"
     if not pdf.exists():
@@ -81,3 +85,4 @@ def test_mineru_real_pdf_scan(tmp_path):
     md, status, err, _images = ingest_front.convert_mineru(pdf, token, model)
     assert status in ("ok", "low_text"), f"MinerU 转 scan PDF: {status} {err}"
     assert len(md.strip()) > 20, "扫描 PDF OCR 输出过短"
+    assert "fox" in md.lower() or "quick" in md.lower(), f"OCR 未识别出预期词（fox/quick）: {md[:80]!r}"
