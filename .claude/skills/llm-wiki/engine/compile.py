@@ -1485,6 +1485,68 @@ def migrate_protocol_version(vault_root, force=False) -> dict:
     return {"migrated": migrated}
 
 
+def rederive_raw_hashes(vault_root) -> dict:
+    """重算 manifest 全条目的 raw_hashes / origin / adapter_version——按 wiki 卡 frontmatter
+    `sources` 派生（与 sync/commit 新口径一致）。用于历史 manifest 漏记修复（旧单源口径遗留：
+    raw_hashes={} 或只记主源、origin 错标 manual）。
+
+    派生口径（与 sync_manifest 对齐）：
+    - 有 sources → origin=sources[0]、raw_hashes=各源、adapter_version=主源 raw_type 的 adapter 指纹。
+    - 无 sources → origin=manual、raw_hashes={}、adapter_version=""。
+
+    只在 raw_hashes/origin/adapter_version 实际变化时改 entry（幂等 + 报告真实改动数）；
+    **不动** content_hash / protocol_version / last_session / updated / archived
+    （不触 protocol_stale、不改变更集）。changed 非空才 _write_manifest。
+
+    返回 {"rederived": [slug]}（实际改动的 slug 列表）。"""
+    root = Path(vault_root)
+    manifest = load_manifest(root)
+    rederived = []
+    for slug, entry in manifest.items():
+        if not isinstance(entry, dict):
+            continue
+        dir_name = _TYPE_TO_DIR.get(entry.get("type", ""))
+        if not dir_name:
+            continue
+        card_path = root / "wiki" / dir_name / f"{slug}.md"
+        if not card_path.exists():
+            continue  # 卡不在磁盘，跳过（不动该条目）
+        try:
+            fm, _ = parse_card(str(card_path))
+        except Exception:
+            fm = {}
+        sources = _normalize_sources(fm.get("sources"))
+        if sources:
+            new_raw_hashes = _derive_raw_hashes(root, sources)
+            new_origin = sources[0].replace("\\", "/")
+            raw_type = ""
+            raw_parts = Path(sources[0]).as_posix().replace("\\", "/").split("/")
+            if len(raw_parts) > 1 and raw_parts[0] == "raw":
+                raw_type = raw_parts[1]
+            new_adapter_version = (compute_adapter_version(PROTOCOL_DIR / "adapters", raw_type)
+                                   if raw_type else "")
+        else:
+            new_raw_hashes = {}
+            new_origin = "manual"
+            new_adapter_version = ""
+        changed = False
+        if entry.get("raw_hashes") != new_raw_hashes:
+            entry["raw_hashes"] = new_raw_hashes
+            changed = True
+        if entry.get("origin") != new_origin:
+            entry["origin"] = new_origin
+            changed = True
+        if entry.get("adapter_version") != new_adapter_version:
+            entry["adapter_version"] = new_adapter_version
+            changed = True
+        if changed:
+            rederived.append(slug)
+    if rederived:
+        _write_manifest(root, manifest)
+    print(f"重算：{len(rederived)} 条目 raw_hashes/origin/adapter_version（{', '.join(rederived) or '无'}）。")
+    return {"rederived": rederived}
+
+
 # ---- F7 崩溃恢复（--recover · 方案三 session journal 反演 · SCHEMA 附录 C2 v1.6）--------
 # 按磁盘实际状态 + journal 意图，逐卡收敛 manifest 到与磁盘一致态。
 # 四态判定：FORWARD（已落盘）/ MAINTAIN（未触及）/ ROLLBACK（未落盘）/ SUSPECT（损坏）。
@@ -1703,6 +1765,10 @@ def main(argv) -> int:
         result = migrate_protocol_version(vault_root, force="--force" in flags)
         return 0
 
+    if "--rederive-raw-hashes" in flags:
+        rederive_raw_hashes(vault_root)
+        return 0
+
     if "--archive" in flags:
         archive_cards(vault_root, apply=("--apply" in flags))
         return 0
@@ -1768,6 +1834,7 @@ _USAGE = """\
   --rename <old> <new> [vault]  slug 改名：迁移 manifest + 全库替换双链 + 旧 slug 入 aliases
   --bootstrap <new-vault-path>  新建空 vault（目录骨架 + 空 INDEX/log/manifest + config + .gitignore + git init）
   --migrate-protocol-version [vault] [--force]  补/刷新 manifest 条目 protocol_version（--force 刷新落后到当前）
+  --rederive-raw-hashes [vault]   按 wiki 卡 sources 重算 manifest raw_hashes/origin/adapter_version（修复历史漏记；不动 content_hash/pv）
 vault_path 缺省 = 当前目录（假定在 vault 内执行）。
 退出码：0=成功/无事；1=用法错误/未知/未实现；2=batch 超限；3=journal 残留。"""
 

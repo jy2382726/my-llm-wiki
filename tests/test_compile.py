@@ -1882,6 +1882,60 @@ def test_migrate_protocol_version_force_refreshes_stale(tmp_path):
     assert compile.migrate_protocol_version(str(root), force=True) == {"migrated": []}
 
 
+def test_rederive_raw_hashes(tmp_path):
+    """T3：rederive_raw_hashes 按 wiki 卡 frontmatter sources 重算 manifest
+    raw_hashes/origin/adapter_version（与 sync/commit 口径一致），修复历史漏记。
+
+    - 多源 source 卡漏记（raw_hashes={} + origin=manual）→ 补全为多源全记 + origin 主源 + av。
+    - manual 卡（无 sources）→ 不变（raw_hashes={} / origin=manual），不计入 changed。
+    - 不动 content_hash / protocol_version（rederive 只动 raw_hashes/origin/adapter_version 三字段）。"""
+    root = _setup_minimal_vault(tmp_path)
+    _, a_rel = _write_raw(root, "web", "a", "raw A\n")
+    _, b_rel = _write_raw(root, "web", "b", "raw B\n")
+    ha = compute_file_hash(root / a_rel)
+    hb = compute_file_hash(root / b_rel)
+    av_web = compute_adapter_version(PROTOCOL_DIR / "adapters", "web")
+    # source 卡（多源）+ manual 卡
+    _write_card(root, "sources", "src1",
+                f'id: src1\ntype: source\ntitle: S\n'
+                f'sources: ["{a_rel}", "{b_rel}"]\nhash: ""',
+                "# S\n")
+    _write_card(root, "concepts", "man1",
+                'id: man1\ntype: concept\naliases: []\nupdated: 2026-07-13\nhash: ""',
+                "# M\n")
+    # manifest 故意漏记：src1 raw_hashes={} + origin=manual（旧单源口径遗留）；
+    # man1 已正确（manual）。钉死 content_hash/pv 快照验证 rederive 不动这两字段。
+    src1_ch = compute_file_hash(root / "wiki" / "sources" / "src1.md")
+    man1_ch = compute_file_hash(root / "wiki" / "concepts" / "man1.md")
+    pv = compile.compute_protocol_version()
+    _write_manifest(root, {
+        "src1": {"type": "source", "origin": "manual", "raw_hashes": {},
+                 "content_hash": src1_ch, "adapter_version": "",
+                 "protocol_version": pv, "last_session": "s1", "updated": "2026-07-13"},
+        "man1": {"type": "concept", "origin": "manual", "raw_hashes": {},
+                 "content_hash": man1_ch, "adapter_version": "",
+                 "protocol_version": pv, "last_session": "", "updated": "2026-07-13"},
+    })
+    result = compile.rederive_raw_hashes(str(root))
+    assert result == {"rederived": ["src1"]}                     # manual 未变，不计入
+    m = load_manifest(root)
+    # src1 补全：多源全记 + origin 主源 + adapter_version
+    assert m["src1"]["raw_hashes"] == {a_rel: ha, b_rel: hb}
+    assert m["src1"]["origin"] == a_rel
+    assert m["src1"]["adapter_version"] == av_web
+    # man1 不变（manual 卡 rederive 后仍空 / manual）
+    assert m["man1"]["raw_hashes"] == {}
+    assert m["man1"]["origin"] == "manual"
+    assert m["man1"]["adapter_version"] == ""
+    # 不动 content_hash / protocol_version / last_session
+    assert m["src1"]["content_hash"] == src1_ch
+    assert m["src1"]["protocol_version"] == pv
+    assert m["src1"]["last_session"] == "s1"
+    assert m["man1"]["content_hash"] == man1_ch
+    # 幂等：再跑无变更
+    assert compile.rederive_raw_hashes(str(root)) == {"rederived": []}
+
+
 def test_load_config_parses_domain_overrides_block(tmp_path):
     """BL-17：_load_config 解析 domain_overrides block → dict（非 "" 覆盖 DEFAULTS）。
     compile 旧 _load_config 单行 regex 把 `domain_overrides:` 解析成 ""，覆盖 DEFAULTS {}，
