@@ -751,3 +751,59 @@ def test_lint_raw_hashes_stale_not_duplicated_when_raw_lost(tmp_path):
     assert not any(f["rule"] == "raw_hashes_stale" and f["slug"] == "ghost1"
                    for f in findings)  # 失联不重复报 raw_hashes_stale
 
+
+# ============================================================================
+# BL-36② — raw_unanchored（raw 视角查孤立 raw：raw 存在但无任何卡锚定）
+# ============================================================================
+
+def test_lint_raw_unanchored_warns_when_no_card(tmp_path):
+    """BL-36②：raw 存在但无任何卡锚定（raw_hashes/origin 均未引用）→ raw_unanchored warning。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    (v / "raw" / "web").mkdir(parents=True, exist_ok=True)
+    (v / "raw" / "web" / "orphan.md").write_text("raw\n", encoding="utf-8")   # 无卡引用
+    (v / "raw" / "web" / "anchored.md").write_text("raw\n", encoding="utf-8")  # 被 origin 锚定
+    _write_card(v, "concepts", "c1", _fm("c1"), "# c\n")
+    _write_manifest(v, {
+        "c1": {"type": "concept", "origin": "raw/web/anchored.md",
+               "raw_hashes": {"raw/web/anchored.md": "abc"}, "content_hash": "x",
+               "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
+    })
+    findings = run_lint(str(v))
+    unanchored = [f for f in findings if f["rule"] == "raw_unanchored"]
+    assert len(unanchored) == 1
+    assert unanchored[0]["slug"] == "raw/web/orphan.md"
+    assert unanchored[0]["severity"] == "warning"
+
+
+def test_lint_raw_unanchored_quiet_when_all_anchored(tmp_path):
+    """BL-36②：所有 raw 均被锚定（raw_hashes 或 origin）→ 不报。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    (v / "raw" / "web").mkdir(parents=True, exist_ok=True)
+    (v / "raw" / "web" / "a.md").write_text("raw\n", encoding="utf-8")   # origin 锚定
+    (v / "raw" / "web" / "b.md").write_text("raw\n", encoding="utf-8")   # raw_hashes 锚定
+    _write_card(v, "concepts", "c1", _fm("c1"), "# c\n")
+    _write_manifest(v, {
+        "c1": {"type": "concept", "origin": "raw/web/a.md",
+               "raw_hashes": {"raw/web/b.md": "abc"}, "content_hash": "x",
+               "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
+    })
+    findings = run_lint(str(v))
+    assert not any(f["rule"] == "raw_unanchored" for f in findings)
+
+
+def test_lint_raw_unanchored_skips_images_dir(tmp_path):
+    """BL-36②：B2 目录式 raw 的 images/ 下的图不当 raw 扫（rglob *.md 也只扫 md，
+    但显式排除 images 段防误判 index.md 同目录图）。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    raw_dir = v / "raw" / "doc" / "pkg"
+    (raw_dir / "images").mkdir(parents=True, exist_ok=True)
+    (raw_dir / "index.md").write_text("# raw\n", encoding="utf-8")
+    _write_card(v, "sources", "src1", _fm("src1"), "# s\n")
+    _write_manifest(v, {
+        "src1": {"type": "source", "origin": "raw/doc/pkg/index.md",
+                 "raw_hashes": {"raw/doc/pkg/index.md": "abc"}, "content_hash": "x",
+                 "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
+    })
+    findings = run_lint(str(v))
+    assert not any(f["rule"] == "raw_unanchored" for f in findings)
+
