@@ -396,7 +396,7 @@ def test_sniff_blocks_fake_pdf(tmp_path, monkeypatch):
     src = tmp_path / "in"; src.mkdir()
     (src / "fake.pdf").write_text("我其实是纯文本", encoding="utf-8")  # 无 %PDF 头
     rc = ingest_front.main([str(src), str(v)])
-    assert rc == 2  # 0 ok（全 unsupported）→ rc=2 silent 全失败保护（Task 7）
+    assert rc == 0  # 全 unsupported（无 failed）→ rc=0 + warning（BL-21 收窄，旧 rc=2 已废）
     idx = json.loads((v / ".ingest-in" / "_index.json").read_text(encoding="utf-8"))
     assert idx[0]["status"] == "unsupported"
     assert "文件头" in idx[0]["quality_note"]
@@ -432,6 +432,36 @@ def test_all_failed_returns_nonzero(tmp_path, monkeypatch):
     (src / "a.docx").write_bytes(b"x")
     rc = ingest_front.main([str(src), str(v)])
     assert rc == 2  # 全 failed → 非 0
+
+
+# ---------- BL-21: rc=2 触发语义收窄（全 unsupported 走 rc=0 + warning）----------
+
+
+def test_rc0_when_all_unsupported(tmp_path, monkeypatch, capsys):
+    """BL-21: 全 unsupported（无 failed）→ rc=0 + stderr warning（不再误触发 rc=2）。"""
+    import ingest_front
+    monkeypatch.setattr(ingest_front, "check_mineru_reachable", lambda timeout=5: False)  # 隔离网络
+    v = tmp_path / "vault"; v.mkdir(); src = tmp_path / "in"; src.mkdir()
+    (src / "a.xyz").write_bytes(b"x")  # 未知扩展名 → else 分支 unsupported
+    rc = ingest_front.main([str(src), str(v)])
+    assert rc == 0  # 全 unsupported（无 failed）→ rc=0，不再误 rc=2
+    err = capsys.readouterr().err.lower()
+    assert "warning" in err
+    assert "unsupported" in err  # 精确指向 unsupported warning（区分前置 token/mineru warning）
+
+
+def test_rc0_partial_failure(tmp_path, monkeypatch):
+    """BL-21: 部分 failed（有 ok）→ rc=0（rc=2 仅全 failed 触发，单份失败不阻塞）。"""
+    import ingest_front
+    monkeypatch.setattr(ingest_front, "check_markitdown", lambda: True)
+    monkeypatch.setattr(ingest_front, "check_mineru_reachable", lambda timeout=5: False)  # 隔离网络
+    class FR: stdout, stderr, returncode = "", "boom", 1  # docx → failed
+    monkeypatch.setattr(ingest_front.subprocess, "run", lambda *a, **k: FR())
+    v = tmp_path / "vault"; v.mkdir(); src = tmp_path / "in"; src.mkdir()
+    (src / "a.docx").write_bytes(b"x")                   # failed（markitdown returncode=1）
+    (src / "b.md").write_text("# ok", encoding="utf-8")  # ok（copy 分支，不经 subprocess）
+    rc = ingest_front.main([str(src), str(v)])
+    assert rc == 0  # 有 ok → rc=0
 
 
 # ---------- Task 2: 配置参数 + main token/reachable/model + version ----------

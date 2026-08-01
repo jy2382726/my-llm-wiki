@@ -458,10 +458,14 @@ def main(argv) -> int:
     (ingest_dir / "_index.json").write_text(
         json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8")
     ok = sum(1 for e in entries if e["status"] == "ok")
+    failed = sum(1 for e in entries if e["status"] == "failed")
+    unsupported = sum(1 for e in entries if e["status"] == "unsupported")
     print(f"ingest_front: {ok}/{len(entries)} ok → {ingest_dir}/_index.json")
-    if ok == 0 and entries:
-        sys.stderr.write("error: 0 ok（全 failed/unsupported）——检查 markitdown/MinerU 环境\n")
-        return 2  # silent 全失败保护；部分 failed 仍 rc=0（单份失败不阻塞）
+    if failed > 0 and ok == 0:
+        sys.stderr.write("error: 0 ok（全 failed）——检查 markitdown/MinerU 环境\n")
+        return 2  # 真失败（环境问题）才 rc=2；全 unsupported（无 failed）不再误触发
+    if unsupported > 0 and ok == 0:
+        sys.stderr.write(f"warning: {unsupported} 份 unsupported（格式不可识别），无 failed\n")
     return 0
 
 
