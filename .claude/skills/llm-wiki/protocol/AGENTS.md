@@ -34,14 +34,18 @@ the agent 在 `vault/` 内接到"编译"指令后，按下列四段顺序执行�
 - **plan 是 raw 同步检测的唯一自动入口**：lint **现报** `raw_hashes_stale`（raw `sha256` ≠ manifest 记录值，即 `raw_hashes` 失配；对 manifest 锚定的**已注册** raw 全覆盖），但 lint 是**被动**工具——须 agent / 用户运行才报、不自动，且**不扫 `raw/` 下未注册的新加 raw**（无 manifest 锚点则无对比对象，lint 静默）。故「lint 0 finding」**仍不代表** raw 无改动（须人记得跑 + 未注册新 raw 不扫）。`--plan` 在每次编译前算 raw sha256 vs manifest，是**自动**全面检测（铁律第一步、不依赖人记得、覆盖已注册全量）——这是上条「编译前必先 plan」的根本原因。
 - 清单空 → raw 同步完整且无待编卡，无事可做，停止。
 
-### ② 编译单卡（1 主卡 + 关联卡）
+### ② 编译单卡（四动作：主卡 / 分层建模 / 网络融入 / 关联卡）
 
-- **主卡**：照 SCHEMA §6 对应 type 模板写一张（slug 字符集 / 唯一性见 SCHEMA §4）。
+② 编卡按内容深度分四动作：**a. 写主卡**（type 单选，照现有决策树）+ **b. 分层建模**（评估从本 raw 提炼 `concept`）+ **c. 网络融入**（与既有卡语义整合）+ **d. 关联卡反链**（§2）。a 主卡 type 单选照旧（source/entity）；b/c 是在主卡基础上的**额外派生卡产出**（concept/topic），**非 type 替代**——不与下文 type 判断单选冲突。
+
+- **a. 主卡**：照 SCHEMA §6 对应 type 模板写一张（slug 字符集 / 唯一性见 SCHEMA §4）。
   - **type 判断**（raw→card type；SCHEMA §2.5「raw type ≠ card type」）：按内容性质选——独立完整文献（论文 / 报告 / 完整文章）→ `source` 卡（摘要 + 反链 raw）；碎片 / 辅助 raw → 融入相关 source 卡的 `sources` 或提炼 `concept` / `query`；纯概念 → `concept`；具体实体 → `entity`。
   - **source 卡建卡决策树**（三判据顺次判定）：① **独立性**——是独立完整原始文献（vs 碎片 / 附录 / 笔记 / 草稿）？否 → 不单独建（融入相关 source 的 `sources`，或提炼 `concept` / `query`）；是 → ② **摘要价值**——有值得结构化摘要的内容（结构 / 数据 / 结论，非空壳 / 模板 / 纯数据流）？否 → 不建；是 → ③ **唯一性**——已有 source 卡覆盖此 raw？是 → 并入既有卡 `sources`（避免重复）；否 → 建新 source 卡。raw type 默认倾向：`paper` / `doc` 常建；`web` 看完整度（完整文章建、推文 / 片段不建）；`code` 看是否「库 / 项目介绍」（纯代码更适 `entity`）；`chat` 通常不建（碎片提炼 `concept` / `query`）；`video` 看转录稿完整度。
   - `source` 卡的 `## 原文` 段由 compile 机械注入（据 frontmatter `sources`），**agent 不手写**。
   - **派生卡 sources 锚定**：派生卡（`query` / `howto` / `concept` 等）若内容派生自某 raw，frontmatter `sources` **必记**该 raw 路径（成编译卡 `origin=<raw_path>`、`raw_hashes` 记源，随源 raw 变更重编）；仅**纯派生卡**（`topic` 枢纽、无 raw 锚定的统领 `concept`）才 `origin=manual`、`raw_hashes={}`。漏记 sources（raw 存在但无卡锚定）会被 lint `raw_unanchored`（SCHEMA §8.5）提示。
-- **关联卡**：按本文 §2 选卡启发式选 5–15 张，仅做两类更新（追加 `## 相关` 链接行 / 用 `conflicts` 标注直接冲突，SCHEMA §9 / §14）。
+- **b. 分层建模**：写完主卡后评估是否从本 raw 提炼 `concept` 卡（在主卡基础上**额外产出**，非 type 替代）。**触发判据三信号合取**——① **多独立概念**：raw 内 ≥2 个可独立成立的概念 / 原理 / 方法（非同概念展开）；② **定义价值**：候选概念是领域通用概念，离开本 raw 仍有独立意义、可被引用；③ **预期复用**：与库内主题相关，或属会持续增长的主题域。**三信号都满足** → 提炼 concept；**任一不满足**（如单一主题数据型报告）→ 单 source 卡即可。**中粒度产出**：核心概念各立 concept 卡，细节留 source 摘要，过场示例不立卡。**产出约束**：① concept 卡派生自本 raw → frontmatter `sources` **必记**该 raw（复用上文「派生卡 sources 锚定」：`origin`/`raw_hashes` 记源）；② concept 卡随源 raw 变更重编 = agent 重新读 raw 重新提炼概念（语义工作，走 §1 正常流程），非 `compute_file_hash` 式机械重算；③ concept ↔ source **双向链**：source 的 `## 相关` 列 concept、concept 正文引 source 作证据出处；④ **hash 交互**（SCHEMA §14）：source 卡 `## 相关` 追加 concept 反链 = 非实质变更 → **不 bump `updated`**，但 `commit_session` 重算 `content_hash` 落 manifest（manifest 自洽）；若同时改 source 正文 / 摘要（融入新证据）= 实质变更 → bump `updated`。
+- **c. 网络融入**：评估本次主卡（及 b 产出的 concept）如何与既有卡**语义整合**（在主卡基础上**额外评估**，非 type 替代）。① **新主题检测**：若 §2 关联启发式对本次主卡返回 **0 候选**（库内无共享 tag / alias / 反链 / 标题术语的卡）→ 这是**新主题信号**，触发 agent 评估分层建模（接 b 三信号判据）+ topic 物化（接 §2.6），而非静默孤立；② **语义整合**（命中相关卡时，不止追加 `## 相关` 反链）：更新既有 concept 定义（新证据补充 / 修正，concept frontmatter `sources` 追加新 raw 路径——多源演化，否则新 raw 失锚被 `raw_unanchored` 兜底）、标 `conflicts`（主张冲突，主动评估非被动）、并入既有 topic（确认 tag 正确，成员列表靠 §2.6 F4 机械重生自动纳入）。
+- **d. 关联卡**：按本文 §2 选卡启发式选 5–15 张，仅做两类更新（追加 `## 相关` 链接行 / 用 `conflicts` 标注直接冲突，SCHEMA §9 / §14）。
 - 写卡目标：`<vault>/.staging/<slug>.md`（**不直接写 `wiki/`**，见 §3）。
 - compile 时按本文 §4 给 `confidence` 赋值。
 
@@ -84,6 +88,15 @@ the agent 在 `vault/` 内接到"编译"指令后，按下列四段顺序执行�
   1. 追加 `## 相关` 下的 `[[slug]]` 链接行（不 bump `updated`，SCHEMA §14）；
   2. 用 `conflicts` 字段（SCHEMA §9）标注与本次新证据**直接冲突**的事实。
 
+**新主题检测**：候选集为空（0 候选）→ 这是**新主题信号** → 触发 §1②b 分层建模评估（三信号判据）+ §2.6 topic 枢纽评估（新主题域 + 已有 ≥1 source/concept 卡 → 建 topic 物化），**非静默孤立**。
+
+**语义整合**（命中候选时，不止追加 `## 相关` 反链）：
+
+1. **更新既有 concept 定义**：新证据补充 / 修正既有 concept（如新 raw 带来新细节 → 更新既有 concept 正文）；
+2. **多源演化**：concept 更新时 frontmatter `sources` 追加新 raw 路径（多源派生 `raw_hashes`，否则新 raw 失锚被 `raw_unanchored` 兜底）；
+3. **标 `conflicts`**：主张冲突 → 写 `conflicts`（主动评估，非被动）；
+4. **并入既有 topic**：确认 tag 正确，成员列表靠 §2.6 F4 机械重生自动纳入（不重建）。
+
 ## 2.5 编卡写 summary（SCHEMA §5）
 
 每张卡 frontmatter 写 `summary`：一句话（≤60 字）、纯文本**不含 `[[ ]]`**、概括本卡核心。`summary` 是语义摘要**唯一源**——topic 枢纽页（§2.6）成员定位句从它派生，不另写。缺 `summary` 由 lint `missing_frontmatter` 报；含双链由 lint `summary` 报。
@@ -119,6 +132,8 @@ topic 卡是手工/派生卡（无 raw，`origin=manual`），不走 §1 raw→c
 - **恢复（`compile.py --restore <slug>`）**：`archive/<type>/` → `wiki/<type>/` + 清 `archived`/`archived_at` + regen INDEX。raw 仍缺则保留 `raw_hashes`（lint 重报 `raw_lost` 提醒，不静默降级 manual）。
 - **改名（`compile.py --rename <old> <new>`）**：迁移 manifest 条目（old→new key）+ 全库替换 `[[old]]`→`[[new]]` + 旧 slug 入新卡 `aliases` 兜底。写新卡 → 改引用 → 删旧卡 → manifest 迁移 + regen INDEX + `_write_manifest` 最后写。
 - **崩溃恢复（`compile.py --recover`）**：检测 staging 残留 / 非空 session journal，按磁盘实际状态 + journal 意图收敛 manifest 到与磁盘一致态（已落盘卡前进、未落盘卡回退），清理 staging 残留、清空 journal。幂等（全基于磁盘真值裁决）。
+
+lint 另有 `isolated_source`（source 卡无 `[[slug]]` 出链且无入链 → warning，提示 §1②b 分层建模 / §1②c 网络融入，或标 frontmatter `standalone: true` 声明独立主题；与 orphan（SCHEMA §10.2）互补——orphan 豁免 source、本 rule 专查 source 连接度）。
 
 ## 4. compile 时 confidence 赋值
 
