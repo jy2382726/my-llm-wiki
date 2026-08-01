@@ -18,7 +18,7 @@ token 从 mineru.net → 头像 → API 管理 → 创建（精准解析，免�
      - **orphan 图（MinerU 提取但 md 未引用）是预期**：MinerU 对 PDF 表格做双轨——原图存 `images/`、内容转 HTML `<table>` 文本入 md，故 md 不回引这类表格原图（文本表格利于 RAG 全文检索 + LLM 摘要，优于图片表格）。`--place-raw-images` 全量落盘含 orphan（保留作人类查阅源证据）。agent 不必把表格型 orphan 当漏引用排查；仅当 orphan 明显是含独立信息的图（纯截图/流程图，md 无等价文本）才需关注。
    - **URL**：agent 调 `mcp__web-reader__webReader(url)` → 按 `adapters/web.md` 清洗 → Write `raw/web/<id>.md`。
    - **编排成本**：type 识别每份约 1 次 LLM 调用（N 份 ≈ N 次，是本方案主要 token 开销）；超 `compile_batch_limit`（默认 10）分批 commit。归一化（ingest_front）本身是确定性管道，不烧 LLM token。
-   - **`.ingest-in/_index.json` 是瞬态 agent 决策清单，不进 manifest**（与 manifest 的 raw_hashes / adapter_version 严格分层；manifest 只记编卡产物，归一化行尾后字节口径（BL-26））。
+   - **`.ingest-in/_index.json` 是瞬态 agent 决策清单，不进 manifest**（与 manifest 的 raw_hashes / adapter_version 严格分层；manifest 只记编卡产物，归一化行尾后字节口径）。
    - compile 读 raw rglob → 卡 sources/origin/raw_hashes 自动跟实际路径（B2 目录式记 `raw/<type>/<id>/index.md`，扁平记 `raw/<type>/<id>.md`，新旧条目 compile 自动同步）。
    - 落 raw 后清理 `.ingest-in/` 对应暂存（agent 编排责任）。
 2. `python .claude/skills/llm-wiki/engine/compile.py --plan <vault>` → 算 sha256+adapter_version，输出待编译清单（未变跳过；alias 冲突前置；batch/journal 残留检测）。

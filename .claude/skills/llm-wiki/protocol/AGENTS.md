@@ -54,7 +54,7 @@ the agent 在 `vault/` 内接到"编译"指令后，按下列四段顺序执行�
 
   - `action` 标注本次操作（`created` / `updated` / `skipped:conflict` 等，非穷举）。
   - `tokens` / `model` 由 the agent 填本次编译实际用量与模型名（`--commit` 从 journal 取值落 log，本文 §5）。
-  - `baseline_content_hash` / `new_content_hash` 计算口径见 §3（基于**归一化行尾后字节**（`read_bytes()` 后 `replace(b"\r\n", b"\n")`），非 `.encode()`；BL-26 升级——免疫 Windows CRLF↔LF 漂移，对齐 protocol_version 口径）。
+  - `baseline_content_hash` / `new_content_hash` 计算口径见 §3（基于**归一化行尾后字节**（`read_bytes()` 后 `replace(b"\r\n", b"\n")`），非 `.encode()`；免疫 Windows CRLF↔LF 漂移，对齐 protocol_version 口径）。
 - session journal 是变更集**唯一来源**（`--commit` 不读 git diff）。
 
 ### ④ 调 compile.py --commit
@@ -106,7 +106,7 @@ topic 卡是手工/派生卡（无 raw，`origin=manual`），不走 §1 raw→c
   - the agent 向用户列冲突清单待裁定。
 - `--commit` 阶段再次重算磁盘 content_hash 校验（双重保险）。
 - 崩溃残留（staging 文件 / 非空 journal）由 `compile.py --recover` 清理（§3.5）；`lint.py` 亦报"卡存在但 manifest 无条目"。
-- **content_hash 计算口径**：写前乐观锁的 baseline、journal 的 `baseline_content_hash` / `new_content_hash`，凡算卡的 content_hash，须基于**归一化行尾后字节**（`read_bytes()` 后 `replace(b"\r\n", b"\n")`，对齐 `protocol_version` 口径），**不得**用内存字符串 `.encode()` 再 hash——否则 newline 转换会使 manifest 记录的 hash ≠ 磁盘字节，被 `lint.py` 的 `manifest_hash_stale`（SCHEMA §8.5）报为漂移。BL-26 升级：归一化行尾后字节免疫 Windows CRLF↔LF 漂移（compile.write_text 落盘 CRLF / git autocrlf / Obsidian 任一改 LF → 旧纯字节口径即误报 stale）；行尾非逻辑内容，归一后真正反映「内容是否变」。实现：Python `pathlib.Path.read_bytes().replace(b"\r\n", b"\n")`（`compile.py` 的 `compute_file_hash` 即此口径）。
+- **content_hash 计算口径**：写前乐观锁的 baseline、journal 的 `baseline_content_hash` / `new_content_hash`，凡算卡的 content_hash，须基于**归一化行尾后字节**（`read_bytes()` 后 `replace(b"\r\n", b"\n")`，对齐 `protocol_version` 口径），**不得**用内存字符串 `.encode()` 再 hash——否则 newline 转换会使 manifest 记录的 hash ≠ 磁盘字节，被 `lint.py` 的 `manifest_hash_stale`（SCHEMA §8.5）报为漂移。归一化行尾后字节免疫 Windows CRLF↔LF 漂移（compile.write_text 落盘 CRLF / git autocrlf / Obsidian 任一改 LF → 旧纯字节口径即误报 stale）；行尾非逻辑内容，归一后真正反映「内容是否变」。实现：Python `pathlib.Path.read_bytes().replace(b"\r\n", b"\n")`（`compile.py` 的 `compute_file_hash` 即此口径）。
 
 ## 3.5 库管理命令（归档 / 恢复 / 改名 / 崩溃恢复 · v1.6）
 

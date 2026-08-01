@@ -12,7 +12,7 @@
 
 1. [三轴分类（type / aliases / tags）](#1-三轴分类type--aliases--tags)
 2. [8 种 type + per-type 专属字段](#2-8-种-type--per-type-专属字段)
-2.5. [raw type 标准集（BL-3）](#25-raw-type-标准集raw-路径首段bl-3)
+2.5. [raw type 标准集](#25-raw-type-标准集raw-路径首段)
 3. [tags 命名规范](#3-tags-命名规范)
 4. [aliases 与 slug 规则](#4-aliases-与-slug-规则)
 5. [卡片 frontmatter 契约（通用模板）](#5-卡片-frontmatter-契约通用模板)
@@ -65,7 +65,7 @@
 
 ---
 
-## 2.5 raw type 标准集（raw 路径首段，BL-3）
+## 2.5 raw type 标准集（raw 路径首段）
 
 **raw type**（raw 路径首段 `raw/<type>/`）与 card type（§2，编卡产物）是**两层**——raw type 定来源形态，card type 定知识形态。固定 **6 类封闭集**，`doc` 兼任本地办公文档主类 + 通用兜底：
 
@@ -75,14 +75,14 @@
 | `paper` | 学术论文/研究报告 | `adapters/paper.md` |
 | `code` | 代码仓库/技术文档/README | `adapters/code.md` |
 | `chat` | 对话/讨论/QA | `adapters/chat.md` |
-| `doc` | Word/Excel/PPT/PDF 报告/本地笔记 + **通用兜底** | `adapters/doc.md`（BL-3 新建） |
+| `doc` | Word/Excel/PPT/PDF 报告/本地笔记 + **通用兜底** | `adapters/doc.md` |
 | `video` | 视频/音频转录（占位，非目标） | `adapters/video.md` |
 
 **单一源 + 镜像**：本表是 raw type 集合的真相源；`compile._BOOTSTRAP_RAW_TYPES`（bootstrap 建 raw 目录）与 `lint._RAW_TYPES`（`raw_type_unknown` 白名单）是镜像。`tests/test_lint.py` 契约测试断言三者一致。
 
 **raw type ≠ card type**：`doc` 等仅定 raw 路径首段；编卡 card type（§2 八种）由 agent 按内容性质自主选——document 类 raw 常编 `source` 或 `concept`。`adapter_version` 按 raw type 算（`compile.py` commit_session，L3 口径）。
 
-**护栏（lint `raw_type_unknown`，Task 2 实现）**：raw 路径首段 ∉ 上表 6 类 → lint warning。兜底自动归一化（BL-3 ingest_front）误造第 7 个 type 时兜住。
+**护栏（lint `raw_type_unknown`，Task 2 实现）**：raw 路径首段 ∉ 上表 6 类 → lint warning。兜底自动归一化（ingest_front）误造第 7 个 type 时兜住。
 
 ---
 
@@ -176,7 +176,7 @@ hash: <sha256-of-raw>                   # 人类可读镜像，compile/lint 不�
 | `summary` | 是 | string | 一句话摘要；纯文本**不含 `[[ ]]`**；≤60 字符；概括本卡核心；topic 枢纽定位句的唯一源（F2） |
 | `aliases` | 是 | list | 其他名字；大小写不敏感全局唯一（§4.4） |
 | `tags` | 是 | list | 嵌套命名空间，禁裸 tag（§3） |
-| `sources` | **仅 `source` 型必填** | list | 指向 raw 路径——扁平 `raw/<type>/<id>.md` 或 B2 目录式 `raw/<type>/<id>/index.md`（带图，BL-24 扩展）；其他型省略。`source` 卡正文 `## 原文` 段由 compile 机械注入（据本字段，BL-32） |
+| `sources` | **仅 `source` 型必填** | list | 指向 raw 路径——扁平 `raw/<type>/<id>.md` 或 B2 目录式 `raw/<type>/<id>/index.md`（带图）；其他型省略。`source` 卡正文 `## 原文` 段由 compile 机械注入（据本字段） |
 | `status` | 是 | enum | `draft\|stable\|stale`（§7） |
 | `confidence` | 是 | enum | `high\|medium\|low`（§7） |
 | `created` | 是 | date | `YYYY-MM-DD` |
@@ -277,7 +277,7 @@ hash: <sha256-of-primary-raw>
 <摘要正文>
 
 ## 原文
-<!-- BL-32：本段由 compile --commit 机械注入（据 frontmatter sources 生成 markdown link，agent 不手写） -->
+<!-- 本段由 compile --commit 机械注入（据 frontmatter sources 生成 markdown link，agent 不手写） -->
 - 📄 [Karpathy "Compile-Time RAG" gist](../../raw/web/karpathy-ctrag.md)
 
 ## 相关
@@ -559,7 +559,7 @@ committed 文件：`vault/.compile-manifest.json`（vault 根）。以 **card sl
 - `regen_index` 只扫 `wiki/`（`_iter_wiki_cards` 不扫 `archive/`）→ INDEX 自动排除归档卡，零额外适配。
 - lint 链接图（orphan 入链计数 / broken_link）只扫 `wiki/` 卡 → 归档卡不参与 orphan 判定、入链不计。
 - lint manifest 反向同步检查（`manifest_dangling_entry`）跳过 `archived=true` 条目：归档卡在 `archive/` 不在 `wiki/`，manifest 保留 `archived=true` 条目作软删除标记，非 dangling。
-- lint manifest hash 一致性检查（`manifest_hash_stale`）：卡存在 + manifest 有 `content_hash` 但 ≠ 磁盘卡字节 hash（**归一化行尾后字节口径**，`compute_file_hash` 内 replace CRLF→LF）。warning。兜底被改未重 commit。（BL-1；BL-26 升级口径免疫 CRLF 漂移）
+- lint manifest hash 一致性检查（`manifest_hash_stale`）：卡存在 + manifest 有 `content_hash` 但 ≠ 磁盘卡字节 hash（**归一化行尾后字节口径**，`compute_file_hash` 内 replace CRLF→LF）。warning。兜底被改未重 commit。（归一化口径免疫纯 CRLF 漂移）
 - lint manifest 协议版本检查（`protocol_stale`）：卡 manifest 条目含 `protocol_version`（= `sha256(AGENTS.md+SCHEMA.md)` 内容字节、行尾归一 CRLF→LF，记录本卡编译时的协议版本）；条目无 `protocol_version` 或 ≠ 当前 `compute_protocol_version()` → 报 `protocol_stale`，列入「待重编清单」。warning。协议（AGENTS/SCHEMA）变更后，旧卡落此清单提示重编（重编 commit 刷新 `protocol_version`、自动掉出清单）。（Phase V）
 - 引用归档卡的活跃卡（`[[archived-slug]]`）由 lint `references_archived` 报告（非 `broken_link`）：`broken_link` 先查 manifest，target 是 `archived=true` 的 slug → 报 `references_archived`。
 

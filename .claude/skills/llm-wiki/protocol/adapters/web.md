@@ -61,7 +61,7 @@ hash: <sha256-of-primary-raw>
 
 **`sources` vs `## 原文链接` 区别**：frontmatter `sources: [raw/web/<id>.md]` 是**内部 raw 路径**（机械用：hash 比对 / manifest 追溯，编译器读）；正文 `## 原文链接` 下的 URL 是**外部原文链接**（人读：溯源源网页）。两者不混。
 
-## 清洗规则（BL-3 充实，原 T4-充实）
+## 清洗规则
 
 **web-reader 输出含 chrome，agent 落 raw/web/ 前按此清洗**：
 
