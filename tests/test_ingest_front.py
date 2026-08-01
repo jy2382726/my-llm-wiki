@@ -738,6 +738,34 @@ def test_place_raw_images_stem_with_space_and_paren(tmp_path):
     assert f"{stem}.images/" not in md_out   # stem 前缀已剥
 
 
+def test_place_raw_images_does_not_cross_link_boundary(tmp_path):
+    """BL-34 修复回归测：同行两图链时，正则前缀 (?:(?!]\().)*? 负向前瞻 ]( 防止 re.sub 跨链静默删除。
+    场景：第一链 ![](diagrams/flow.png)（非 images/）+ 第二链 <stem>.images/x.jpg（需规整）；
+    旧正则 .*? 会跨过第一链的 ) 甚至第二链的 ]( → 第一链被吞；新正则停在 ]( → 两链都保留。"""
+    import ingest_front
+    v = tmp_path / "vault"
+    stem = "doc-with-two-images"
+    raw_id = "two-img-test"
+    img_dir = v / ".ingest-in" / f"{stem}.images"
+    img_dir.mkdir(parents=True)
+    (img_dir / "flow.png").write_bytes(b"PNG")
+    (img_dir / "x.jpg").write_bytes(b"JPG")
+    raw_dir = v / "raw" / "doc" / raw_id
+    raw_dir.mkdir(parents=True)
+    # 同行两图链：第一链非 images/（该保留），第二链需规整
+    (raw_dir / "index.md").write_text(
+        "![](diagrams/flow.png) ![](stem.images/x.jpg)", encoding="utf-8")
+    n = ingest_front.place_raw_images(v, stem, "doc", raw_id)
+    assert n == 2
+    md_out = (raw_dir / "index.md").read_text(encoding="utf-8")
+    # 关键断言：第一链仍存在（未吞）
+    assert "![](diagrams/flow.png)" in md_out
+    # 第二链已规整成裸 images/
+    assert "![](images/x.jpg)" in md_out
+    # 旧前缀已剥
+    assert "stem.images/" not in md_out
+
+
 def test_place_raw_images_noop_when_no_images(tmp_path):
     """.ingest-in/<stem>.images/ 不存在 → no-op，返 0，不建 raw/<id>/images/、不改 md。"""
     import ingest_front
