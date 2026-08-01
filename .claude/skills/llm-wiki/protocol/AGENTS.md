@@ -31,7 +31,7 @@ the agent 在 `vault/` 内接到"编译"指令后，按下列四段顺序执行�
   - 算每 raw 的 `sha256 + adapter_version`（= `adapters/<type>.md` 内容 sha256），与 `.compile-manifest.json`（含 `protocol_version` 字段——记录本卡编译时的协议版本，与当前协议版本不一致触发 `protocol_stale` 重编译）比对，输出**待编译清单**（SCHEMA §8.3）；
   - alias 唯一性预检（SCHEMA §4.4）：冲突卡剔除出本次清单、其余照常；
   - 顺手 `--sync` 把新出现的 wiki 卡注册进 manifest（`origin=manual`）。
-- **plan 是 raw 同步检测的唯一主动入口**：raw 内容改了（raw `sha256` ≠ manifest 记录值，即 `raw_hashes` 失配），**lint 不主动报**——lint 是被动工具，agent / 用户不跑就不知道；只有 `--plan` 在每次编译前算 raw sha256 vs manifest 才**主动**检测 raw 是否改、source 卡是否过期。故「lint 0 finding」**不代表** raw 无改动——必跑 `--plan` 才知；这也是上条「编译前必先 plan」的根本原因。
+- **plan 是 raw 同步检测的唯一自动入口**：lint **现报** `raw_hashes_stale`（raw `sha256` ≠ manifest 记录值，即 `raw_hashes` 失配；对 manifest 锚定的**已注册** raw 全覆盖），但 lint 是**被动**工具——须 agent / 用户运行才报、不自动，且**不扫 `raw/` 下未注册的新加 raw**（无 manifest 锚点则无对比对象，lint 静默）。故「lint 0 finding」**仍不代表** raw 无改动（须人记得跑 + 未注册新 raw 不扫）。`--plan` 在每次编译前算 raw sha256 vs manifest，是**自动**全面检测（铁律第一步、不依赖人记得、覆盖已注册全量）——这是上条「编译前必先 plan」的根本原因。
 - 清单空 → raw 同步完整且无待编卡，无事可做，停止。
 
 ### ② 编译单卡（1 主卡 + 关联卡）
