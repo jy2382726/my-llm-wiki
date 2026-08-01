@@ -30,6 +30,7 @@ load_manifest / _iter_wiki_cards。stdlib 优先（pathlib/re/datetime/fnmatch�
     - topic_structure（type=topic 卡缺 Dataview 块 / ![[嵌入]] / 静态 [[列表]] 任一区）
     - raw_lost（卡 raw_hashes 指向的 raw 文件不存在；全源失联=可归档候选，部分失联=警告）
     - raw_hashes_stale（raw 文件存在但 sha256 ≠ manifest 记录；raw 已改待重编；warning；与 raw_lost 互补——失联走 raw_lost 不重复报）
+    - raw_type_unknown（raw 路径首段 ∉ 6 类封闭集；warning；BL-3）
     - references_archived（活跃卡 [[slug]] 指向归档卡；broken_link 改查 manifest 分流）
     - protocol_stale（卡 protocol_version ≠ 当前协议指纹；候选重编清单；warning；§9.4）
 
