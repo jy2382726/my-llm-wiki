@@ -476,8 +476,7 @@ def test_rc0_when_all_unsupported(tmp_path, monkeypatch, capsys):
     rc = ingest_front.main([str(src), str(v)])
     assert rc == 0  # 全 unsupported（无 failed）→ rc=0，不再误 rc=2
     err = capsys.readouterr().err.lower()
-    assert "warning" in err
-    assert "unsupported" in err  # 精确指向 unsupported warning（区分前置 token/mineru warning）
+    assert "份 unsupported" in err  # 精确钉 BL-21 unsupported warning 文案「N 份 unsupported」（前置 markitdown/token/reachable warning 不含此短语）
 
 
 def test_rc0_partial_failure(tmp_path, monkeypatch):
