@@ -1882,6 +1882,40 @@ def test_migrate_protocol_version_force_refreshes_stale(tmp_path):
     assert compile.migrate_protocol_version(str(root), force=True) == {"migrated": []}
 
 
+def test_derive_sources_fields_three_branches(tmp_path):
+    """BL-36①③：_derive_sources_fields 三分支——
+    sources 非空：origin=sources[0]、raw_hashes 各源、av=主源 raw_type；
+    sources 空 + fallback_raw 存在：origin=fallback_raw、raw_hashes={}、av=raw_type；
+    sources 空 + 无 fallback：manual / {} / ''。"""
+    import compile
+    root = _setup_minimal_vault(tmp_path)
+    _, a_rel = _write_raw(root, "web", "a", "raw A\n")
+    _, b_rel = _write_raw(root, "web", "b", "raw B\n")
+    ha = compute_file_hash(root / a_rel)
+    av_web = compute_adapter_version(PROTOCOL_DIR / "adapters", "web")
+    # 分支1：sources 非空（多源）
+    origin, raw_hashes, av = compile._derive_sources_fields(
+        str(root), [a_rel, b_rel])
+    assert origin == a_rel
+    assert raw_hashes == {a_rel: ha, b_rel: compute_file_hash(root / b_rel)}
+    assert av == av_web
+    # 分支2：sources 空 + fallback_raw 存在
+    origin, raw_hashes, av = compile._derive_sources_fields(
+        str(root), [], fallback_raw=a_rel)
+    assert origin == a_rel
+    assert raw_hashes == {}
+    assert av == av_web
+    # 分支3：sources 空 + fallback_raw 不存在
+    origin, raw_hashes, av = compile._derive_sources_fields(
+        str(root), [], fallback_raw="raw/web/missing.md")
+    assert origin == "manual"
+    assert raw_hashes == {}
+    assert av == ""
+    # 分支4：sources 空 + 无 fallback
+    origin, raw_hashes, av = compile._derive_sources_fields(str(root), [])
+    assert origin == "manual" and raw_hashes == {} and av == ""
+
+
 def test_rederive_raw_hashes(tmp_path):
     """T3：rederive_raw_hashes 按 wiki 卡 frontmatter sources 重算 manifest
     raw_hashes/origin/adapter_version（与 sync/commit 口径一致），修复历史漏记。

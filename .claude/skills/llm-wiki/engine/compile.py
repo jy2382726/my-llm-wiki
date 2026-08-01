@@ -664,6 +664,29 @@ def _derive_raw_hashes(root, sources):
     return hashes
 
 
+def _derive_sources_fields(root, sources, fallback_raw=None):
+    """origin / raw_hashes / adapter_version 派生（commit/sync/recover/rederive 四入口统一）。
+    - sources 非空：origin=sources[0]、raw_hashes=_derive_raw_hashes(sources)、av=主源 raw_type；
+    - sources 空 + fallback_raw（commit/recover 传 journal raw）文件存在：origin=fallback_raw、raw_hashes={}、av=raw_type；
+    - 否则：manual / {} / ''。
+    recover 调后须将 av 覆盖为 ''（manifest 临时态，下次 commit 重建）。
+    origin/av 统一消除「journal raw vs sources[0]」两派；raw_hashes 仍由 _derive_raw_hashes 管。"""
+    if sources:
+        primary = sources[0].replace("\\", "/")
+        raw_hashes = _derive_raw_hashes(root, sources)
+    elif fallback_raw and (Path(root) / fallback_raw).exists():
+        primary = fallback_raw.replace("\\", "/")
+        raw_hashes = {}
+    else:
+        return ("manual", {}, "")
+    raw_type = ""
+    parts = Path(primary).as_posix().replace("\\", "/").split("/")
+    if len(parts) > 1 and parts[0] == "raw":
+        raw_type = parts[1]
+    av = compute_adapter_version(PROTOCOL_DIR / "adapters", raw_type) if raw_type else ""
+    return (primary, raw_hashes, av)
+
+
 def compute_adapter_version(adapters_dir, type) -> str:
     """adapters/<type>.md 文件内容的 sha256（hex）。若无该 adapter 文件，返回 ""。"""
     ap = Path(adapters_dir) / f"{type}.md"
