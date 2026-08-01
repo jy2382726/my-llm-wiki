@@ -666,6 +666,7 @@ def _derive_raw_hashes(root, sources):
 
 def _derive_sources_fields(root, sources, fallback_raw=None):
     """origin / raw_hashes / adapter_version 派生（commit/sync/recover/rederive 四入口统一）。
+    前置：`sources` 须为 `_normalize_sources` 归一化后的 list[str]（本 helper 不再归一，调用方负责）。
     - sources 非空：origin=sources[0]、raw_hashes=_derive_raw_hashes(sources)、av=主源 raw_type；
     - sources 空 + fallback_raw（commit/recover 传 journal raw）文件存在：origin=fallback_raw、raw_hashes={}、av=raw_type；
     - 否则：manual / {} / ''。
