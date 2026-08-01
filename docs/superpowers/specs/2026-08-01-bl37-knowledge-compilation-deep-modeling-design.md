@@ -136,26 +136,26 @@ b、c 是 agent 判断密集的语义工作 → **引导**（判据 + 启发式�
 
 ```python
 def _check_isolated_source(c, inbound, findings):
-    """isolated_source：source 卡既无出链又无入链 → warning。
+    """isolated_source：source 卡既无出链又无入链 → warning（BL-37）。
     提示 agent 评估分层建模（§2.2）/ 网络融入（§2.3）。与 orphan lint 不同——
     orphan（SCHEMA §10.2）豁免 source（靠被反链衡量）；本 rule 专查 source 连接度。
     standalone: true 声明独立主题（如 aorijing 评估报告）豁免。
-    签名同构 _check_orphan(c, inbound, findings)——inbound 由 run_lint 统一算好（_count_inbound）。"""
-    if c.get("type") != "source":
+    签名同构 _check_orphan(c, inbound, findings)——c["fm"]/c["body"]/c["slug"]，
+    inbound 由 run_lint 统一算好（_count_inbound）。"""
+    if not c["fm"] or c["fm"].get("type") != "source":
         return
-    if c["frontmatter"].get("standalone") is True:        # 豁免
+    if c["fm"].get("standalone") == "true":                # 豁免（字符串，parse_card 不解析 bool）
         return
     outlinks = list(_extract_links(_strip_fenced_blocks(c["body"])))  # 全卡出链（去围栏）
-    inlinks = inbound.get(c["slug"], 0)                    # 活跃卡入链
-    if not outlinks and not inlinks:
+    if not outlinks and inbound.get(c["slug"], 0) == 0:    # 无出链且无入链
         findings.append({"rule": "isolated_source", "slug": c["slug"],
-                         "severity": "warning", "line": 0,
+                         "severity": "warning",
                          "msg": "source 卡孤立（无出链/入链）：评估分层建模或网络融入，或标 standalone: true 声明独立主题"})
 ```
 
 - **链接口径**：入链复用 lint 现有 `_count_inbound`（内部用 `build_link_index`，只扫 `wiki/` 活跃卡、不计归档/INDEX 纯文本/Dataview 块，SCHEMA §10.2）；出链用 `_extract_links` + `_strip_fenced_blocks`（去围栏防代码块 `[[ ]]` 误计）。两者对称。
 - **与 orphan 区分**：orphan lint 豁免 source（§10.2）；`isolated_source` 专查 source（concept/entity 的孤立仍归 orphan）。两者 rule 名/维度不同，不重复。
-- **豁免字段 `standalone`**：新增可选 frontmatter 字段（bool，默认 false）。声明独立主题（aorijing 类）豁免 `isolated_source`。**三处同步**：SCHEMA §5 字段总览 + **§5.1 canonical 字段顺序表**（建议列在 `status` 前，作 source 专属可选字段）+ §6.3 source 模板注释；engine 侧 compile.py `_FM_FIELD_ORDER`（§5.1 序列化器镜像）同步加 standalone，否则 `rename_card` 等 reformat 会把 standalone 挪到末尾（不破坏 parse，但与模板位置不一致 + git diff 噪音）。
+- **豁免字段 `standalone`**：新增可选 frontmatter 字段（取值 `true`/`false`，缺省=不豁免）。声明独立主题（aorijing 类）豁免 `isolated_source`。lint 判定 `fm.get("standalone") == "true"`（**字符串比较**——`parse_card._parse_scalar` 不解析 bool，与 `status`/`confidence` 同为字符串字段，故无需改 `_scalar_str`/`_parse_scalar`，round-trip 稳定）。**三处同步**：SCHEMA §5 字段总览 + **§5.1 canonical 字段顺序表**（建议列在 `status` 前，作 source 专属可选字段）+ §6.3 source 模板注释；engine 侧 compile.py `_FM_FIELD_ORDER`（§5.1 序列化器镜像）同步加 standalone，否则 `rename_card` 等 reformat 会把 standalone 挪到末尾（不破坏 parse，但与模板位置不一致 + git diff 噪音）。
 
 ### 2.6 engine 不动的论证
 
