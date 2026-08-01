@@ -12,7 +12,7 @@ sync_manifest / plan_compile）+ `regen_index`（T5c）+ `commit_session`（T5d�
 CLI（spec 附录 C7 / SCHEMA §8）：
     compile.py --plan [path]            # 算每 raw 的 sha256 + adapter_version，与 manifest 比对输出待编译清单；alias 唯一性预检（SCHEMA §4.4）
     compile.py --commit <sid>           # 读 session journal 作变更集；提交校验通过后原子更新 manifest/INDEX/log，清空 journal
-    compile.py --sync                   # 新出现的 wiki 卡注册进 manifest（origin=manual，raw_hashes={}）
+    compile.py --sync                   # 新出现的 wiki 卡注册进 manifest（source 卡按 frontmatter sources 建 raw_hashes，manual 卡 origin=manual/raw_hashes={}）
     compile.py --archive [--apply]      # 归档 raw 失联的单源卡到 archive/（F3 · dry-run / --apply 执行）
     compile.py --restore <slug>         # 恢复归档卡到 wiki/（F3）
     compile.py --recover [path]         # 崩溃恢复：收敛 manifest 到与磁盘一致态（附录 C2 v1.6 · F7 · 实现中，main 友好提示）
@@ -351,8 +351,7 @@ def _inject_source_links(card_path, sources, title) -> bool:
     返回是否改写（True=注入；False=幂等跳过 / sources 空）。"""
     if not sources:
         return False
-    src_list = sources if isinstance(sources, list) else [sources]
-    src_list = [s for s in src_list if isinstance(s, str) and s.strip()]
+    src_list = _normalize_sources(sources)
     if not src_list:
         return False
     raw_bytes = card_path.read_bytes()
@@ -644,14 +643,24 @@ def compute_file_hash(path) -> str:
     return hashlib.sha256(Path(path).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
-def _derive_raw_hashes(root, raw):
-    """raw_hashes 推导（BL-11）：raw 文件存在 → {规范路径: compute_file_hash}；否则 {}。
-    commit_session 与 recover 注册块共用，保证 raw_hashes 口径一致。
-    origin / adapter_version 由调用方按各自语义处理（commit：文件不在=manual；
-    recover：保留 raw 路径 / adapter_version 下次 commit 重建）——本 helper 只管 raw_hashes。"""
-    if raw and (Path(root) / raw).exists():
-        return {raw.replace("\\", "/"): compute_file_hash(Path(root) / raw)}
-    return {}
+def _normalize_sources(sources):
+    """规范化 frontmatter `sources` 字段为 list[str]：标量→单元素 list，
+    过滤非 str / 空白元素。raw_hashes 派生与 ## 原文 段注入共用，保证两路同口径（DRY）。"""
+    src_list = sources if isinstance(sources, list) else [sources]
+    return [s for s in src_list if isinstance(s, str) and s.strip()]
+
+
+def _derive_raw_hashes(root, sources):
+    """raw_hashes 推导：source 卡 frontmatter `sources`（权威多源列表）为真相源——
+    遍历每个 source，**存在**的文件记 {规范路径: compute_file_hash}（路径 \\→/），
+    不存在的源不记（与单源「文件存在才记」一致）。commit/sync/recover 共用，口径统一。
+    origin / adapter_version 由调用方按各自语义处理（commit：journal raw 主源；
+    sync：sources[0] 主源；recover：entry raw 主源）——本 helper 只管 raw_hashes。"""
+    hashes = {}
+    for src in sources:
+        if src and (Path(root) / src).exists():
+            hashes[src.replace("\\", "/")] = compute_file_hash(Path(root) / src)
+    return hashes
 
 
 def compute_adapter_version(adapters_dir, type) -> str:
@@ -754,11 +763,13 @@ def build_link_index(vault_root) -> tuple[set, dict]:
 
 
 def sync_manifest(vault_root) -> list[str]:
-    """扫 wiki/ 找 manifest 未登记的卡，注册（origin='manual', raw_hashes={}），
-    写回 .compile-manifest.json，返回新登记的 slug 列表。
+    """扫 wiki/ 找 manifest 未登记的卡，注册，写回 .compile-manifest.json，
+    返回新登记的 slug 列表。
 
-    L4 裁决（brief §5）：一律 manual，不为 source 卡读 sources 建 raw 关联。
-    其他字段：type（frontmatter）、content_hash（卡字节 sha256）、adapter_version=""、
+    按 frontmatter sources 建 raw_hashes（source 卡）/ {}（manual 卡）：
+    有 sources → origin=sources[0]、raw_hashes 各源、adapter_version 主源 raw_type；
+    无 sources → origin=manual、raw_hashes={}、adapter_version=""。
+    其他字段：type（frontmatter）、content_hash（卡字节 sha256）、protocol_version、
     last_session=""、updated（frontmatter，缺则 ""，不造日期）。"""
     root = Path(vault_root)
     manifest = load_manifest(root)
@@ -767,12 +778,26 @@ def sync_manifest(vault_root) -> list[str]:
         if slug in manifest:
             continue
         card_path = root / "wiki" / tdir / f"{slug}.md"
+        sources = _normalize_sources(fm.get("sources"))
+        if sources:
+            origin = sources[0].replace("\\", "/")
+            raw_hashes = _derive_raw_hashes(root, sources)
+            raw_type = ""
+            raw_parts = Path(sources[0]).as_posix().replace("\\", "/").split("/")
+            if len(raw_parts) > 1 and raw_parts[0] == "raw":
+                raw_type = raw_parts[1]
+            adapter_version = (compute_adapter_version(PROTOCOL_DIR / "adapters", raw_type)
+                               if raw_type else "")
+        else:
+            origin = "manual"
+            raw_hashes = {}
+            adapter_version = ""
         manifest[slug] = {
             "type": fm.get("type", ""),
-            "origin": "manual",
-            "raw_hashes": {},
+            "origin": origin,
+            "raw_hashes": raw_hashes,
             "content_hash": compute_file_hash(card_path),
-            "adapter_version": "",
+            "adapter_version": adapter_version,
             "protocol_version": compute_protocol_version(),
             "last_session": "",
             "updated": fm.get("updated", "") or "",
@@ -1127,7 +1152,7 @@ def commit_session(sid, vault_root) -> dict:
         raw_hashes, origin, adapter_version = {}, "manual", ""
         if raw and (root / raw).exists():
             origin = raw.replace("\\", "/")
-            raw_hashes = _derive_raw_hashes(root, raw)   # BL-11：与 recover 共用 helper
+            raw_hashes = _derive_raw_hashes(root, _normalize_sources(fm.get("sources")))   # BL-11：与 recover 共用 helper
             raw_type = ""
             raw_parts = Path(raw).as_posix().replace("\\", "/").split("/")
             if len(raw_parts) > 1 and raw_parts[0] == "raw":
@@ -1546,6 +1571,12 @@ def recover(vault_root) -> dict:
         staging_exists = staging_path.exists()
 
         if actual_hash is not None:
+            # 卡在磁盘：读 frontmatter 供注册块算 raw_hashes（FORWARD/DEGRADE 共用；幂等，磁盘真值裁决）
+            try:
+                rec_fm, _ = parse_card(str(card_path))
+            except Exception:
+                rec_fm = {}
+            rec_raw_hashes = _derive_raw_hashes(root, _normalize_sources(rec_fm.get("sources")))
             # 卡在磁盘
             if actual_hash == new_hash:
                 # FORWARD：已落盘 → manifest content_hash = new_hash
@@ -1556,7 +1587,7 @@ def recover(vault_root) -> dict:
                     manifest[slug] = {
                         "type": _dir_to_type(dir_name),
                         "origin": (entry.get("raw") or "manual").replace("\\", "/"),
-                        "raw_hashes": _derive_raw_hashes(root, entry.get("raw")),  # BL-11
+                        "raw_hashes": rec_raw_hashes,
                         "content_hash": actual_hash,
                         "adapter_version": "",
                         "protocol_version": compute_protocol_version(),
@@ -1575,7 +1606,7 @@ def recover(vault_root) -> dict:
                     manifest[slug] = {
                         "type": _dir_to_type(dir_name),
                         "origin": (entry.get("raw") or "manual").replace("\\", "/"),
-                        "raw_hashes": _derive_raw_hashes(root, entry.get("raw")),  # BL-11
+                        "raw_hashes": rec_raw_hashes,
                         "content_hash": actual_hash,
                         "adapter_version": "",
                         "protocol_version": compute_protocol_version(),
