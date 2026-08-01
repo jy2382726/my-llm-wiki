@@ -155,7 +155,7 @@ status: stable                          # draft|stable|stale（生命周期）
 confidence: high                        # high|medium|low（认知可靠度，与 status 正交）
 created: 2026-07-12
 updated: 2026-07-12
-hash: <sha256-of-raw>                   # 增量编译用
+hash: <sha256-of-raw>                   # 人类可读镜像，compile/lint 不校验
 ---
 
 # 编译时 RAG
@@ -181,7 +181,7 @@ hash: <sha256-of-raw>                   # 增量编译用
 | `confidence` | 是 | enum | `high\|medium\|low`（§7） |
 | `created` | 是 | date | `YYYY-MM-DD` |
 | `updated` | 是 | date | `YYYY-MM-DD`；bump 规则见 §14 |
-| `hash` | 否 | string | 人类可读镜像，compile/lint 不校验；raw 真相见 manifest `raw_hashes`（§8.3） |
+| `hash` | 否 | string | 人类可读镜像，compile/lint 不校验；raw 真相见 manifest `raw_hashes`（§8.1） |
 | `<per-type 专属字段>` | 视 type | — | 见 §2 与 §6 |
 
 ### 5.1 frontmatter 序列化规范（F9 · compile.py 序列化器统一）
@@ -539,7 +539,7 @@ committed 文件：`vault/.compile-manifest.json`（vault 根）。以 **card sl
 
 - **raw 侧** = `raw/<type>/<id>.md` 文件字节。
 - **卡侧** = 卡文件字节（`content_hash`）。
-- **frontmatter `hash` 字段**：人类可读镜像，**compile/lint 不校验**（非必填）；raw 真相见 manifest `raw_hashes`（§8.3）。既写则按以下惯例。
+- **frontmatter `hash` 字段**：人类可读镜像，**compile/lint 不校验**（非必填）；raw 真相见 manifest `raw_hashes`（§8.1）。既写则按以下惯例。
 - **多源卡**：`raw_hashes` 记各源（真相源）；frontmatter `hash` 字段记**主源** hash。
 - **衍生 / 手写卡**（`origin=manual`、`raw_hashes={}`，**跨任意 type**——如统领 concept、topic 枢纽）：frontmatter `hash` 填 `""`（无主源 raw；§6.4 topic 模板同此），manifest 侧 `raw_hashes={}` 自洽。此类卡不随某条 raw 变更触发 recompile（多源衍生卡的源追踪属设计开放问题，不在本契约钉死）。
 
