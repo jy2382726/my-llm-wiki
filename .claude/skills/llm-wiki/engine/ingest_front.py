@@ -270,6 +270,7 @@ def convert_mineru(file: Path, token: str = None, model: str = None):
     curl_cffi（PUT 是唯一例外）。"""
     import io, zipfile
     from curl_cffi import requests as _cffi
+    from curl_cffi.requests.exceptions import Timeout as _CffiTimeout, ConnectionError as _CffiConnError
     images = {}  # 失败路径默认空，ok 路径在 zip 解析段填充
     token = token or _read_mineru_token()
     model = model or _read_mineru_model()
@@ -336,6 +337,10 @@ def convert_mineru(file: Path, token: str = None, model: str = None):
         return md, "ok", None, images
     except ModuleNotFoundError:
         return None, "failed", "MinerU 需 curl_cffi：pip install curl_cffi（urllib/requests 被 cdn-mineru anti-bot 拒）", {}
+    except _CffiTimeout:
+        return None, "failed", "MinerU 网络超时（POST/轮询/CDN 任一步超时），检查网络或文档过大", {}
+    except _CffiConnError:
+        return None, "failed", "MinerU 不可达（网络/DNS/拒绝连接），检查连接", {}
     except Exception as e:
         return None, "failed", f"MinerU 异常: {e}", {}
 

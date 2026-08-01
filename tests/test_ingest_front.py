@@ -350,6 +350,36 @@ def test_convert_mineru_token_err_mapped(tmp_path, monkeypatch):
     assert "token" in err and "MINERU_API_KEY" in err  # _map_mineru_err 映射
 
 
+def test_convert_mineru_timeout_message(tmp_path, monkeypatch):
+    """BL-22: POST 抛 curl_cffi Timeout → status=failed + err 含「超时」方向可辨。
+    patch 模块级 curl_cffi.requests.post（_cffi 是其函数内引用，patch 等效——见 test:202 惯例）。"""
+    pytest.importorskip("curl_cffi")
+    import ingest_front, curl_cffi.requests
+    from curl_cffi.requests.exceptions import Timeout as _CffiTimeout
+    def boom(*a, **k):
+        raise _CffiTimeout("connect timed out")
+    monkeypatch.setattr(curl_cffi.requests, "post", boom)
+    pdf = tmp_path / "x.pdf"; pdf.write_bytes(b"%PDF-1.4 x")
+    md, status, err, _ = ingest_front.convert_mineru(pdf, "tok", "vlm")
+    assert status == "failed" and md is None
+    assert "超时" in err  # 细分文案，非「MinerU 异常」兜底
+
+
+def test_convert_mineru_connerror_message(tmp_path, monkeypatch):
+    """BL-22: POST 抛 curl_cffi ConnectionError → status=failed + err 含「不可达」方向可辨。
+    ConnectionError 含 DNSError 等子类，一把抓够（brief L22）。"""
+    pytest.importorskip("curl_cffi")
+    import ingest_front, curl_cffi.requests
+    from curl_cffi.requests.exceptions import ConnectionError as _CffiConnError
+    def boom(*a, **k):
+        raise _CffiConnError("dns fail")
+    monkeypatch.setattr(curl_cffi.requests, "post", boom)
+    pdf = tmp_path / "x.pdf"; pdf.write_bytes(b"%PDF-1.4 x")
+    md, status, err, _ = ingest_front.convert_mineru(pdf, "tok", "vlm")
+    assert status == "failed" and md is None
+    assert "不可达" in err  # 细分文案，非「MinerU 异常」兜底
+
+
 def test_pdf_uses_markitdown_when_switch_off(tmp_path, monkeypatch):
     """INGEST_PDF_BACKEND=markitdown 时 pdf 走本地 markitdown，不触 MinerU（convert_mineru 不应被调）。"""
     import ingest_front
