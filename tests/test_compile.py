@@ -538,7 +538,11 @@ def test_commit_plan_roundtrip_skips_unchanged(tmp_path):
     v = tmp_path / "vault"; _setup_minimal_vault(v)
     _, raw_rel = _write_raw(v, "web", "foo", "raw body\n")
     # journal raw=raw/web/foo.md（raw_type=web）；staging 卡 type=concept（≠raw_type）
-    _write_staging_card(v, "foo")
+    # T1：raw_hashes 从卡 frontmatter `sources` 派生 → staging 卡须带 sources（与 journal raw 对齐），
+    # 否则 commit 写 raw_hashes={} → plan 反查不到 raw → 不 skip。_write_staging_card 无 sources 参数，故用 _write_staging_full。
+    _write_staging_full(v, "foo",
+                        f'id: foo\ntype: concept\ntitle: T\nstatus: stable\n'
+                        f'updated: 2026-07-13\nsources: ["{raw_rel}"]\nhash: ""')
     h_foo = _staging_hash(v, "foo")
     _write_journal(v, sid="s1", card="foo", new_content_hash=h_foo, raw=raw_rel)
     commit_session("s1", str(v))
@@ -1679,7 +1683,10 @@ def test_recover_registers_raw_hashes(tmp_path):
     # created 卡：已落盘（FORWARD 分支：actual_hash == new_hash）
     slug = "newcard"
     card = v / "wiki" / "concepts" / f"{slug}.md"
-    card.write_text("---\nid: newcard\ntype: concept\n---\n# new\n", encoding="utf-8")
+    # T1：recover raw_hashes 从卡 frontmatter `sources` 派生 → 卡须带 sources（与 journal raw 对齐），
+    # 否则 rec_raw_hashes={} → 断言 fail。
+    card.write_text(f"---\nid: newcard\ntype: concept\nsources: [\"{raw_rel}\"]\n---\n# new\n",
+                    encoding="utf-8")
     card_hash = compute_file_hash(card)
 
     # journal：created + raw（用反斜杠写，验证 helper 规范化）
@@ -2002,6 +2009,13 @@ def test_source_links_multi_sources(tmp_path):
     card = (v / "wiki" / "sources" / "src1.md").read_text(encoding="utf-8")
     assert card.count("- 📄") == 2
     assert "../../raw/web/a.md" in card and "../../raw/web/b.md" in card
+    # T1 回归：多源全进 raw_hashes（Gap2 修复核心——修前只 journal raw 主源 a 进 raw_hashes）
+    m = load_manifest(vault_root=str(v))
+    a_rel, b_rel = "raw/web/a.md", "raw/web/b.md"
+    assert m["src1"]["raw_hashes"] == {
+        a_rel: compute_file_hash(v / a_rel),
+        b_rel: compute_file_hash(v / b_rel),
+    }
 
 
 def test_source_links_byte_preserving(tmp_path):
@@ -2021,3 +2035,56 @@ def test_source_links_byte_preserving(tmp_path):
     assert b"\r\n" in card_bytes                          # CRLF 保留（未翻成 LF）
     assert "## 原文".encode() in card_bytes
     assert b"\r\r\n" not in card_bytes                    # 无双重污染
+
+
+# ============================================================================
+# T1 多源 raw_hashes 回归——sync / recover 注册块按 frontmatter `sources` 派生
+# ============================================================================
+
+def test_sync_registers_source_card_raw_hashes(tmp_path):
+    """T1：sync 注册带 sources 的 source 卡 → origin=sources[0] / raw_hashes=derive(sources)
+    / adapter_version=主源 raw_type。多源全记（Gap2 修复核心）。
+
+    对照 test_sync_registers_manual_card（manual 卡 origin=manual/raw_hashes={}）——
+    本测钉 source 卡分支：有 sources → 三字段按 sources 派生。"""
+    root = _setup_minimal_vault(tmp_path)
+    _, a_rel = _write_raw(root, "web", "a", "raw A\n")
+    _, b_rel = _write_raw(root, "web", "b", "raw B\n")
+    ha = compute_file_hash(root / a_rel)
+    hb = compute_file_hash(root / b_rel)
+    _write_card(root, "sources", "src1",
+                f'id: src1\ntype: source\ntitle: Src\n'
+                f'sources: ["{a_rel}", "{b_rel}"]\nupdated: 2026-07-13\nhash: ""',
+                "# Src\n")
+    new_slugs = sync_manifest(root)
+    assert "src1" in new_slugs
+    m = load_manifest(root)
+    entry = m["src1"]
+    assert entry["type"] == "source"
+    assert entry["origin"] == a_rel                                      # 主源 = sources[0]
+    assert entry["raw_hashes"] == {a_rel: ha, b_rel: hb}                 # 多源全记
+    assert entry["adapter_version"] == compute_adapter_version(PROTOCOL_DIR / "adapters", "web")
+
+
+def test_recover_derives_multi_source_raw_hashes(tmp_path):
+    """T1：recover FORWARD 多源 source 卡 → raw_hashes 全源（读卡 frontmatter sources 派生，
+    非 journal 单 raw）。套 test_recover_registers_raw_hashes 构造模式（多源化）。"""
+    root = _setup_minimal_vault(tmp_path)
+    _, a_rel = _write_raw(root, "web", "a", "raw A\n")
+    _, b_rel = _write_raw(root, "web", "b", "raw B\n")
+    ha = compute_file_hash(root / a_rel)
+    hb = compute_file_hash(root / b_rel)
+    # 多源 source 卡已落盘（FORWARD 分支：actual_hash == new_hash）
+    slug = "msrc"
+    _write_card(root, "sources", slug,
+                f'id: {slug}\ntype: source\ntitle: M\n'
+                f'sources: ["{a_rel}", "{b_rel}"]\nhash: ""',
+                "# M\n")
+    card_hash = compute_file_hash(root / "wiki" / "sources" / f"{slug}.md")
+    # manifest 缺该卡 + journal created（raw=主源 a，new_content_hash=卡 hash）
+    _write_manifest(root, {})
+    _write_journal(root, sid="rec1", card=slug, new_content_hash=card_hash,
+                   raw=a_rel, action="created")
+    recover(str(root))
+    m = load_manifest(root)
+    assert m[slug]["raw_hashes"] == {a_rel: ha, b_rel: hb}     # 多源全记（非 journal 单 raw）
