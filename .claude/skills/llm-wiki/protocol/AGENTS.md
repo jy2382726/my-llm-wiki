@@ -26,11 +26,13 @@ the agent 在 `vault/` 内接到"编译"指令后，按下列四段顺序执行�
 
 - 读 [`SCHEMA.md`](SCHEMA.md) 全文（卡片契约 / 模板 / 字段以此为准）。
 - 接 raw 输入：`raw/<type>/<id>.md`（异构来源先按 [`adapters/<type>.md`](adapters/) 契约转 Markdown）。
+- **编译前必先 plan（铁律）**：the agent 接到编译指令，第一步必运行 `--plan` 出清单，**不可跳过直接编卡**（直接进 ② 写卡是违规）。
 - 运行 `python .claude/skills/llm-wiki/engine/compile.py --plan <vault>`（cwd = 产品 repo 根，`<vault>` 是位置参数）：
   - 算每 raw 的 `sha256 + adapter_version`（= `adapters/<type>.md` 内容 sha256），与 `.compile-manifest.json`（含 `protocol_version` 字段——记录本卡编译时的协议版本，与当前协议版本不一致触发 `protocol_stale` 重编译）比对，输出**待编译清单**（SCHEMA §8.3）；
   - alias 唯一性预检（SCHEMA §4.4）：冲突卡剔除出本次清单、其余照常；
   - 顺手 `--sync` 把新出现的 wiki 卡注册进 manifest（`origin=manual`）。
-- 清单空 → 无事可做，停止。
+- **plan 是 raw 同步检测的唯一主动入口**：raw 内容改了（raw `sha256` ≠ manifest 记录值，即 `raw_hashes` 失配），**lint 不主动报**——lint 是被动工具，agent / 用户不跑就不知道；只有 `--plan` 在每次编译前算 raw sha256 vs manifest 才**主动**检测 raw 是否改、source 卡是否过期。故「lint 0 finding」**不代表** raw 无改动——必跑 `--plan` 才知；这也是上条「编译前必先 plan」的根本原因。
+- 清单空 → raw 同步完整且无待编卡，无事可做，停止。
 
 ### ② 编译单卡（1 主卡 + 关联卡）
 
