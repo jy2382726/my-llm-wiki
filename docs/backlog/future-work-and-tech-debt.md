@@ -114,6 +114,8 @@
 
 - **2026-08-01 BL-33 convert_mineru import 死代码修复（产品 master）**：BL-19/20/21/22 final review Minor 2 落地——`convert_mineru` 的 curl_cffi 两行 import（`_cffi` + BL-22 异常类）从 try 块外移进 **try 内首行**，致 `except ModuleNotFoundError` 真生效：curl_cffi 缺失时返「MinerU 需 curl_cffi：pip install...」友好提示（旧：import 在 try 外，缺失直接传播 ModuleNotFoundError 给调用方，except 是死代码）。`import io, zipfile`（stdlib）留 try 外。+1 测（`__import__` monkeypatch 模拟缺失 + 清 sys.modules 缓存）。pytest 205→**206 passed** + 5 skipped 无回归；BL-22 timeout/connerror 测不受影响（import 成功后 patch curl_cffi.requests.post 仍等效）。
 
+- **2026-08-01 复盘清单修复批次（B-1/B-2/B-4 + A-1/A-2，产品 master + 两 vault）**：Agent Skill 课件入库测试（vault-test，47.6MB PDF→49 图含 18 orphan）触发 subagent fresh-eyes 复盘。**B-1（协议裂缝根治）**：SCHEMA frontmatter `hash`「幽灵必填」——标必填但 compile/lint 全不读（compile.py:282 排除/761 不读/lint 无 rule），方案 1 降级（§2 移出 + §5/§8.2 必填→否 + 注释指向 manifest `raw_hashes` §8.1 + L158 示例注释去「增量编译用」幽灵）；**触 pv**（d4de29e4→0638155）→ 两 vault 回填（vault-test 16 卡 / vault 9 卡 force=True，lint protocol_stale 清零）。**B-2**：refs/ingest.md helper `<stem>`（暂存键，含特殊字符）vs `<id>`（slug）参数语义注释。**A-1/A-2**：LEARNINGS Phase VIII（L25 暂存 stem≠raw_id / L26 编卡手动步骤自动化点）。**B-4**：adapters/doc.md TODO 补 PDF/MinerU 实测。SDD 流程（Task 1/2 review ✅，Task 2 fix 后 clean，final opus Yes）。pytest 206 passed + 5 skipped 无回归。commits：`ed054e8`/`9f40129`/`ded22a7`（+ vault `1760a2b` / vault-test `5379f36`）。同期测试发现 **BL-34**（place_raw_images 正则不支持 stem 含空格/()`，独立登记未做）。
+
 ---
 
 *本文件是 Phase IV 及后续的待办真相源；与 [设计 spec](../superpowers/specs/2026-07-12-llm-wiki-design.md) / [开发流程手册](../prompts/2026-07-13-phase-iii-development-flow.md) / [LEARNINGS](../LEARNINGS.md) 配套。每条改动可追溯到 `来源`。*
