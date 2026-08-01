@@ -690,3 +690,64 @@ def test_stale_not_triggered_by_pure_crlf_lf_drift(tmp_path):
     card.write_bytes(card.read_bytes().replace(b"\n", b"\r\n"))
     findings = run_lint(root)
     assert not any(f["rule"] == "manifest_hash_stale" for f in findings)
+
+
+# ============================================================================
+# BL-35 — raw_hashes_stale（raw 文件存在但 sha256 ≠ manifest 记录；warning）
+# ============================================================================
+
+def test_lint_raw_hashes_stale_detected(tmp_path):
+    """BL-35：raw 文件存在但 sha256 ≠ manifest 记录（用户改了 raw）→ 报 raw_hashes_stale。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_card(v, "concepts", "src1", _fm("src1"), "# src1\n")
+    (v / "raw" / "web").mkdir(parents=True, exist_ok=True)
+    raw_p = v / "raw" / "web" / "src1.md"
+    raw_p.write_text("原始内容\n", encoding="utf-8")
+    _write_manifest(v, {
+        "src1": {"type": "concept", "origin": "raw/web/src1.md",
+                 # 故意记一个错的 hash（≠ 磁盘真实 hash）→ 模拟「raw 已改 / 记录漂移」
+                 "raw_hashes": {"raw/web/src1.md": "0" * 64},
+                 "content_hash": "x", "adapter_version": "",
+                 "last_session": "", "updated": "2026-07-13"},
+    })
+    findings = run_lint(str(v))
+    stale = [f for f in findings if f["rule"] == "raw_hashes_stale" and f["slug"] == "src1"]
+    assert len(stale) == 1
+    assert stale[0]["severity"] == "warning"
+    assert "raw/web/src1.md" in stale[0]["msg"]
+
+
+def test_lint_raw_hashes_stale_not_triggered_when_match(tmp_path):
+    """BL-35：raw 文件存在且 sha256 == manifest 记录（raw 未改）→ 不报 raw_hashes_stale。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_card(v, "concepts", "ok", _fm("ok"), "# ok\n")
+    (v / "raw" / "web").mkdir(parents=True, exist_ok=True)
+    raw_p = v / "raw" / "web" / "ok.md"
+    raw_p.write_text("稳定内容\n", encoding="utf-8")
+    _write_manifest(v, {
+        "ok": {"type": "concept", "origin": "raw/web/ok.md",
+               "raw_hashes": {"raw/web/ok.md": compute_file_hash(raw_p)},  # 记录 = 真实
+               "content_hash": "x", "adapter_version": "",
+               "last_session": "", "updated": "2026-07-13"},
+    })
+    findings = run_lint(str(v))
+    assert not any(f["rule"] == "raw_hashes_stale" for f in findings)
+
+
+def test_lint_raw_hashes_stale_not_duplicated_when_raw_lost(tmp_path):
+    """BL-35 边界：raw 失联（文件不存在）→ raw_lost 报，raw_hashes_stale **不重复**报。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_card(v, "concepts", "ghost1", _fm("ghost1"), "# ghost\n")
+    _write_manifest(v, {
+        "ghost1": {"type": "concept", "origin": "raw/web/gone.md",
+                   # raw 文件不存在 + hash 也「对不上」（但失联优先走 raw_lost）
+                   "raw_hashes": {"raw/web/gone.md": "0" * 64},
+                   "content_hash": "x", "adapter_version": "",
+                   "last_session": "", "updated": "2026-07-13"},
+    })
+    # raw/web/gone.md 不存在
+    findings = run_lint(str(v))
+    assert any(f["rule"] == "raw_lost" and f["slug"] == "ghost1" for f in findings)
+    assert not any(f["rule"] == "raw_hashes_stale" and f["slug"] == "ghost1"
+                   for f in findings)  # 失联不重复报 raw_hashes_stale
+

@@ -5,7 +5,7 @@
 **以报告为主**（不阻断编译、不改卡 / raw / manifest）。**语义判断**（术语归一 / tag 合并建议 /
 语义近重复 / stale 复查）由 the agent 周期性跑（AGENTS §6）。
 
-**实现进度**：`run_lint`（17 类结构 Finding）已实现（T5e + M1 summary/topic_structure + M4 raw_lost/references_archived + Skill/vault 解耦 protocol_stale）；CLI `main`
+**实现进度**：`run_lint`（19 类结构 Finding）已实现（T5e + M1 summary/topic_structure + M4 raw_lost/references_archived + Skill/vault 解耦 protocol_stale + raw_hashes_stale）；CLI `main`
 已实现（T5f，默认跑 run_lint 报告 + 汇总）。`--refresh-topics`（F4）已实现：重生全库 topic 卡前两区
 （显式写动作，调 compile._regen_topics_two_zones）。配套延期：`--fix`（破坏性自动修，首交付仅报告）。
 语义层（术语归一 / tag 合并 / 语义近重复 / stale 复查）由 the agent 周期性跑（AGENTS §6），不在本脚本。
@@ -13,7 +13,7 @@
 复用 compile（同目录 import）：build_link_index（broken_link 解析）/ parse_card /
 load_manifest / _iter_wiki_cards。stdlib 优先（pathlib/re/datetime/fnmatch），runtime 零依赖。
 
-检查清单（17 rule，SCHEMA §7 / §10.2 / §9 / §8 / §5.3 / 附录 C3/C6）：
+检查清单（19 rule，SCHEMA §7 / §10.2 / §9 / §8 / §5.3 / 附录 C3/C6）：
     - orphan（0 入链 = 缺陷；topic/source 豁免；只计静态 [[wikilink]]）
     - broken_link（[[x]] 经 slug 精确或 alias 大小写不敏感未命中）
     - missing_frontmatter（卡无 frontmatter 或通用必填字段缺）
@@ -29,6 +29,7 @@ load_manifest / _iter_wiki_cards。stdlib 优先（pathlib/re/datetime/fnmatch�
     - tier1_eval_suggested（wiki/INDEX.md 行数 > 300）
     - topic_structure（type=topic 卡缺 Dataview 块 / ![[嵌入]] / 静态 [[列表]] 任一区）
     - raw_lost（卡 raw_hashes 指向的 raw 文件不存在；全源失联=可归档候选，部分失联=警告）
+    - raw_hashes_stale（raw 文件存在但 sha256 ≠ manifest 记录；raw 已改待重编；warning；与 raw_lost 互补——失联走 raw_lost 不重复报）
     - references_archived（活跃卡 [[slug]] 指向归档卡；broken_link 改查 manifest 分流）
     - protocol_stale（卡 protocol_version ≠ 当前协议指纹；候选重编清单；warning；§9.4）
 
@@ -418,6 +419,35 @@ def _check_raw_lost(manifest, vault_root, findings):
                              "msg": f"raw 部分失联（{', '.join(lost)}）→ 仅警告，不归档"})
 
 
+def _check_raw_hashes_stale(manifest, vault_root, findings):
+    """raw_hashes_stale：卡 raw_hashes 键指向的 raw 文件**存在**但 sha256 ≠ manifest 记录
+    （compute_file_hash 归一 LF 口径，与 commit 落盘口径一致）→ warning。
+    raw 失联（文件不存在）走 raw_lost，不重复报（本 rule 只管「文件在但内容对不上」）。
+    manual 卡（raw_hashes={}）不涉及。双覆盖：① 用户改 raw（sha256 变）；
+    ② manifest 记录漂移（raw 没改但记录错）——都报。slug=卡 slug（「该卡的 raw 过期」）。
+    severity=warning（与 raw_lost / manifest_hash_stale 一致）。"""
+    root = Path(vault_root)
+    for slug, entry in manifest.items():
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("archived"):
+            continue  # 已归档卡不报（与 raw_lost 一致）
+        raw_hashes = entry.get("raw_hashes", {})
+        if not raw_hashes:
+            continue  # manual 卡不涉及
+        stale = []
+        for rp, recorded_hash in raw_hashes.items():
+            p = root / rp
+            if not p.exists():
+                continue  # 失联走 raw_lost，不重复报
+            if compute_file_hash(p) != recorded_hash:
+                stale.append(rp)
+        if stale:
+            findings.append({"rule": "raw_hashes_stale", "slug": slug,
+                             "severity": "warning",
+                             "msg": f"raw 已改，source 卡待重编（跑 compile --plan）：{', '.join(stale)}"})
+
+
 def _check_raw_type_unknown(vault_root, findings):
     """raw_type_unknown：raw 路径首段 ∉ 6 类封闭集 → warning。severity=warning（BL-3）。
     扫 raw/**/*.md，取首段（raw/<type>/...）判 ∈ _RAW_TYPES；同一 rtype 去重只报一次。
@@ -549,6 +579,7 @@ def run_lint(vault_root) -> list:
     _check_manifest_dangling(cards, manifest, findings)
     _check_manifest_hash_stale(cards, manifest, findings)   # BL-1
     _check_raw_lost(manifest, root, findings)
+    _check_raw_hashes_stale(manifest, root, findings)
     _check_confidence_collapse(cards, findings)
     _check_tier1_index(root, findings)
     _check_protocol_stale(cards, manifest, findings)
