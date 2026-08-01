@@ -50,5 +50,6 @@ retrieved_on: <YYYY-MM-DD>
 
 ## TODO（首篇 doc ingest 后校准）
 
-- [ ] markitdown 各 Office 格式实测质量基线
+- [x] PDF/MinerU 分支实测（2026-08-01，Agent Skill 课件 PDF 47.6MB → 171KB / 2351 行 + 49 图，lint 0 finding；orphan 图全落盘）
+- [ ] markitdown 各 Office 格式实测质量基线（PDF 分支已验，Office 分支待测）
 - [ ] doc 默认 tag 集

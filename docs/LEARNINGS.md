@@ -3,12 +3,37 @@
 > **来源**：Phase I（T0–T4 · 手工可用）+ Phase II（T5–T7 · 自动化）开发测试过程复盘。
 > **用途**：日后开发的踩坑预警。每条 = 一个可复用教训。
 > **证据基准**：两仓 git log（产品 repo / vault 独立 repo）+ 实施计划修订记录 + Phase II 验收记录。commit hash 标仓库名以避两仓混淆（`产品:` / `vault:`）。
-> **结构**：按开发阶段划分、**倒序**——最新阶段在上（当前：Phase VII · BL-24/25/26 技术债批次）；较早阶段（Phase VI / V / IV / 〇 Phase III / 二 Phase II / 一 Phase I）在下。每条六字段：阶段/功能 · 现象 · 根因 · 对策 · 证据 · 普适教训。
+> **结构**：按开发阶段划分、**倒序**——最新阶段在上（当前：Phase VIII · 测试入库复盘）；较早阶段（Phase VII / VI / V / IV / 〇 Phase III / 二 Phase II / 一 Phase I）在下。每条六字段：阶段/功能 · 现象 · 根因 · 对策 · 证据 · 普适教训。
 > **维护**：新增踩坑按 L<n> 追加到对应阶段段。spec/plan 文档对齐缺口已于 v1.4 收口（见各条「对策」里「spec 已显式化」标注），本文不再单列对齐清单。
 
 ---
 
-## Phase VII · BL-24/25/26 技术债批次（hash 口径升级 + stdout UTF-8 + MinerU 图落盘）【最新】
+## Phase VIII · 测试入库复盘（Agent Skill 课件实测 · 2026-08-01）【最新】
+
+### L25. 暂存 stem 与 raw_id 是两套标识符——agent 编排勿把 helper `<stem>` 传成 slug
+
+- **阶段 / 功能**：Phase VIII · 测试入库复盘 · Agent Skill 课件 PDF 入库（vault-test，2026-08-01）。
+- **现象**：MinerU 归一化入库 `Agent Skill开发与Harness驾驭工程实战课件(4).pdf` 时，agent 编排调 `--place-raw-images <vault> <stem> <type> <id>` helper，`<stem>` 与 `<id>` 是两套不同标识符，含义易混：
+  - `<stem>` = `.ingest-in/<stem>.md` 的 stem，即原文件名 `f.stem`（**含空格/中文/()** 等特殊字符原样保留），helper 靠它定位 `.ingest-in/<stem>.images/` 图源目录。
+  - `<id>` = agent 起的 raw slug（`[a-z0-9-]` 受限字符集），是 raw 落点 `raw/<type>/<id>/` 的目录名。
+  - 传播链：原文件名 → `.ingest-in/<stem>.md` + `<stem>.images/` → index.md 图链前缀（`<stem>.images/xxx.jpg`）→ helper 第 2 参数 `<stem>`。
+- **根因**：ingest_front 归一化产物用原文件名 stem（保真、含特殊字符），raw 布局用 agent 起的 slug（路径/引用友好、受限字符集）——两套标识符服务不同目标（溯源 vs 引用稳定），并存合理。但 helper 参数同时收两个、命名又都泛化（stem / id），agent 编排时若不细读 helper 契约易把 `<stem>` 传成 slug。
+- **对策**：① helper 调用处（`refs/ingest.md` 第 1 步 `images_count > 0` 分支）补注释显式区分 `<stem>`（原文件名 stem，含特殊字符）≠ `<id>`（raw slug）；② **传错后果**：helper 靠 `<stem>` 定位 `.ingest-in/<stem>.images/`，传 slug 找不到目录 → **静默 no-op、图断**（不报错，难排查）；③ 关联 BL-34：stem 含 `()`/空格 还触发 `place_raw_images` 图链规整正则 `[^)\s]*` 提前停（独立 bug，正则待放宽）。
+- **证据**：vault-test Agent Skill 课件入库实测（2026-08-01，47.6MB PDF → 171KB / 2351 行 + 49 图，lint 0 finding）；BL-34 登记（正则 bug）；`refs/ingest.md` B-2 注释补充。
+- **普适教训**：**一条流水线里同一对象在不同阶段用不同标识符是常见设计（保真层 vs 规范层），但跨层 helper 参数须显式标注每个参数属于哪层**——命名泛化（stem / id）+ 文档不区分 = agent 易混传。helper **静默 no-op**（找不到目录不报错）是最难排查的失败模式，参数契约文档化是第一道防线。延续 L18「文件搬家后内部引用须跟手改」精神——管道跨层传递的参数语义须在调用点显式说明。
+
+### L26. 编卡手动步骤（hash / journal / sid）是 agent 易错点——未来辅助工具首选自动化点
+
+- **阶段 / 功能**：Phase VIII · 测试入库复盘 · Agent Skill 课件编卡环节（2026-08-01）。
+- **现象**：ingest 第 3 步「按 AGENTS §1③ 编卡」是 agent 手动编排最易出错的环节——agent 须依次：① 写卡到 `.staging/<slug>.md`；② 用 `compute_file_hash`（**归一化行尾后字节**，BL-26 口径）算 hash；③ 拼 journal 多字段行（`card/action/baseline_content_hash/new_content_hash/raw/tokens/model`）append 到 `.session/<sid>.jsonl`；④ 管理 sid（同一批用一个 sid）。任一步错（hash 口径错、字段漏、sid 断）→ commit 失败或 manifest 漂移。
+- **根因**：编卡是「LLM 创作内容 + 机械记录元数据」的混合环节——内容创作是 LLM 强项，但元数据记录（hash 计算 / 字段拼接 / sid 管理）是确定性机械操作，LLM 做机械操作易漏字段 / 口径错（L11/L13 hash 口径、L22 字节核对 char vs byte 都是此类）。这些机械步骤本可脚本化，但目前留在 agent 手动（by design，Phase III 验证「编译器 = LLM」路径）。
+- **对策**：未来做「agent 编卡辅助工具」时，**首选自动化点是这些机械元数据步骤**（hash 计算 + journal 拼接 + sid 管理），而非内容创作。可做薄 helper：agent 写完 staging 卡 → 调 helper 算 hash + 拼 journal 行（agent 只提供 slug/action/raw/tokens/model，hash 自动算）→ commit 不变。把 LLM 锁在「内容创作」、把机械记录交给确定性脚本。
+- **证据**：Agent Skill 课件编卡实测（2026-08-01）；L11/L13（hash 口径）+ L22（char vs byte）历史教训均出在 agent 手动算 hash / 字节核对环节。
+- **普适教训**：**LLM-as-compiler 流水线里，「内容创作」留给 LLM、「机械元数据记录」首选脚本化**——LLM 做确定性操作（hash / 计数 / 字段拼接）的错误率高于脚本，且错误隐蔽（L11 hash 漂移潜伏到 lint 才抓）。设计此类流水线时，识别「哪步是创作、哪步是机械」并把后者逐步自动化，是降低 agent 易错率的主要杠杆。延续 L1「阶段过渡须显式 bootstrap」——手动 → 自动的过渡同样须显式补 helper，不能靠 agent「记得算对」。
+
+---
+
+## Phase VII · BL-24/25/26 技术债批次（hash 口径升级 + stdout UTF-8 + MinerU 图落盘）
 
 ### L24. content_hash「落盘字节」口径在 Windows 行尾漂移下系统性误报——升级「归一化行尾后字节」（L11/L13 superseded）
 

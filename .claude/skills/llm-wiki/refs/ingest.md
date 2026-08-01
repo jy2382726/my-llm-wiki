@@ -13,7 +13,7 @@ token 从 mineru.net → 头像 → API 管理 → 创建（精准解析，免�
 
 1. 接 raw：
    - **文件/文件夹**：`python .claude/skills/llm-wiki/engine/ingest_front.py <input> <vault>` 归一化（Office/文本→markitdown、PDF/图片→MinerU 在线[可关]、md→拷）→ 产 `<vault>/.ingest-in/<stem>.md` + `.ingest-in/<stem>.images/`（有图时）+ `_index.json`（每条含 `images_count`）；agent 读清单 → type 识别（6 选 1，SCHEMA §2.5，分不清落 doc）→ 按 `protocol/adapters/<type>.md` 去 chrome + 提元数据 → **B2 混合布局写 raw**（对齐飞书 SOP「raw 留图保真」）：
-     - **`images_count > 0`**：Write `<vault>/raw/<type>/<id>/index.md`（B2 目录式，图链暂带 `<stem>.images/` 前缀原样拷过）→ 调 `python .claude/skills/llm-wiki/engine/ingest_front.py --place-raw-images <vault> <stem> <type> <id>` 把 `.ingest-in/<stem>.images/` 的图落到 `raw/<type>/<id>/images/` 并把 index.md 图链规整成裸 `images/<file>`（同目录相对引用天然成立）。
+     - **`images_count > 0`**：Write `<vault>/raw/<type>/<id>/index.md`（B2 目录式，图链暂带 `<stem>.images/` 前缀原样拷过）→ 调 `python .claude/skills/llm-wiki/engine/ingest_front.py --place-raw-images <vault> <stem> <type> <id>`（**注意 `<stem>` ≠ `<id>`**：`<stem>` = `.ingest-in/<stem>.md` 的 stem，即原文件名 `f.stem`，**含空格/中文/()** 等特殊字符原样；`<id>` = agent 起的 raw slug（`[a-z0-9-]`）。helper 靠 `<stem>` 定位 `.ingest-in/<stem>.images/` 图源目录，传错（如传成 slug）→ 找不到目录 → 静默 no-op、图断）把 `.ingest-in/<stem>.images/` 的图落到 `raw/<type>/<id>/images/` 并把 index.md 图链规整成裸 `images/<file>`（同目录相对引用天然成立）。
      - **`images_count == 0`**：Write `<vault>/raw/<type>/<id>.md`（扁平），**不调** helper。
      - **orphan 图（MinerU 提取但 md 未引用）是预期**：MinerU 对 PDF 表格做双轨——原图存 `images/`、内容转 HTML `<table>` 文本入 md，故 md 不回引这类表格原图（文本表格利于 RAG 全文检索 + LLM 摘要，优于图片表格）。`--place-raw-images` 全量落盘含 orphan（保留作人类查阅源证据）。agent 不必把表格型 orphan 当漏引用排查；仅当 orphan 明显是含独立信息的图（纯截图/流程图，md 无等价文本）才需关注。
    - **URL**：agent 调 `mcp__web-reader__webReader(url)` → 按 `adapters/web.md` 清洗 → Write `raw/web/<id>.md`。
