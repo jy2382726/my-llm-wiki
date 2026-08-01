@@ -803,19 +803,7 @@ def sync_manifest(vault_root) -> list[str]:
             continue
         card_path = root / "wiki" / tdir / f"{slug}.md"
         sources = _normalize_sources(fm.get("sources"))
-        if sources:
-            origin = sources[0].replace("\\", "/")
-            raw_hashes = _derive_raw_hashes(root, sources)
-            raw_type = ""
-            raw_parts = Path(sources[0]).as_posix().replace("\\", "/").split("/")
-            if len(raw_parts) > 1 and raw_parts[0] == "raw":
-                raw_type = raw_parts[1]
-            adapter_version = (compute_adapter_version(PROTOCOL_DIR / "adapters", raw_type)
-                               if raw_type else "")
-        else:
-            origin = "manual"
-            raw_hashes = {}
-            adapter_version = ""
+        origin, raw_hashes, adapter_version = _derive_sources_fields(root, sources)
         manifest[slug] = {
             "type": fm.get("type", ""),
             "origin": origin,
@@ -1167,22 +1155,11 @@ def commit_session(sid, vault_root) -> dict:
         dest.parent.mkdir(parents=True, exist_ok=True)
         os.replace(staging_path, dest)
 
-        # manifest 字段裁决（brief §5）：origin 据 journal raw + 文件存在性
-        # adapter_version 用 raw_type（raw 路径首段：web/paper/code/chat/doc/video，SCHEMA §2.5），
-        # 非 card_type（concept/.../query）——adapter 文件以 raw 类型为 key（SCHEMA §4.1/§8.1，
-        # 与 plan_compile 的 rtype 派生一致；M5 两者皆未变才跳过）。
-        # adapters/<type>.md 经 compute_adapter_version 独立指纹，不进 compute_protocol_version
-        # （那是 AGENTS+SCHEMA 内容指纹）。
-        raw_hashes, origin, adapter_version = {}, "manual", ""
-        if raw and (root / raw).exists():
-            origin = raw.replace("\\", "/")
-            raw_hashes = _derive_raw_hashes(root, _normalize_sources(fm.get("sources")))   # BL-11：与 recover 共用 helper
-            raw_type = ""
-            raw_parts = Path(raw).as_posix().replace("\\", "/").split("/")
-            if len(raw_parts) > 1 and raw_parts[0] == "raw":
-                raw_type = raw_parts[1]
-            adapter_version = (compute_adapter_version(PROTOCOL_DIR / "adapters", raw_type)
-                               if raw_type else "")
+        # manifest 字段裁决：origin/av/raw_hashes 统一走 _derive_sources_fields（BL-36①③）。
+        # sources 非空→origin=sources[0]；sources 空→fallback journal raw；再空→manual。
+        # recover 临时态语义不适用 commit（commit 写完整字段）。
+        origin, raw_hashes, adapter_version = _derive_sources_fields(
+            root, _normalize_sources(fm.get("sources")), fallback_raw=raw)
 
         manifest_updates[slug] = {
             "type": card_type,
@@ -1540,19 +1517,7 @@ def rederive_raw_hashes(vault_root) -> dict:
         except Exception:
             fm = {}
         sources = _normalize_sources(fm.get("sources"))
-        if sources:
-            new_raw_hashes = _derive_raw_hashes(root, sources)
-            new_origin = sources[0].replace("\\", "/")
-            raw_type = ""
-            raw_parts = Path(sources[0]).as_posix().replace("\\", "/").split("/")
-            if len(raw_parts) > 1 and raw_parts[0] == "raw":
-                raw_type = raw_parts[1]
-            new_adapter_version = (compute_adapter_version(PROTOCOL_DIR / "adapters", raw_type)
-                                   if raw_type else "")
-        else:
-            new_raw_hashes = {}
-            new_origin = "manual"
-            new_adapter_version = ""
+        new_origin, new_raw_hashes, new_adapter_version = _derive_sources_fields(root, sources)
         changed = False
         if entry.get("raw_hashes") != new_raw_hashes:
             entry["raw_hashes"] = new_raw_hashes
@@ -1662,7 +1627,8 @@ def recover(vault_root) -> dict:
                 rec_fm, _ = parse_card(str(card_path))
             except Exception:
                 rec_fm = {}
-            rec_raw_hashes = _derive_raw_hashes(root, _normalize_sources(rec_fm.get("sources")))
+            rec_origin, rec_raw_hashes, _ = _derive_sources_fields(
+                root, _normalize_sources(rec_fm.get("sources")), fallback_raw=entry.get("raw"))
             # 卡在磁盘
             if actual_hash == new_hash:
                 # FORWARD：已落盘 → manifest content_hash = new_hash
@@ -1672,7 +1638,7 @@ def recover(vault_root) -> dict:
                     # created 卡已落盘但 manifest 无条目 → 注册
                     manifest[slug] = {
                         "type": _dir_to_type(dir_name),
-                        "origin": (entry.get("raw") or "manual").replace("\\", "/"),
+                        "origin": rec_origin,
                         "raw_hashes": rec_raw_hashes,
                         "content_hash": actual_hash,
                         "adapter_version": "",
@@ -1691,7 +1657,7 @@ def recover(vault_root) -> dict:
                 else:
                     manifest[slug] = {
                         "type": _dir_to_type(dir_name),
-                        "origin": (entry.get("raw") or "manual").replace("\\", "/"),
+                        "origin": rec_origin,
                         "raw_hashes": rec_raw_hashes,
                         "content_hash": actual_hash,
                         "adapter_version": "",

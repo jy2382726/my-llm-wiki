@@ -1986,8 +1986,25 @@ def test_commit_then_rederive_is_noop(tmp_path):
     assert m["src1"]["raw_hashes"] == {
         "raw/web/a.md": compute_file_hash(v / "raw" / "web" / "a.md"),
         "raw/web/b.md": compute_file_hash(v / "raw" / "web" / "b.md")}
+    assert m["src1"]["origin"] == "raw/web/a.md"   # BL-36①：commit origin == sources[0]
     # commit 写的与 rederive 算的口径一致 → no-op
     assert compile.rederive_raw_hashes(str(v)) == {"rederived": []}
+
+
+def test_commit_origin_uses_sources_not_journal_raw(tmp_path):
+    """BL-36①：commit origin 取 sources[0]，非 journal raw（四入口统一）。
+    非规约态 journal raw≠sources[0] → origin=sources[0]（与 sync/rederive 一致）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    (v / "raw" / "web" / "a.md").write_text("raw A\n", encoding="utf-8")   # sources[0]
+    (v / "raw" / "web" / "b.md").write_text("raw B\n", encoding="utf-8")   # journal raw（非规约）
+    _write_source_staging(v, "src1", sources=["raw/web/a.md"], title="T")
+    h = _staging_hash(v, "src1")
+    _write_journal(v, sid="s1", card="src1", new_content_hash=h,
+                   raw="raw/web/b.md", action="created")   # journal raw=b ≠ sources[0]=a
+    commit_session("s1", str(v))
+    m = load_manifest(vault_root=str(v))
+    assert m["src1"]["origin"] == "raw/web/a.md"   # sources[0]，非 journal raw b
+    assert m["src1"]["raw_hashes"] == {"raw/web/a.md": compute_file_hash(v / "raw" / "web" / "a.md")}
 
 
 def test_load_config_parses_domain_overrides_block(tmp_path):
