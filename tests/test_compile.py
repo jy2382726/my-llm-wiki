@@ -900,6 +900,29 @@ def test_serialize_canonical_field_order(tmp_path):
     assert text.index("created:") < text.index("updated:")
 
 
+def test_serialize_frontmatter_standalone_before_status():
+    """standalone 进 _FM_FIELD_ORDER，定位 status 前（source 专属可选字段）。
+    reformat 后位置稳定，不落未知字段末尾区。"""
+    from compile import _serialize_frontmatter
+    fm = {"id": "aorijing-x", "type": "source", "title": "T", "summary": "s",
+          "aliases": [], "tags": [], "sources": ["raw/doc/x.md"],
+          "standalone": "true",
+          "status": "stable", "confidence": "medium",
+          "created": "2026-08-01", "updated": "2026-08-01"}
+    out = _serialize_frontmatter(fm)
+    assert out.index("standalone:") < out.index("status:")
+
+
+def test_serialize_frontmatter_omits_standalone_when_absent():
+    """非 source 卡 fm 无 standalone → 序列化不出现 standalone 行。"""
+    from compile import _serialize_frontmatter
+    fm = {"id": "rag", "type": "concept", "title": "T", "summary": "s",
+          "aliases": [], "tags": [], "status": "stable", "confidence": "high",
+          "created": "2026-08-01", "updated": "2026-08-01"}
+    out = _serialize_frontmatter(fm)
+    assert "standalone" not in out
+
+
 # ============================================================================
 # Phase III · M2 · F4 — topic zone 构造纯函数（_build_topic_static_list / _build_topic_dataview）
 # ============================================================================

@@ -333,7 +333,7 @@ def _bump_updated_inplace(staging_path):
 _FM_FIELD_ORDER = (
     "id", "type", "title", "summary", "aliases", "tags",
     "sources", "entity-type", "tag-of", "compares",
-    "decision-status", "question",
+    "decision-status", "question", "standalone",
     "status", "confidence", "created", "updated", "hash", "conflicts",
 )
 
