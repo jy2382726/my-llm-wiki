@@ -2050,6 +2050,74 @@ def test_commit_origin_uses_sources_not_journal_raw(tmp_path):
     assert m["src1"]["raw_hashes"] == {"raw/web/a.md": compute_file_hash(v / "raw" / "web" / "a.md")}
 
 
+def test_commit_topic_origin_manual_even_with_journal_raw(tmp_path):
+    """BL-38 回归：topic 卡 journal 填 raw → commit 后 manifest origin=manual
+    （修复前 fallback_raw 命中 → origin 误设 raw path，BL-37 验收现场）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    (v / "raw" / "web" / "a.md").write_text("raw A\n", encoding="utf-8")
+    _write_staging_card(v, "t1", type="topic", title="T")          # topic 卡无 sources
+    h = _staging_hash(v, "t1")
+    _write_journal(v, sid="s1", card="t1", new_content_hash=h,
+                   raw="raw/web/a.md", action="created")           # journal 填 raw（现场）
+    commit_session("s1", str(v))
+    m = load_manifest(vault_root=str(v))
+    assert m["t1"]["origin"] == "manual"          # 非 raw/web/a.md
+    assert m["t1"]["raw_hashes"] == {}
+    assert m["t1"]["adapter_version"] == ""
+
+
+def test_recover_topic_origin_manual(tmp_path):
+    """BL-38：recover topic 卡（journal 填 raw）→ origin=manual（recover 与 commit 同病同治，
+    修复前 recover fallback_raw 亦误派生）。构造套 test_recover_derives_multi_source_raw_hashes。"""
+    root = _setup_minimal_vault(tmp_path)
+    _, a_rel = _write_raw(root, "web", "a", "raw A\n")
+    slug = "t1"
+    _write_card(root, "topics", slug,
+                f'id: {slug}\ntype: topic\ntitle: T\nhash: ""', "# T\n")
+    card_hash = compute_file_hash(root / "wiki" / "topics" / f"{slug}.md")
+    _write_manifest(root, {})
+    _write_journal(root, sid="rec1", card=slug, new_content_hash=card_hash,
+                   raw=a_rel, action="created")
+    recover(str(root))
+    m = load_manifest(root)
+    assert m[slug]["origin"] == "manual"          # 非 a_rel
+    assert m[slug]["raw_hashes"] == {}
+    assert m[slug]["adapter_version"] == ""
+
+
+def test_commit_concept_fallback_still_works(tmp_path):
+    """BL-38 防回归：concept 卡 sources 空 + journal raw → origin=raw path（fallback 兜底
+    保留）。concept 无「必然纯派生」type 保证，可能合法漏 sources，fallback 仍必要——
+    证明 topic 短路只命中 topic，未误伤 concept。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    (v / "raw" / "web" / "a.md").write_text("raw A\n", encoding="utf-8")
+    _write_staging_card(v, "c1", type="concept", title="C")        # concept 无 sources
+    h = _staging_hash(v, "c1")
+    _write_journal(v, sid="s1", card="c1", new_content_hash=h,
+                   raw="raw/web/a.md", action="created")
+    commit_session("s1", str(v))
+    m = load_manifest(vault_root=str(v))
+    assert m["c1"]["origin"] == "raw/web/a.md"     # fallback 兜底仍工作（非 manual）
+
+
+def test_rederive_topic_idempotent(tmp_path):
+    """BL-38：topic 卡 origin=manual → rederive 无变化。注：rederive 入口不传 fallback_raw
+    （topic 无 sources 本就 manual），接线前后均 pass；此测锁定 rederive(topic)→manual 合约
+    + 覆盖 rederive 接线点（L1521）被调用。"""
+    import compile
+    root = _setup_minimal_vault(tmp_path)
+    _, a_rel = _write_raw(root, "web", "a", "raw A\n")
+    slug = "t1"
+    _write_card(root, "topics", slug,
+                f'id: {slug}\ntype: topic\ntitle: T\nhash: ""', "# T\n")
+    card_hash = compute_file_hash(root / "wiki" / "topics" / f"{slug}.md")
+    _write_manifest(root, {"t1": {"type": "topic", "origin": "manual",
+                                  "raw_hashes": {}, "content_hash": card_hash,
+                                  "adapter_version": "", "protocol_version": "x",
+                                  "last_session": "", "updated": ""}})
+    assert compile.rederive_raw_hashes(str(root)) == {"rederived": []}
+
+
 def test_load_config_parses_domain_overrides_block(tmp_path):
     """BL-17：_load_config 解析 domain_overrides block → dict（非 "" 覆盖 DEFAULTS）。
     compile 旧 _load_config 单行 regex 把 `domain_overrides:` 解析成 ""，覆盖 DEFAULTS {}，

@@ -807,7 +807,8 @@ def sync_manifest(vault_root) -> list[str]:
             continue
         card_path = root / "wiki" / tdir / f"{slug}.md"
         sources = _normalize_sources(fm.get("sources"))
-        origin, raw_hashes, adapter_version = _derive_sources_fields(root, sources)
+        origin, raw_hashes, adapter_version = _derive_sources_fields(
+            root, sources, card_type=fm.get("type", ""))
         manifest[slug] = {
             "type": fm.get("type", ""),
             "origin": origin,
@@ -1163,7 +1164,8 @@ def commit_session(sid, vault_root) -> dict:
         # sources 非空→origin=sources[0]；sources 空→fallback journal raw；再空→manual。
         # recover 临时态语义不适用 commit（commit 写完整字段）。
         origin, raw_hashes, adapter_version = _derive_sources_fields(
-            root, _normalize_sources(fm.get("sources")), fallback_raw=raw)
+            root, _normalize_sources(fm.get("sources")), fallback_raw=raw,
+            card_type=card_type)
 
         manifest_updates[slug] = {
             "type": card_type,
@@ -1521,7 +1523,8 @@ def rederive_raw_hashes(vault_root) -> dict:
         except Exception:
             fm = {}
         sources = _normalize_sources(fm.get("sources"))
-        new_origin, new_raw_hashes, new_adapter_version = _derive_sources_fields(root, sources)
+        new_origin, new_raw_hashes, new_adapter_version = _derive_sources_fields(
+            root, sources, card_type=fm.get("type", ""))
         changed = False
         if entry.get("raw_hashes") != new_raw_hashes:
             entry["raw_hashes"] = new_raw_hashes
@@ -1632,7 +1635,8 @@ def recover(vault_root) -> dict:
             except Exception:
                 rec_fm = {}
             rec_origin, rec_raw_hashes, _ = _derive_sources_fields(
-                root, _normalize_sources(rec_fm.get("sources")), fallback_raw=entry.get("raw"))
+                root, _normalize_sources(rec_fm.get("sources")), fallback_raw=entry.get("raw"),
+                card_type=rec_fm.get("type", ""))
             # 卡在磁盘
             if actual_hash == new_hash:
                 # FORWARD：已落盘 → manifest content_hash = new_hash
