@@ -40,6 +40,7 @@ the agent 在 `vault/` 内接到"编译"指令后，按下列四段顺序执行�
   - **type 判断**（raw→card type；SCHEMA §2.5「raw type ≠ card type」）：按内容性质选——独立完整文献（论文 / 报告 / 完整文章）→ `source` 卡（摘要 + 反链 raw）；碎片 / 辅助 raw → 融入相关 source 卡的 `sources` 或提炼 `concept` / `query`；纯概念 → `concept`；具体实体 → `entity`。
   - **source 卡建卡决策树**（三判据顺次判定）：① **独立性**——是独立完整原始文献（vs 碎片 / 附录 / 笔记 / 草稿）？否 → 不单独建（融入相关 source 的 `sources`，或提炼 `concept` / `query`）；是 → ② **摘要价值**——有值得结构化摘要的内容（结构 / 数据 / 结论，非空壳 / 模板 / 纯数据流）？否 → 不建；是 → ③ **唯一性**——已有 source 卡覆盖此 raw？是 → 并入既有卡 `sources`（避免重复）；否 → 建新 source 卡。raw type 默认倾向：`paper` / `doc` 常建；`web` 看完整度（完整文章建、推文 / 片段不建）；`code` 看是否「库 / 项目介绍」（纯代码更适 `entity`）；`chat` 通常不建（碎片提炼 `concept` / `query`）；`video` 看转录稿完整度。
   - `source` 卡的 `## 原文` 段由 compile 机械注入（据 frontmatter `sources`），**agent 不手写**。
+  - **派生卡 sources 锚定**：派生卡（`query` / `howto` / `concept` 等）若内容派生自某 raw，frontmatter `sources` **必记**该 raw 路径（成编译卡 `origin=<raw_path>`、`raw_hashes` 记源，随源 raw 变更重编）；仅**纯派生卡**（`topic` 枢纽、无 raw 锚定的统领 `concept`）才 `origin=manual`、`raw_hashes={}`。漏记 sources（raw 存在但无卡锚定）会被 lint `raw_unanchored`（SCHEMA §8.5）提示。
 - **关联卡**：按本文 §2 选卡启发式选 5–15 张，仅做两类更新（追加 `## 相关` 链接行 / 用 `conflicts` 标注直接冲突，SCHEMA §9 / §14）。
 - 写卡目标：`<vault>/.staging/<slug>.md`（**不直接写 `wiki/`**，见 §3）。
 - compile 时按本文 §4 给 `confidence` 赋值。
@@ -114,7 +115,7 @@ topic 卡是手工/派生卡（无 raw，`origin=manual`），不走 §1 raw→c
 
 库管理命令是**运维向操作**（非编译流程），直接操作文件系统 + manifest，**不走 staging/journal/commit**（§3 staging 仅供编译流程）。原子性靠 `_write_manifest`（write-temp+rename）最后写保证。
 
-- **删 raw → 归档（`compile.py --archive [--apply]`）**：lint `raw_lost` 报告 raw 失联的单源卡（`raw_hashes` 所有源失联）；`--archive` dry-run 列候选，`--apply` 移卡 `wiki/<type>/` → `archive/<type>/` + manifest 标 `archived`/`archived_at` + regen INDEX。多文件移动逐个 `os.replace`，任一失败回滚已移文件 + manifest 不写。归档卡移出活跃集（§8.5）。多源卡部分失联只警告、不归档；manual 卡不涉及。
+- **删 raw → 归档（`compile.py --archive [--apply]`）**：lint `raw_lost` 报告 raw 失联的单源卡（`raw_hashes` 所有源失联）；`--archive` dry-run 列候选，`--apply` 移卡 `wiki/<type>/` → `archive/<type>/` + manifest 标 `archived`/`archived_at` + regen INDEX。多文件移动逐个 `os.replace`，任一失败回滚已移文件 + manifest 不写。归档卡移出活跃集（§8.5）。多源卡部分失联只警告、不归档；manual 卡不涉及。lint 另有 `raw_unanchored`（raw 视角：raw 存在但无卡锚定 → warning）与 `raw_hashes_stale`（raw 内容已改待重编 → warning），三条 raw 相关 rule 互补（SCHEMA §8.5）。
 - **恢复（`compile.py --restore <slug>`）**：`archive/<type>/` → `wiki/<type>/` + 清 `archived`/`archived_at` + regen INDEX。raw 仍缺则保留 `raw_hashes`（lint 重报 `raw_lost` 提醒，不静默降级 manual）。
 - **改名（`compile.py --rename <old> <new>`）**：迁移 manifest 条目（old→new key）+ 全库替换 `[[old]]`→`[[new]]` + 旧 slug 入新卡 `aliases` 兜底。写新卡 → 改引用 → 删旧卡 → manifest 迁移 + regen INDEX + `_write_manifest` 最后写。
 - **崩溃恢复（`compile.py --recover`）**：检测 staging 残留 / 非空 session journal，按磁盘实际状态 + journal 意图收敛 manifest 到与磁盘一致态（已落盘卡前进、未落盘卡回退），清理 staging 残留、清空 journal。幂等（全基于磁盘真值裁决）。

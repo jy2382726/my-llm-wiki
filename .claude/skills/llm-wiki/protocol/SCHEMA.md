@@ -541,7 +541,7 @@ committed 文件：`vault/.compile-manifest.json`（vault 根）。以 **card sl
 - **卡侧** = 卡文件字节（`content_hash`）。
 - **frontmatter `hash` 字段**：人类可读镜像，**compile/lint 不校验**（非必填）；raw 真相见 manifest `raw_hashes`（§8.1）。既写则按以下惯例。
 - **多源卡**：`raw_hashes` 记各源（真相源）；frontmatter `hash` 字段记**主源** hash。
-- **衍生 / 手写卡**（`origin=manual`、`raw_hashes={}`，**跨任意 type**——如统领 concept、topic 枢纽）：frontmatter `hash` 填 `""`（无主源 raw；§6.4 topic 模板同此），manifest 侧 `raw_hashes={}` 自洽。此类卡不随某条 raw 变更触发 recompile（多源衍生卡的源追踪属设计开放问题，不在本契约钉死）。
+- **衍生卡分两类**（**跨任意 type**——concept / query / howto / topic 等均可能）：① **派生自 raw 的卡**（内容派生自某 raw）——`sources` 必记该 raw、`origin=<raw_path>`、`raw_hashes` 记源（随源 raw 变更重编）；② **纯派生卡**（无 raw 锚定，如 `topic` 枢纽、统领 `concept`）——`origin=manual`、`raw_hashes={}`，frontmatter `hash` 填 `""`（§6.4 topic 模板同此）。漏记 sources（raw 存在但无卡锚定）会被 lint `raw_unanchored`（§8.5）提示。
 
 ### 8.3 跳过判定（增量编译）
 
@@ -562,6 +562,9 @@ committed 文件：`vault/.compile-manifest.json`（vault 根）。以 **card sl
 - lint manifest hash 一致性检查（`manifest_hash_stale`）：卡存在 + manifest 有 `content_hash` 但 ≠ 磁盘卡字节 hash（**归一化行尾后字节口径**，`compute_file_hash` 内 replace CRLF→LF）。warning。兜底被改未重 commit。（归一化口径免疫纯 CRLF 漂移）
 - lint manifest 协议版本检查（`protocol_stale`）：卡 manifest 条目含 `protocol_version`（= `sha256(AGENTS.md+SCHEMA.md)` 内容字节、行尾归一 CRLF→LF，记录本卡编译时的协议版本）；条目无 `protocol_version` 或 ≠ 当前 `compute_protocol_version()` → 报 `protocol_stale`，列入「待重编清单」。warning。协议（AGENTS/SCHEMA）变更后，旧卡落此清单提示重编（重编 commit 刷新 `protocol_version`、自动掉出清单）。（Phase V）
 - 引用归档卡的活跃卡（`[[archived-slug]]`）由 lint `references_archived` 报告（非 `broken_link`）：`broken_link` 先查 manifest，target 是 `archived=true` 的 slug → 报 `references_archived`。
+- lint raw 失联检查（`raw_lost`）：卡 `raw_hashes` 键指向的 raw 文件不存在 → warning（全源失联 = 可归档候选、部分失联 = 仅警告）。
+- lint raw 内容漂移检查（`raw_hashes_stale`）：raw 文件存在但 sha256 ≠ manifest 记录 → warning（raw 已改、source 卡待重编）。
+- lint raw 孤立检查（`raw_unanchored`）：raw 文件存在但无任何卡锚定（`raw_hashes`/`origin` 均未引用）→ warning（orphan raw；防派生卡漏记 `sources` 致 raw 无主）。raw 视角，与 `raw_lost`（卡→raw 不存在）/ `raw_hashes_stale`（卡→raw 内容变）互补。
 
 **manifest 字段**：`archived: bool`（默认 `false`，归档时 `--archive` 写 `true`）；`archived_at: <date>`（归档时写、`--restore` 时清为 `null`）。既有卡条目不含此字段（默认 `false` = 活跃）。
 
