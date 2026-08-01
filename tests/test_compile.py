@@ -1939,6 +1939,26 @@ def test_derive_sources_fields_three_branches(tmp_path):
     assert origin == "manual" and raw_hashes == {} and av == ""
 
 
+def test_derive_sources_fields_topic_always_manual(tmp_path):
+    """BL-38：card_type=="topic" → 永远 manual（topic 必纯派生，SCHEMA §6.4 枢纽页机械
+    regen 无 raw 锚定），无论 sources / fallback_raw 传什么——短路在 sources 判断之前。"""
+    import compile
+    root = _setup_minimal_vault(tmp_path)
+    _, a_rel = _write_raw(root, "web", "a", "raw A\n")
+    # topic + 有 sources + 有 fallback → 仍 manual（短路优先于 sources 分支）
+    origin, raw_hashes, av = compile._derive_sources_fields(
+        str(root), [a_rel], fallback_raw=a_rel, card_type="topic")
+    assert origin == "manual" and raw_hashes == {} and av == ""
+    # topic + 无 sources + 有 fallback → manual（BL-38 现场：修复前此处误派生为 raw path）
+    origin, raw_hashes, av = compile._derive_sources_fields(
+        str(root), [], fallback_raw=a_rel, card_type="topic")
+    assert origin == "manual" and raw_hashes == {} and av == ""
+    # topic + 无 sources + 无 fallback → manual
+    origin, raw_hashes, av = compile._derive_sources_fields(
+        str(root), [], card_type="topic")
+    assert origin == "manual" and raw_hashes == {} and av == ""
+
+
 def test_rederive_raw_hashes(tmp_path):
     """T3：rederive_raw_hashes 按 wiki 卡 frontmatter sources 重算 manifest
     raw_hashes/origin/adapter_version（与 sync/commit 口径一致），修复历史漏记。

@@ -664,14 +664,17 @@ def _derive_raw_hashes(root, sources):
     return hashes
 
 
-def _derive_sources_fields(root, sources, fallback_raw=None):
+def _derive_sources_fields(root, sources, fallback_raw=None, card_type=None):
     """origin / raw_hashes / adapter_version 派生（commit/sync/recover/rederive 四入口统一）。
     前置：`sources` 须为 `_normalize_sources` 归一化后的 list[str]（本 helper 不再归一，调用方负责）。
+    - card_type=="topic" → 永远 manual（topic 必纯派生，SCHEMA §6.4 枢纽页机械 regen 无 raw 锚定）；
     - sources 非空：origin=sources[0]、raw_hashes=_derive_raw_hashes(sources)、av=主源 raw_type；
     - sources 空 + fallback_raw（commit/recover 传 journal raw）文件存在：origin=fallback_raw、raw_hashes={}、av=raw_type；
     - 否则：manual / {} / ''。
     recover 调后须将 av 覆盖为 ''（manifest 临时态，下次 commit 重建）。
     origin/av 统一消除「journal raw vs sources[0]」两派；raw_hashes 仍由 _derive_raw_hashes 管。"""
+    if card_type == "topic":
+        return ("manual", {}, "")
     if sources:
         primary = sources[0].replace("\\", "/")
         raw_hashes = _derive_raw_hashes(root, sources)
