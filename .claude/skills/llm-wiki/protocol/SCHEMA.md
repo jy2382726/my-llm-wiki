@@ -182,6 +182,7 @@ hash: <sha256-of-raw>                   # 人类可读镜像，compile/lint 不�
 | `created` | 是 | date | `YYYY-MM-DD` |
 | `updated` | 是 | date | `YYYY-MM-DD`；bump 规则见 §14 |
 | `hash` | 否 | string | 人类可读镜像，compile/lint 不校验；raw 真相见 manifest `raw_hashes`（§8.1） |
+| `standalone` | 否（仅 `source`） | string | 取值 `"true"` / `"false"`（**字符串**，`parse_card._parse_scalar` 不解析 bool，与 `status`/`confidence` 同）；缺省 = 不豁免。`"true"` 声明本 source 卡是独立主题（如一次性评估报告），豁免 lint `isolated_source`（§8.5）。其他 type 省略 |
 | `<per-type 专属字段>` | 视 type | — | 见 §2 与 §6 |
 
 ### 5.1 frontmatter 序列化规范（F9 · compile.py 序列化器统一）
@@ -191,7 +192,7 @@ hash: <sha256-of-raw>                   # 人类可读镜像，compile/lint 不�
 - **标量**：`key: value`；按需双引号（空串 / 首尾空白 / 含 `: ` / 以 `[`/`{`/`-`/`"`/`'` 开头 → 引，内嵌 `"` 转义为 `""`）。
 - **标量列表**：inline `[a, b, c]`（空列表 `[]`）。
 - **对象数组（`conflicts`）**：block 缩进 `- key: value`（`  - ` 2 列 + `    ` 4 列续 key）。
-- **字段顺序**：`id, type, title, summary, aliases, tags, sources, entity-type, tag-of, compares, decision-status, question, status, confidence, created, updated, hash, conflicts`；未知字段原序追加末尾。
+- **字段顺序**：`id, type, title, summary, aliases, tags, sources, entity-type, tag-of, compares, decision-status, question, standalone, status, confidence, created, updated, hash, conflicts`；未知字段原序追加末尾。（`standalone` 仅 `source` 型用，位 `question` 与 `status` 之间；`compile.py _FM_FIELD_ORDER` 是本顺序的机械镜像——序列化器与本文档须一致，否则 reformat 会挪字段产 git diff 噪音）
 
 > 风格归一由 `compile.py` 序列化器机械执行（不走 LLM）；手工编卡允许任意合法 YAML，reformat 时统一。
 
@@ -200,6 +201,29 @@ hash: <sha256-of-raw>                   # 人类可读镜像，compile/lint 不�
 ## 6. 8 种 type 完整模板示例
 
 > 以下每型给一个完整 frontmatter 示例（专属字段插入在 `tags` 与 `status` 之间，与 `sources` 同位）。slug / title / tags 仅为模板占位示例，**非预设词表**。
+
+### 6.0 触发判据（何时建 concept / topic）
+
+下列各 type 模板只讲**结构**（frontmatter 字段 + 正文骨架），不讲**何时建**。何时建由 AGENTS §1②（编译单卡四动作）引导，本节钉 SCHEMA 侧的判据要点（与 AGENTS §1②b/c 措辞一致，不矛盾）。
+
+**concept 触发**（写完 source 主卡后评估，**三信号合取**——全满足才提炼）：
+
+| 信号 | 含义 |
+|------|------|
+| **多独立概念** | raw 内 ≥2 个可独立成立的概念 / 原理 / 方法（非同一概念的展开） |
+| **定义价值** | 候选概念是领域通用概念，离开本 raw 仍有独立意义、可被引用 |
+| **预期复用** | 与库内主题相关，或属会持续增长的主题域 |
+
+- **全满足 → 提炼为中粒度 concept**（核心概念各立卡，细节留 source 摘要，过场示例不立卡）。
+- **任一不满足 → 单 source 卡即可**。
+- **对照例**：① 多源 Agent 课件（三代 Agent 范式 + Function Calling + MCP + Agent Skill + Harness Engineering，均领域通用、项目核心会持续 ingest）→ 三信号全满足，提炼 concept；② 单一主题数据型报告（如某次两化融合评估，单一主题、报告特定指标无独立意义、一次性）→ 任一不满足，单 source 卡。
+- concept 卡派生自本 raw → frontmatter `sources` 必记该 raw（复用 §8.2「派生卡 sources 锚定」，漏记被 `raw_unanchored` §8.5 提示）。
+
+**topic 触发**（新主题域物化判据）：
+
+- **判据**：一个**新主题域**（库内无对应 topic 卡的 tag）+ 该 tag 已有 ≥1 张 source / concept 卡 → 评估建 topic 卡物化（§6.4 三区结构）。
+- **既有 topic 新增成员**：靠 F4 机械重生（`compile.py --commit` 后自动 / `lint.py --refresh-topics`，§6.4），**不重建**。
+- topic 是纯派生卡（`origin=manual`、`raw_hashes={}`），复用 §8.2 现有机制。
 
 ### 6.1 concept（无专属字段）
 
@@ -265,6 +289,7 @@ summary: Karpathy 编译时 RAG gist 原文的摘要卡（反向链到 raw）
 aliases: [Karpathy CTRAG gist]
 tags: [domain/ai/rag, domain/source]
 sources: [raw/web/karpathy-ctrag.md]     # 必填，指向 raw；可多源
+standalone: false                       # 可选；"true" 声明独立主题豁免 isolated_source（§8.5），缺省不豁免
 status: stable
 confidence: high
 created: 2026-07-12
@@ -565,6 +590,7 @@ committed 文件：`vault/.compile-manifest.json`（vault 根）。以 **card sl
 - lint raw 失联检查（`raw_lost`）：卡 `raw_hashes` 键指向的 raw 文件不存在 → warning（全源失联 = 可归档候选、部分失联 = 仅警告）。
 - lint raw 内容漂移检查（`raw_hashes_stale`）：raw 文件存在但 sha256 ≠ manifest 记录 → warning（raw 已改、source 卡待重编）。
 - lint raw 孤立检查（`raw_unanchored`）：raw 文件存在但无任何卡锚定（`raw_hashes`/`origin` 均未引用）→ warning（orphan raw；防派生卡漏记 `sources` 致 raw 无主）。raw 视角，与 `raw_lost`（卡→raw 不存在）/ `raw_hashes_stale`（卡→raw 内容变）互补。
+- lint source 孤立检查（`isolated_source`）：source 卡同时满足 ① **全卡 `[[slug]]` 出链数 == 0**（经 `_strip_fenced_blocks` 去围栏后全卡正文扫描，与 orphan 入链口径对称；不限于 `## 相关` 段——source 正文引 concept 同样算主动关联）、② **入链数 == 0**（slug=本卡 slug，无其它活跃卡引用）、③ 未声明 `standalone: "true"` 豁免 → warning，提示分层建模（§6.0 concept 触发）/ 网络融入 / 或标 `standalone: "true"` 声明独立主题。**与 orphan（§10.2）互补，维度不同不重复**：orphan 豁免 source（靠被 concept/entity 反链衡量，§10.2 表），本 rule 专查 source 的连接度（出链 + 入链双零）；concept/entity 的孤立仍归 orphan。链接口径：入链复用 lint `_count_inbound`（只扫 `wiki/` 活跃卡、不计归档 / INDEX 纯文本 / Dataview 块，§10.2），出链用 `_extract_links` + `_strip_fenced_blocks`（去围栏防代码块 `[[ ]]` 误计）；两者对称。
 
 **manifest 字段**：`archived: bool`（默认 `false`，归档时 `--archive` 写 `true`）；`archived_at: <date>`（归档时写、`--restore` 时清为 `null`）。既有卡条目不含此字段（默认 `false` = 活跃）。
 
