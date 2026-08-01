@@ -716,6 +716,28 @@ def test_place_raw_images_normalizes_legacy_bare_images(tmp_path):
     assert md_out == "# t\n![](images/x.jpg)"  # 仍裸 images/，无 stem.images/images/ 双重前缀
 
 
+def test_place_raw_images_stem_with_space_and_paren(tmp_path):
+    """BL-34：stem 含空格 + ) 时 <stem>.images/<file> 图链须规整成裸 images/<file>。
+    旧正则 [^)\\s]* 在空格/) 截断 → 匹配失败 → 图链不规整、raw 图断。"""
+    import ingest_front
+    v = tmp_path / "vault"
+    stem = "Agent Skill开发与Harness驾驭工程实战课件(4)"
+    raw_id = "agent-skill-harness"
+    img_dir = v / ".ingest-in" / f"{stem}.images"
+    img_dir.mkdir(parents=True)
+    (img_dir / "a.jpg").write_bytes(b"JPGDATA")
+    raw_dir = v / "raw" / "doc" / raw_id
+    raw_dir.mkdir(parents=True)
+    (raw_dir / "index.md").write_text(
+        f"# t\n![]({stem}.images/a.jpg)", encoding="utf-8")
+    n = ingest_front.place_raw_images(v, stem, "doc", raw_id)
+    assert n == 1
+    assert (raw_dir / "images" / "a.jpg").read_bytes() == b"JPGDATA"
+    md_out = (raw_dir / "index.md").read_text(encoding="utf-8")
+    assert "![](images/a.jpg)" in md_out
+    assert f"{stem}.images/" not in md_out   # stem 前缀已剥
+
+
 def test_place_raw_images_noop_when_no_images(tmp_path):
     """.ingest-in/<stem>.images/ 不存在 → no-op，返 0，不建 raw/<id>/images/、不改 md。"""
     import ingest_front

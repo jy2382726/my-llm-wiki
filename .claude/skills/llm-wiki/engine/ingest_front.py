@@ -73,7 +73,8 @@ def _rewrite_image_links(md: str, new_dir: str) -> str:
 # 与 _IMG_LINK_RE / _rewrite_image_links 反向（它给 .ingest-in 扁平 images/→<stem>.images/）；
 # 本正则规整 .ingest-in 带过来的 <stem>.images/、遗留裸 images/、./images/、foo/images/ 等任一
 # 前缀 → 统一裸 images/<file>（B2 目录式 index.md + 同目录 images/，相对引用天然成立）。
-_RAW_IMG_RE = re.compile(r'!\[([^\]]*)\]\([^)\s]*images/([^)\s]+)(?:\s+"[^"]*")?\)')
+# BL-34：前缀段改 .*? 非贪婪到 images/，放行 stem 含空格/`)`（如 Agent Skill...(4)）。
+_RAW_IMG_RE = re.compile(r'!\[([^\]]*)\]\(.*?images/([^)\s]+)(?:\s+"[^"]*")?\)')
 
 
 def place_raw_images(vault, stem, raw_type, raw_id) -> int:
