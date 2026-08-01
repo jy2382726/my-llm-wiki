@@ -269,13 +269,15 @@ def convert_mineru(file: Path, token: str = None, model: str = None):
     本机实测 curl_cffi 4 组合全 403）；Step 1 POST / Step 3 GET 轮询 / Step 4 CDN zip 仍
     curl_cffi（PUT 是唯一例外）。"""
     import io, zipfile
-    from curl_cffi import requests as _cffi
-    from curl_cffi.requests.exceptions import Timeout as _CffiTimeout, ConnectionError as _CffiConnError
     images = {}  # 失败路径默认空，ok 路径在 zip 解析段填充
     token = token or _read_mineru_token()
     model = model or _read_mineru_model()
     auth = {"Authorization": f"Bearer {token}"}
     try:
+        # BL-33：curl_cffi import 在 try 内——缺失时 except ModuleNotFoundError 返友好提示，
+        # 不传播 ModuleNotFoundError 给调用方（旧 import 在 try 外致 except 是死代码）
+        from curl_cffi import requests as _cffi
+        from curl_cffi.requests.exceptions import Timeout as _CffiTimeout, ConnectionError as _CffiConnError
         # Step 1：申请上传 URL（精准解析 batch 接口，单文件申请 1 链接；extract/task 只接 URL 不能直传）
         r1 = _cffi.post(f"{_MINERU_PRECISION_BASE}/file-urls/batch",
             headers={**auth, "Content-Type": "application/json"}, impersonate="chrome", timeout=60,

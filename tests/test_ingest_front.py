@@ -350,6 +350,31 @@ def test_convert_mineru_token_err_mapped(tmp_path, monkeypatch):
     assert "token" in err and "MINERU_API_KEY" in err  # _map_mineru_err 映射
 
 
+def test_convert_mineru_missing_curl_cffi_friendly(monkeypatch, tmp_path):
+    """BL-33: curl_cffi 缺失 → except ModuleNotFoundError 返友好提示（非传播给调用方）。
+
+    import 移进 try 内后，缺失走 except ModuleNotFoundError 返「MinerU 需 curl_cffi：pip install...」。
+    旧 import 在 try 外时此 except 是死代码，缺失直接传播 ModuleNotFoundError 给调用方。"""
+    import builtins, sys
+    import ingest_front
+    # 阻断 curl_cffi import（模拟未装）+ 清已缓存模块（否则 from-import 走缓存不调 __import__）
+    real_import = builtins.__import__
+    def fake_import(name, *a, **k):
+        if name == "curl_cffi" or name.startswith("curl_cffi."):
+            raise ModuleNotFoundError(f"No module named '{name}'")
+        return real_import(name, *a, **k)
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    for mod in [m for m in list(sys.modules) if m == "curl_cffi" or m.startswith("curl_cffi.")]:
+        monkeypatch.delitem(sys.modules, mod, raising=False)
+    pdf = tmp_path / "f.pdf"; pdf.write_bytes(b"%PDF-1.4 test")
+    md, status, err, imgs = ingest_front.convert_mineru(pdf, "tok", "vlm")
+    assert status == "failed"
+    assert md is None
+    assert imgs == {}
+    assert "curl_cffi" in err
+    assert "pip install curl_cffi" in err  # 友好提示含安装指引
+
+
 def test_convert_mineru_timeout_message(tmp_path, monkeypatch):
     """BL-22: POST 抛 curl_cffi Timeout → status=failed + err 含「超时」方向可辨。
     patch 模块级 curl_cffi.requests.post（_cffi 是其函数内引用，patch 等效——见 test:202 惯例）。"""
