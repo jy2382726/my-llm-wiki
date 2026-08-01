@@ -60,6 +60,7 @@ the agent 在 `vault/` 内接到"编译"指令后，按下列四段顺序执行�
   ```
 
   - `action` 标注本次操作（`created` / `updated` / `skipped:conflict` 等，非穷举）。
+  - `raw` 仅派生自 raw 的卡填（source / 派生 concept）；**纯派生卡**（topic 枢纽、无 raw 锚定的统领 concept）留空 `""`——engine 对 topic 强制 `origin=manual`（SCHEMA §8.1），填了亦忽略。
   - `tokens` / `model` 由 the agent 填本次编译实际用量与模型名（`--commit` 从 journal 取值落 log，本文 §5）。
   - `baseline_content_hash` / `new_content_hash` 计算口径见 §3（基于**归一化行尾后字节**（`read_bytes()` 后 `replace(b"\r\n", b"\n")`），非 `.encode()`；免疫 Windows CRLF↔LF 漂移，对齐 protocol_version 口径）。
 - session journal 是变更集**唯一来源**（`--commit` 不读 git diff）。
