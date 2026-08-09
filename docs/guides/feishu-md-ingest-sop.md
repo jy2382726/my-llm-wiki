@@ -8,6 +8,8 @@
 
 ---
 
+> **⚠️ 适用边界（防误用）**：本 SOP 只管 **raw 落地机制**（B2 信源隔离、绕过 ingest_front、图片保真、去 chrome）+ source 主卡的机械字段。**编卡深度——抽不抽 concept（分层建模）——一律按当前 [AGENTS.md §1②b](../../.claude/skills/llm-wiki/protocol/AGENTS.md) 三信号判据，不由本 SOP 决定**：博客教程只要内容丰富（多独立概念 / 定义价值 / 预期复用）同样要提炼 concept，本 SOP 不暗示 source-only。本 SOP 落于 BL-37（2026-08-01）之前，下方 §5 范例的「source-only」深度是历史产物，**勿照搬为标准**。
+
 ## 0. 背景
 
 飞书等文档库爬取后，产物形态固定：
@@ -85,8 +87,8 @@ raw/web/<信源>/<主题>/<文档>/{index.md, images/}
 - 确认 `alias_conflicts: 0`、`batch_limit_exceeded: False`
 
 ### 4. 编 wiki 卡（纯文本，B2 去图占位）
-- **source 型**（web 默认）
-- slug = `<信源>-<主题>`（和 `lewis-rag-2020` / `anthropic-contextual-retrieval` 前缀风格一致，多信源不撞）
+- **主卡 = source 型**（web 默认，每篇文档一张摘要卡）；slug = `<信源>-<描述>`（如 `code-secret-garden-rag-architecture`，和 `lewis-rag-2020` / `anthropic-contextual-retrieval` 前缀风格一致，多信源不撞）
+- **分层建模（concept 提炼）按当前 AGENTS §1②b 三信号**——博客教程内容丰富时（多独立概念 / 定义价值 / 预期复用，三信号全满足）**同样要抽 concept，不是 source-only**。本步只钉 source 主卡的机械字段；抽不抽 concept、抽几张，一律以 AGENTS §1②b 为准，本 SOP 不规约、不弱化、不暗示。
 - confidence：博主教程 = `medium`（二手）；论文/官方 = `high`
 - summary ≤60 字符，纯文本**不含 `[[ ]]`**
 - tags：`domain/ai/*` + `domain/source/blog` + 工具 tag（如 `domain/tooling/xxx`）
@@ -142,6 +144,8 @@ vault-test/raw/web/code秘密花园/AI_知识库/
 commit session：`2026-07-26-csg-rag-architecture`（首篇）+ `2026-07-26-csg-rag-kb-batch`（批量 2 篇主卡 + 2 关联卡）。
 
 topic `domain-ai-rag` 经 compile 自动重生，3 张新卡全进成员列表（定位句派生自各卡 `summary`）。
+
+> **深度 caveat（重要）**：本范例（2026-07-26）落于 BL-37 之前，3 篇只出了 source 卡、**未抽 concept**——这是**历史产物，非深度标准**。按当前 AGENTS §1②b，若这批 RAG 博客满足三信号，同样应提炼 concept（如「混合检索」「reranking 实践」等可复用方法）。本例只展示 raw 落地 + source 主卡机制，不示范建模深度。
 
 ---
 
