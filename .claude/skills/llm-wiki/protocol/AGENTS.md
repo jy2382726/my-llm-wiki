@@ -30,8 +30,8 @@ the agent 在 `vault/` 内接到"编译"指令后，按下列四段顺序执行�
 - 运行 `python .claude/skills/llm-wiki/engine/compile.py --plan <vault>`（cwd = 产品 repo 根，`<vault>` 是位置参数）：
   - 算每 raw 的 `sha256 + adapter_version`（= `adapters/<type>.md` 内容 sha256），与 `.compile-manifest.json`（含 `protocol_version` 字段——记录本卡编译时的协议版本，与当前协议版本不一致触发 `protocol_stale` 重编译）比对，输出**待编译清单**（SCHEMA §8.3）；
   - alias 唯一性预检（SCHEMA §4.4）：冲突卡剔除出本次清单、其余照常；
-  - 顺手 `--sync` 把新出现的 wiki 卡注册进 manifest（`origin=manual`）。
-- **plan 是 raw 同步检测的唯一自动入口**：lint **现报** `raw_hashes_stale`（raw `sha256` ≠ manifest 记录值，即 `raw_hashes` 失配；对 manifest 锚定的**已注册** raw 全覆盖），但 lint 是**被动**工具——须 agent / 用户运行才报、不自动，且**不扫 `raw/` 下未注册的新加 raw**（无 manifest 锚点则无对比对象，lint 静默）。故「lint 0 finding」**仍不代表** raw 无改动（须人记得跑 + 未注册新 raw 不扫）。`--plan` 在每次编译前算 raw sha256 vs manifest，是**自动**全面检测（铁律第一步、不依赖人记得、覆盖已注册全量）——这是上条「编译前必先 plan」的根本原因。
+  - 顺手 `--sync` 把新出现的 wiki 卡注册进 manifest（按 frontmatter `sources` 派生：有 sources → `origin=主源 raw`、`raw_hashes` 记各源；无 sources 的纯派生卡 → `origin=manual`、`raw_hashes={}`）。
+- **plan 是 raw 同步检测的唯一自动入口**：lint **现报** `raw_hashes_stale`（raw `sha256` ≠ manifest 记录值，即 `raw_hashes` 失配；对 manifest 锚定的**已注册** raw 全覆盖），但 lint 是**被动**工具——须 agent / 用户运行才报、不自动，其中 `raw_hashes_stale` / `raw_lost` 只遍历 manifest 已登记条目、对未注册的新 raw 静默（无对比对象）；`raw_unanchored` 则扫描 `raw/` 全目录、未编译的新 raw 也会当 orphan 报。故「lint 0 finding」**仍不代表** raw 无改动。`--plan` 在每次编译前算 raw sha256 vs manifest，是**自动**全面检测（铁律第一步、不依赖人记得、覆盖已注册全量）——这是上条「编译前必先 plan」的根本原因。
 - 清单空 → raw 同步完整且无待编卡，无事可做，停止。
 
 ### ② 编译单卡（四动作：主卡 / 分层建模 / 网络融入 / 关联卡）

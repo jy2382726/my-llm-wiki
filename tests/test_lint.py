@@ -865,3 +865,27 @@ def test_isolated_source_only_source_type(tmp_path):
     findings = [f for f in run_lint(str(v)) if f["rule"] == "isolated_source"]
     assert not findings
 
+
+def test_alias_conflict(tmp_path):
+    """SCHEMA §4.4：同一 alias（大小写不敏感）被 ≥2 卡声明 → alias_conflict warning。
+    plan 前置门已检测并剔除；本 rule 是 lint 日常兜底——堵「落盘后 lint 看不见」盲区。"""
+    root = _setup_lint_vault(tmp_path / "vault")
+    fm_a = ('id: a\ntype: concept\ntitle: A\nsummary: 概念a\n'
+            'aliases: [Flash Attention]\ntags: [domain/x]\n'
+            'status: stable\nconfidence: medium\ncreated: 2026-08-09\n'
+            'updated: 2026-08-09\nhash: ""')
+    fm_b = ('id: b\ntype: concept\ntitle: B\nsummary: 概念b\n'
+            'aliases: [flash attention]\ntags: [domain/x]\n'
+            'status: stable\nconfidence: medium\ncreated: 2026-08-09\n'
+            'updated: 2026-08-09\nhash: ""')
+    _write_card(root, "concepts", "a", fm_a)
+    _write_card(root, "concepts", "b", fm_b)
+    findings = [f for f in run_lint(str(root)) if f["rule"] == "alias_conflict"]
+    assert len(findings) == 1
+    assert findings[0]["severity"] == "warning"
+    assert "flash attention" in findings[0]["msg"]   # 大小写不敏感归一到 lower
+    # 反例：去掉冲突 alias → 不报
+    _write_card(root, "concepts", "b",
+                fm_b.replace("aliases: [flash attention]", "aliases: [别的别名]"))
+    assert [f for f in run_lint(str(root)) if f["rule"] == "alias_conflict"] == []
+

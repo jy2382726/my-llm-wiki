@@ -5,7 +5,7 @@
 **以报告为主**（不阻断编译、不改卡 / raw / manifest）。**语义判断**（术语归一 / tag 合并建议 /
 语义近重复 / stale 复查）由 the agent 周期性跑（AGENTS §6）。
 
-**实现进度**：`run_lint`（21 类结构 Finding）已实现（T5e + M1 summary/topic_structure + M4 raw_lost/references_archived + Skill/vault 解耦 protocol_stale + raw_hashes_stale + raw_unanchored + isolated_source）；CLI `main`
+**实现进度**：`run_lint`（22 类结构 Finding）已实现（T5e + M1 summary/topic_structure + M4 raw_lost/references_archived + Skill/vault 解耦 protocol_stale + raw_hashes_stale + raw_unanchored + isolated_source + alias_conflict）；CLI `main`
 已实现（T5f，默认跑 run_lint 报告 + 汇总）。`--refresh-topics`（F4）已实现：重生全库 topic 卡前两区
 （显式写动作，调 compile._regen_topics_two_zones）。配套延期：`--fix`（破坏性自动修，首交付仅报告）。
 语义层（术语归一 / tag 合并 / 语义近重复 / stale 复查）由 the agent 周期性跑（AGENTS §6），不在本脚本。
@@ -13,13 +13,14 @@
 复用 compile（同目录 import）：build_link_index（broken_link 解析）/ parse_card /
 load_manifest / _iter_wiki_cards。stdlib 优先（pathlib/re/datetime/fnmatch），runtime 零依赖。
 
-检查清单（21 rule，SCHEMA §7 / §10.2 / §9 / §8 / §5.3 / 附录 C3/C6）：
+检查清单（22 rule，SCHEMA §7 / §10.2 / §9 / §8 / §4.4 / §5.3 / 附录 C3/C6）：
     - orphan（0 入链 = 缺陷；topic/source 豁免；只计静态 [[wikilink]]）
     - isolated_source（source 卡无出链无入链 = 孤立；提示分层建模/融入或标 standalone；warning；BL-37；与 orphan 互补——orphan 豁免 source，本 rule 专查 source）
     - broken_link（[[x]] 经 slug 精确或 alias 大小写不敏感未命中）
     - missing_frontmatter（卡无 frontmatter 或通用必填字段缺）
     - summary（summary 含 [[ ]] 双链；缺 summary 由 missing_frontmatter 查）
     - tag_near_dup（全库 tags 大小写近重复）
+    - alias_conflict（同一 alias 大小写不敏感被 ≥2 卡声明；SCHEMA §4.4 唯一性；warning；plan 前置门 + lint 日常兜底）
     - manifest_missing_entry（卡存在但 manifest 无该 slug 条目）
     - manifest_dangling_entry（manifest 有条目但卡文件缺失 或 type 不符）
     - manifest_hash_stale（卡存在 + manifest 有条目但 content_hash ≠ 磁盘卡字节（归一化行尾后字节口径）；被改未 commit 兜底；warning，BL-1；BL-26 行尾归一后纯 CRLF 漂移不再误触发）
@@ -47,7 +48,7 @@ import sys
 
 from compile import (build_link_index, load_manifest, parse_card, _iter_wiki_cards,
                      _regen_topics_two_zones, _write_manifest, compute_file_hash,
-                     _config_path, _parse_config_text,
+                     _config_path, _parse_config_text, _collect_alias_owners,
                      PROTOCOL_DIR, TEMPLATES_DIR, compute_protocol_version)
 
 
@@ -364,6 +365,21 @@ def _check_tag_near_dup(cards, findings):
                              "msg": f"tag 大小写近重复: {' vs '.join(sorted(variants))}"})
 
 
+def _check_alias_conflict(vault_root, findings):
+    """alias_conflict：同一 alias（大小写不敏感）被 ≥2 张卡声明 → warning（SCHEMA §4.4 唯一性）。
+    plan 前置门已检测（剔除冲突卡 raw 出 to_compile）；本 rule 是 lint 日常兜底——堵「落盘后
+    lint 看不见」盲区（plan-only 检测的补充）。报而不拦（与 plan「不阻断整批」一致）。
+    一条 alias 一个 finding（≥3 卡同 alias 合并报，不拆 pair）；slug 取冲突卡之一做锚。"""
+    owners = _collect_alias_owners(vault_root)
+    for al_lower, owner_list in owners.items():
+        unique = sorted(set(owner_list))
+        if len(unique) >= 2:
+            cards_str = " / ".join(f"[[{s}]]" for s in unique)
+            findings.append({"rule": "alias_conflict", "slug": unique[0],
+                             "severity": "warning",
+                             "msg": f"alias 冲突：「{al_lower}」被 {cards_str} 同时声明（SCHEMA §4.4 唯一性）"})
+
+
 def _check_manifest_missing(cards, manifest, findings):
     """manifest_missing_entry：卡存在但 manifest 无该 slug 条目。severity=warning。"""
     for c in cards:
@@ -622,6 +638,7 @@ def run_lint(vault_root) -> list:
 
     # 全库级 rule
     _check_tag_near_dup(cards, findings)
+    _check_alias_conflict(root, findings)   # SCHEMA §4.4：alias 唯一性 lint 兜底（plan 前置门补充）
     _check_manifest_missing(cards, manifest, findings)
     _check_manifest_dangling(cards, manifest, findings)
     _check_manifest_hash_stale(cards, manifest, findings)   # BL-1

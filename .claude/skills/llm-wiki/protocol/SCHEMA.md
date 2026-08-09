@@ -135,6 +135,7 @@
 - **检测前置到 `compile.py --plan`**（编译前扫全库 alias 命名空间）。
 - 冲突卡**剔除出本次编译清单、其余照常编译**，journal / log 标记待人工归一。
 - 避免歧义、保住"坍缩到同一张卡"的保证；**不阻断整批、不回滚已写卡**。
+- **lint 亦报**（日常兜底）：`lint.py` 的 `alias_conflict` rule（warning）扫全库 alias 冲突——`--plan` 是编译前置门（编译前），lint 是体检（落盘后），两者互补；冲突即便绕过 plan 落盘，lint 仍能抓到（堵「lint 0 finding」对 alias 的盲区）。
 
 ---
 

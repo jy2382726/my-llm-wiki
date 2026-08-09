@@ -12,7 +12,7 @@
 4. **设计亮点② 双向追溯：知识卡 ↔ 源文档** — 三层引用、B2 布局、双链与图谱
 5. **设计亮点③ 版本控制与文档同步** — manifest 三哈希、乐观锁、协议升级、raw 同步
 6. **设计亮点④ raw 增删改查与库管理** — ingest / archive / rename / recover / sync
-7. **设计亮点⑤ 质量护栏与自动化** — 编译期双写、lint 21 rule、跨 agent 可移植
+7. **设计亮点⑤ 质量护栏与自动化** — 编译期双写、lint 22 rule、跨 agent 可移植
 8. **人类使用手册** — 5 动词、四条工作流、协议升级、常见排错
 9. **仓库结构与上手速查** — 目录树、关键文件指针、三步上手
 
@@ -189,7 +189,7 @@ git clone <vault-private-remote> vault   # 落在被忽略的 /vault/
 ├── SKILL.md                              # 5 动词分发表 + cwd 契约 + 指针
 ├── engine/                               # 胶水脚本（不调 LLM）
 │   ├── compile.py                        # plan/commit/sync + archive/restore/rename/recover
-│   ├── lint.py                           # 21 条结构层 rule 的机械复验
+│   ├── lint.py                           # 22 条结构层 rule 的机械复验
 │   └── ingest_front.py                   # 归一化前端（异构格式 → raw/<type>/<id>.md）
 ├── protocol/                             # 协议层（跨 agent 通用）
 │   ├── AGENTS.md                         # 编译器执行协议（真相源 #1）
@@ -1203,7 +1203,7 @@ def _write_manifest(vault_root, manifest: dict) -> None:
 
 ## 第七部分　设计亮点⑤　质量护栏与自动化
 
-编译时 RAG 把检索与结构化前置到编译期，查询零检索——这意味着 wiki 层的「质量」就是查询质量的全部。运行时 RAG 出错时可以靠重排序、重检索兜；编译时 RAG 没有「下次查询」这个安全网，任何断链、漂移、孤岛都会被原样读进 agent 的上下文。因此本项目把质量保证做成了「编译期就钉死」的护栏体系：**机械可判别的事绝不交给 LLM 自由心证，语义层判断则显式划归 agent 周期性兜底**。本节拆解这套体系的五块拼图——topic 编译期双写、21 条 lint rule、两层分工、双轴元数据、INDEX 机械重组，以及贯穿其中的「去 Claude 化」可移植设计。
+编译时 RAG 把检索与结构化前置到编译期，查询零检索——这意味着 wiki 层的「质量」就是查询质量的全部。运行时 RAG 出错时可以靠重排序、重检索兜；编译时 RAG 没有「下次查询」这个安全网，任何断链、漂移、孤岛都会被原样读进 agent 的上下文。因此本项目把质量保证做成了「编译期就钉死」的护栏体系：**机械可判别的事绝不交给 LLM 自由心证，语义层判断则显式划归 agent 周期性兜底**。本节拆解这套体系的五块拼图——topic 编译期双写、22 条 lint rule、两层分工、双轴元数据、INDEX 机械重组，以及贯穿其中的「去 Claude 化」可移植设计。
 
 ### 7.1 编译期双写：topic 枢纽页为何要写两遍
 
@@ -1247,9 +1247,9 @@ compile.py --commit  ──►  重生全库 topic 卡的前两区
 
 这套链路让 agent 编 topic 时**只管写 zone ③ 的导读选卡**，成员列表永不手编。结构完整性由 lint `topic_structure` rule（见 7.3）兜底——缺区会被报出来。
 
-### 7.3 lint 21 rule：机械复验护栏体系
+### 7.3 lint 22 rule：机械复验护栏体系
 
-`lint.py` 是一个不调 LLM 的纯 Python 脚本，跑 21 条 rule 做结构层复验。它的定位很克制：**只查 Python 字符串能力范围内的事，查不动的留给 agent**。下面按职责把这 21 条分成六组：
+`lint.py` 是一个不调 LLM 的纯 Python 脚本，跑 22 条 rule 做结构层复验。它的定位很克制：**只查 Python 字符串能力范围内的事，查不动的留给 agent**。下面按职责把这 22 条分成六组：
 
 | 分组 | rule | 严重度 | 查什么 |
 |------|------|--------|--------|
@@ -1267,6 +1267,7 @@ compile.py --commit  ──►  重生全库 topic 卡的前两区
 | **结构层护栏** | `raw_type_unknown` | warning | raw 路径首段 ∉ 6 类封闭集 |
 | | `topic_structure` | warning | topic 三区结构缺区 |
 | | `tag_near_dup` | warning | tag 大小写近重复（`domain/AI` vs `domain/ai`） |
+| | `alias_conflict` | warning | 同一 alias（大小写不敏感）被 ≥2 卡声明（SCHEMA §4.4；plan 前置门 + lint 兜底） |
 | **frontmatter 契约** | `missing_frontmatter` | error | 无 frontmatter 或缺必填字段 |
 | | `summary` | warning | `summary` 含 `[[ ]]`（破坏 INDEX 纯文本孤儿规则） |
 | | `stale` | warning | 自 `updated` 起超阈值天（按 tag 通配覆盖） |
@@ -1287,7 +1288,7 @@ compile.py --commit  ──►  重生全库 topic 卡的前两区
 
 ### 7.4 两层分工：机器查结构，agent 查语义
 
-把 21 条 rule 翻一遍会发现它们有个共同特征：**全是字符串/集合运算**——slug 在不在 manifest 里、hash 等不等、链接命中没命中、tag 大小写是否一致。这些事 Python 干得又快又确定。但有一类问题 Python 永远答不了：
+把 22 条 rule 翻一遍会发现它们有个共同特征：**全是字符串/集合运算**——slug 在不在 manifest 里、hash 等不等、链接命中没命中、tag 大小写是否一致。这些事 Python 干得又快又确定。但有一类问题 Python 永远答不了：
 
 | 语义层检查 | 为什么 Python 做不了 |
 |------------|---------------------|
@@ -1417,7 +1418,7 @@ llm-wiki Skill 的全部入口只有 5 个动词，每个动词对应一个 ref 
 |------|--------|--------------------------|--------|
 | `bootstrap <new-path>` | 新建空 vault | `compile.py --bootstrap <new-path>` | refs/bootstrap.md |
 | `ingest <vault>` | 吃新源 / 改源（四段编译） | `ingest_front.py` 归一化 → `compile.py --plan` → agent 编卡 → journal → `compile.py --commit <sid>` | refs/ingest.md |
-| `lint <vault>` | 体检（21 条结构层 rule，含 protocol_stale 待重编清单） | `lint.py <vault>` | refs/lint.md |
+| `lint <vault>` | 体检（22 条结构层 rule，含 protocol_stale 待重编清单） | `lint.py <vault>` | refs/lint.md |
 | `curate <vault>` | 归档 / 恢复 / 改名 / 崩溃恢复 / 手工卡入册 | `compile.py --archive / --restore / --rename / --recover / --sync` | refs/curate.md |
 | `query <vault>` | Tier 0 检索（只读 INDEX 沿双链） | 只读 `wiki/INDEX.md`（无 engine 调用） | refs/query.md |
 
@@ -1649,7 +1650,7 @@ my-llm-wiki/                      # 产品 repo（本仓库）
 ├── src/                          # Path A 下保持空（预留给 Path B 产品化）
 ├── tests/                        # engine 单测 + L2 集成
 │   ├── test_compile.py           #   compile.py 全分支测
-│   ├── test_lint.py              #   lint.py 21 rule 测
+│   ├── test_lint.py              #   lint.py 22 rule 测
 │   ├── test_ingest_front.py      #   ingest_front 归一化测（契约）
 │   ├── test_ingest_front_integration.py  #   L2 真跑 MinerU/markitdown
 │   ├── fixtures/                 #   测试 fixtures
@@ -1667,7 +1668,7 @@ my-llm-wiki/                      # 产品 repo（本仓库）
     ├── SKILL.md                  #   Skill 入口（5 动词分发表 + cwd 契约）
     ├── engine/                   #   薄脚本（Python，stdlib 优先）
     │   ├── compile.py            #     plan/commit/sync + archive/restore/rename/recover/bootstrap
-    │   ├── lint.py               #     21 条 rule 的机械复验
+    │   ├── lint.py               #     22 条 rule 的机械复验
     │   └── ingest_front.py       #     异构文档归一化前端
     ├── protocol/                 #   协议真相源（编译器读这里，agent 无关）
     │   ├── AGENTS.md             #     ★ 编译器协议（四段编译 + 选卡 + confidence）
@@ -1730,7 +1731,7 @@ vault 里**没有治理 markdown**——没有 `vault/AGENTS.md`、没有 `vault
 |------|------|----------------|
 | `.claude/skills/llm-wiki/SKILL.md` | Skill 入口；5 动词分发表 + cwd 硬约束 | 第一次用 Skill 时读；查「这个动词调哪个 engine」 |
 | `engine/compile.py` | plan / commit / sync / archive / restore / rename / recover / bootstrap（外加 `--rederive-raw-hashes` / `--migrate-protocol-version` 等 manifest 维护命令） | 看编译/库管理实现；改哈希派生逻辑 |
-| `engine/lint.py` | 21 条 rule 的机械复验（结构层，不调 LLM） | 看体检实现；加新 rule |
+| `engine/lint.py` | 22 条 rule 的机械复验（结构层，不调 LLM） | 看体检实现；加新 rule |
 | `engine/ingest_front.py` | 异构文档（pdf/office/图片/网页）归一化成 `raw/<type>/<id>.md` | 看 raw 生成；接新格式 |
 | `protocol/adapters/<type>.md` | 6 种 raw type 各自的解析桩（web/paper/code/chat/doc/video） | 入库特定类型源前；扩 raw type 时（封闭集，慎加） |
 | `refs/<verb>.md` | 5 个动词的详细操作手册（bootstrap/ingest/lint/curate/query） | 执行某动词前查具体步骤 |
