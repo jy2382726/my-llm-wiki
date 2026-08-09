@@ -1792,6 +1792,11 @@ def main(argv) -> int:
         return 0 if result["renamed"] else 1
 
     if "--plan" in flags:
+        # AGENTS §1①：--plan 顺手 sync 新出现的 wiki 卡进 manifest（每次编译前收纳手写/漏登卡）。
+        # sync_manifest 幂等（仅注册未登记卡），无新卡时不写盘；plan_compile 随后读到最新 manifest。
+        synced = sync_manifest(vault_root)
+        if synced:
+            _print_sync(synced)
         result = plan_compile(vault_root)
         _print_plan(result)
         if result["batch_limit_exceeded"]:
@@ -1823,7 +1828,7 @@ def main(argv) -> int:
 
 _USAGE = """\
 用法: compile.py [--plan | --commit <sid> | --sync | --archive [--apply] | --restore <slug>] [vault_path]
-  --plan [vault]            算 raw sha256+adapter_version 与 manifest 双比对，输出待编译清单
+  --plan [vault]            顺手 sync 新 wiki 卡 + 算 raw sha256+adapter_version 与 manifest 双比对，输出待编译清单
   --commit <sid> [vault]    读 session journal 作变更集，原子提交
   --sync [vault]            新出现的 wiki 卡注册进 manifest（origin=manual）
   --archive [--apply] [vault]  归档 raw 失联的单源卡到 archive/（dry-run / --apply 执行）

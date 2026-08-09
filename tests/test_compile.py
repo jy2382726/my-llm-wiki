@@ -573,6 +573,21 @@ def test_cli_plan_routes_and_exit_code(tmp_path, monkeypatch):
     assert rc in (0, 2, 3)                    # 0=无事、2=batch、3=journal
 
 
+def test_cli_plan_also_syncs_new_wiki_cards(tmp_path):
+    """AGENTS §1①：--plan 顺手 sync 新出现的 wiki 卡进 manifest（每次编译前收纳手写/漏登卡）。
+
+    plan_compile 本身保持纯读（不写盘）；sync 落在 CLI --plan 命令层——与 AGENTS §1①
+    「the agent 运行 compile.py --plan」的描述对齐。sync_manifest 幂等：无新卡时不写盘。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    _write_card(v, "concepts", "manual1",
+                'id: manual1\ntype: concept\naliases: []\nupdated: 2026-07-13\nhash: ""', "# m\n")
+    assert "manual1" not in load_manifest(v)          # 手写卡未登记
+    rc = compile.main(["--plan", str(v)])
+    assert rc in (0, 2, 3)
+    assert "manual1" in load_manifest(v)              # --plan 顺手 sync：现已登记
+    assert load_manifest(v)["manual1"]["origin"] == "manual"
+
+
 def test_cli_sync_routes(tmp_path, monkeypatch):
     v = tmp_path / "vault"; _setup_minimal_vault(v)
     rc = compile.main(["--sync", str(v)])
