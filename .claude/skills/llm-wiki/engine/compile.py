@@ -2034,7 +2034,8 @@ def main(argv) -> int:
             print(_USAGE)
             return 1
         slug = positionals[0]
-        results = find_related(vault_root, slug)
+        vr = positionals[-1] if len(positionals) > 1 else "."   # 单参：vault 缺省 cwd（spec A1 尾置缺省）
+        results = find_related(vr, slug)
         print(f"find-related [{slug}]（{len(results)} 候选，命中信号数降序）:")
         for r in results:
             print(f"  - {r['slug']}: {'+'.join(r['signals'])}")

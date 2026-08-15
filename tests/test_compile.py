@@ -2580,6 +2580,7 @@ def test_find_related_cli_routes(tmp_path):
     _write_card(root, "concepts", "c", "id: c\ntype: concept\ntitle: T", "# T\n")
     assert main(["--find-related", "c", str(root)]) == 0
     assert main(["--find-related"]) == 1                # 真正缺参（positionals 空 → rc=1；审查 C2 修订）
+    assert main(["--find-related", "c"]) == 0        # 单参：slug + cwd 缺省（rc=0 不误报）
 
 def test_plan_reports_batch_limit(tmp_path):
     """plan_compile 返回含 batch_limit 生效值 + _print_plan 打印（BL-46①）。"""
