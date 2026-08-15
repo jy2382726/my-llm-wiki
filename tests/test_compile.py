@@ -2463,6 +2463,21 @@ def test_append_related_idempotent_no_journal(tmp_path):
     assert res["skipped_idempotent"] == ["t1"] and res["appended"] == []
     assert not (root / ".session" / "s1.jsonl").exists()
 
+def test_append_related_idempotent_pipe_variant(tmp_path):
+    """final review I-1：正文已含 [[link|别名]] / [[link#锚点]]（pipe/锚点变体）→ 同判幂等跳过，
+    不写 journal、不落 staging（防语义重复链接）。"""
+    from compile import append_related
+    root = _setup_minimal_vault(tmp_path)
+    _write_card(root, "concepts", "t1", "id: t1\ntype: concept", "# t1\n\n## 相关\n- [[newcard|别名]]\n")
+    _write_card(root, "concepts", "t2", "id: t2\ntype: concept", "# t2\n\n见 [[newcard#sec]]。\n")
+    man = {s: {"content_hash": compute_file_hash(root / "wiki" / "concepts" / f"{s}.md")}
+           for s in ("t1", "t2")}
+    _write_manifest(root, man)
+    res = append_related(str(root), "s1", "newcard", ["t1", "t2"])
+    assert res["skipped_idempotent"] == ["t1", "t2"] and res["appended"] == []
+    assert not (root / ".session" / "s1.jsonl").exists()
+    assert not (root / ".staging" / "t1.md").exists() and not (root / ".staging" / "t2.md").exists()
+
 def test_append_related_conflict_writes_skipped_journal(tmp_path):
     """乐观锁冲突（磁盘 ≠ manifest）→ 写 skipped:conflict 行（baseline=磁盘现值、new=null）不阻塞其余。"""
     from compile import append_related
@@ -2541,9 +2556,10 @@ def test_find_related_backlink_either_direction(tmp_path):
         "---\nid: base\ntype: concept\ntitle: B\ntags: []\n---\n# B\n\n见 [[to-base]]。\n", encoding="utf-8")
     _write_card(root, "concepts", "to-base", "id: tb\ntype: concept\ntitle: T\ntags: []", "# T\n")  # base → 候选
     _write_card(root, "concepts", "from-out", "id: fo\ntype: concept\ntitle: F\ntags: []", "# F\n\n- [[base]]\n")  # 候选 → base
+    _write_card(root, "concepts", "from-pipe", "id: fp\ntype: concept\ntitle: G\ntags: []", "# G\n\n- [[base|基底]]\n")  # 候选 → base（pipe 变体，final review I-1）
     res = find_related(str(root), "base")
     slugs = {r["slug"] for r in res}
-    assert {"to-base", "from-out"} <= slugs
+    assert {"to-base", "from-out", "from-pipe"} <= slugs
 
 def test_find_related_title_token_overlap(tmp_path):
     from compile import find_related
@@ -2577,10 +2593,19 @@ def test_find_related_no_card_returns_empty(tmp_path):
 def test_find_related_cli_routes(tmp_path):
     from compile import main
     root = _setup_minimal_vault(tmp_path)
-    _write_card(root, "concepts", "c", "id: c\ntype: concept\ntitle: T", "# T\n")
+    _write_card(root, "concepts", "c", "id: c\ntype: concept\ntitle: T\ntags: [domain/ai]", "# T\n")
+    _write_card(root, "concepts", "peer", "id: peer\ntype: concept\ntitle: P\ntags: [domain/ai]", "# P\n")
     assert main(["--find-related", "c", str(root)]) == 0
     assert main(["--find-related"]) == 1                # 真正缺参（positionals 空 → rc=1；审查 C2 修订）
-    assert main(["--find-related", "c"]) == 0        # 单参：slug + cwd 缺省（rc=0 不误报）
+    import os, io, contextlib
+    old = os.getcwd(); os.chdir(root)                   # 单参：slug + cwd 缺省——真搜 cwd vault（final review ⑦）
+    try:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = main(["--find-related", "c"])
+    finally:
+        os.chdir(old)
+    assert rc == 0 and "peer" in buf.getvalue()         # cwd 缺省真命中（tag 信号），非空转 rc=0
 
 def test_plan_reports_batch_limit(tmp_path):
     """plan_compile 返回含 batch_limit 生效值 + _print_plan 打印（BL-46①）。"""
@@ -2644,7 +2669,6 @@ def test_append_related_commit_keeps_updated(tmp_path):
     append_related(str(root), "s1", "newcard", ["t1"])
     commit_session("s1", str(root))
     final = load_manifest(str(root))
-    import re as _re
     card_text = (root / "wiki" / "concepts" / "t1.md").read_text(encoding="utf-8")
     assert "updated: 2026-08-01" in card_text                 # 不 bump
     assert final["t1"]["content_hash"] == compute_file_hash(root / "wiki" / "concepts" / "t1.md")

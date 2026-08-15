@@ -458,6 +458,9 @@ def main(argv) -> int:
         strip_keys = ("html_blocks", "images")
         if "--strip-keys" in args:
             i = args.index("--strip-keys")
+            if i + 1 >= len(args):
+                sys.stderr.write("用法: ingest_front.py --normalize-md <src_dir> <dest_dir> [--strip-keys k1,k2]\n")
+                return 1
             strip_keys = tuple(s.strip() for s in args[i + 1].split(",") if s.strip())
             args = args[:i] + args[i + 2:]
         if len(args) != 2:

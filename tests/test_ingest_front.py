@@ -957,7 +957,12 @@ def test_normalize_md_missing_h1_reported(tmp_path):
     src = _mk_feishu_src(tmp_path, body="正文无标题\n")
     report = normalize_md(str(src), str(tmp_path / "d2"))
     assert report["missing_h1"] is True
-    assert not (tmp_path / "d2").exists() or True   # 报告不自动加 h1
+    d2 = (tmp_path / "d2" / "index.md")
+    assert d2.exists()                                   # 报告不拦截：dest 照常落盘
+    lines = d2.read_text(encoding="utf-8").splitlines()  # 报告不自动加 h1：body 首个非空行非 `# `
+    close = next(i for i, ln in enumerate(lines) if i > 0 and ln.strip() == "---")
+    body_first = next((ln for ln in lines[close + 1:] if ln.strip() != ""), "")
+    assert not body_first.startswith("# ")
 
 def test_normalize_md_crlf_byte_preserving(tmp_path):
     from ingest_front import normalize_md
@@ -983,3 +988,4 @@ def test_normalize_md_cli_routes(tmp_path):
     src = _mk_feishu_src(tmp_path)
     assert main(["--normalize-md", str(src), str(tmp_path / "d5")]) == 0
     assert main(["--normalize-md", str(src)]) == 1
+    assert main(["--normalize-md", str(src), str(tmp_path / "d6"), "--strip-keys"]) == 1  # 缺值不崩（rc=1 usage）

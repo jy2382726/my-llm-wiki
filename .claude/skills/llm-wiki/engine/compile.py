@@ -1125,6 +1125,11 @@ def _append_related_line(text: str, link_slug: str) -> str:
     return out.replace("\n", eol) if eol == "\r\n" else out
 
 
+def _has_link(text: str, slug: str) -> bool:
+    """正文是否含指向 slug 的双链（精确闭合 `[[slug]]` 或带 alias/锚点前缀 `[[slug|`/`[[slug#`）。"""
+    return (f"[[{slug}]]" in text) or (f"[[{slug}|" in text) or (f"[[{slug}#" in text)
+
+
 def append_related(vault_root, sid, link_slug, to_slugs) -> dict:
     """--append-related 核心（BL-39）：把 [[link_slug]] 追加到 N 张 wiki 既有卡 ## 相关。
     逐卡（跳过不阻塞其余）：
@@ -1155,7 +1160,7 @@ def append_related(vault_root, sid, link_slug, to_slugs) -> dict:
             print(f"  跳过 {slug}: manifest 无条目（先跑 --sync 注册）")
             continue
         text = card_path.read_bytes().decode("utf-8")   # 不翻译行尾（审查 I1）
-        if f"[[{link_slug}]]" in text:
+        if _has_link(text, link_slug):
             result["skipped_idempotent"].append(slug); continue
         disk_hash = compute_file_hash(card_path)
         if disk_hash != manifest[slug].get("content_hash"):
@@ -1231,7 +1236,7 @@ def find_related(vault_root, slug) -> list:
         cand_alias_set.update({cand_slug.lower(), str(cand_fm.get("title", "")).lower()})
         if my_alias_set & cand_alias_set:
             signals.append("alias")
-        if f"[[{slug}]]" in cand_body or f"[[{cand_slug}]]" in body:
+        if _has_link(cand_body, slug) or _has_link(body, cand_slug):
             signals.append("backlink")
         if my_tokens & _title_tokens(cand_fm.get("title")):
             signals.append("title")
@@ -2072,7 +2077,7 @@ _USAGE = """\
   --bootstrap <new-vault-path>  新建空 vault（目录骨架 + 空 INDEX/log/manifest + config + .gitignore + git init）
   --migrate-protocol-version [vault] [--force]  补/刷新 manifest 条目 protocol_version（--force 刷新落后到当前）
   --rederive-raw-hashes [vault]   按 wiki 卡 sources 重算 manifest raw_hashes/origin/adapter_version（修复历史漏记；不动 content_hash/pv）
-  --journal-append <sid> <card> <action> [vault] [--raw <p>] [--tokens <n>] [--model <m>]  agent 声明语义字段，hash 由 engine 算并 append journal 行
+  --journal-append <sid> <card> <action> <vault> [--raw <p>] [--tokens <n>] [--model <m>]  agent 声明语义字段，hash 由 engine 算并 append journal 行（vault 必须显式给，防 .session 落产品 repo）
   --append-related <sid> <link-slug> <to-slug>... <vault>  把 [[link-slug]] 追加到 N 张既有卡 ## 相关（乐观锁+journal 一条龙；vault 必须显式尾置）
   --find-related <slug> [vault]   按四启发式（tag 精确/前缀、alias 大小写不敏感、反链互指、标题 token）输出既有卡候选清单
 vault_path 缺省 = 当前目录（假定在 vault 内执行）。
