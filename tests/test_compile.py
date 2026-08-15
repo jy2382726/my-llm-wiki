@@ -2594,3 +2594,33 @@ def test_plan_reports_batch_limit(tmp_path):
         from compile import _print_plan
         _print_plan(result)
     assert "batch_limit: 20" in buf.getvalue()
+
+def test_entity_journal_raw_short_circuits_to_manual(tmp_path):
+    """A6：entity journal 误填 raw 仍 origin=manual（与 topic 同型防误兜底）。
+    card_type 取自 staging frontmatter（compile.py:1127-1128 实读），staging 已 type: entity。"""
+    root = _setup_minimal_vault(tmp_path)
+    _, raw_rel = _write_raw(root, "web", "e1", "raw\n")
+    _write_staging_card(root, "ent1", type="entity", title="E")
+    # journal raw 违规填了 raw_rel（agent 误填形态）
+    _write_journal(root, "s1", "ent1", compute_file_hash(root / ".staging" / "ent1.md"))
+    import json as _j
+    jp = root / ".session" / "s1.jsonl"
+    rows = [_j.loads(l) for l in jp.read_text(encoding="utf-8").splitlines()]
+    rows[0]["raw"] = raw_rel
+    jp.write_text("\n".join(_j.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    from compile import commit_session
+    commit_session("s1", str(root))
+    import compile as _c
+    m = _c.load_manifest(str(root))
+    assert m["ent1"]["origin"] == "manual" and m["ent1"]["raw_hashes"] == {}
+
+def test_entity_sync_short_circuits(tmp_path):
+    root = _setup_minimal_vault(tmp_path)
+    _write_card(root, "entities", "ent1",
+                "id: ent1\ntype: entity\ntitle: E\nsources: [raw/web/e1.md]")
+    _, raw_rel = _write_raw(root, "web", "e1", "raw\n")
+    from compile import sync_manifest
+    sync_manifest(str(root))
+    import compile as _c
+    m = _c.load_manifest(str(root))
+    assert m["ent1"]["origin"] == "manual" and m["ent1"]["raw_hashes"] == {}
