@@ -989,3 +989,22 @@ def test_normalize_md_cli_routes(tmp_path):
     assert main(["--normalize-md", str(src), str(tmp_path / "d5")]) == 0
     assert main(["--normalize-md", str(src)]) == 1
     assert main(["--normalize-md", str(src), str(tmp_path / "d6"), "--strip-keys"]) == 1  # 缺值不崩（rc=1 usage）
+
+def test_normalize_md_copy_failure_leaves_no_half_md(tmp_path, monkeypatch):
+    """⑤：拷图中途 OSError → dest 无 index.md（先拷图后写 md，无半成品 md；重跑覆盖自愈）。"""
+    from ingest_front import normalize_md
+    import ingest_front as _if
+    src = _mk_feishu_src(tmp_path)
+    dest = tmp_path / "d6"
+    real = _if.shutil.copyfile
+    def boom(src_f, dst_f, *a, **k):
+        if "02.png" in str(src_f):
+            raise OSError("disk full")
+        return real(src_f, dst_f, *a, **k)
+    monkeypatch.setattr(_if.shutil, "copyfile", boom)
+    try:
+        normalize_md(str(src), str(dest))
+        assert False, "应抛 OSError"
+    except OSError:
+        pass
+    assert not (dest / "index.md").exists()   # 旧序先写 md → 此断言在旧代码下挂（判别性）

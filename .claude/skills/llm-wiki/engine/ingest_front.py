@@ -137,7 +137,7 @@ def normalize_md(src_dir, dest_dir, strip_keys=("html_blocks", "images")) -> dic
     - 行级删 frontmatter 噪音键（不重序列化，raw 保真）；
     - 防御（diff 校验）：删键前后 _flat_fm_keys 均非 None 且 diff == 仅少指定键，
       否则 ValueError 不落盘（多行折叠值删不干净等）；
-    - images/ 全量拷（含 orphan）；byte-preserving（read_bytes/write_bytes）；
+    - images/ 全量拷（含 orphan）；byte-preserving（read_bytes/write_bytes）；先拷图后写 md（中途失败不落半成品 md）；
     - 报告 missing_h1（首行非 `# `——检测不自动加）。"""
     src = Path(src_dir); dest = Path(dest_dir)
     md_path = src / "index.md"
@@ -171,9 +171,8 @@ def normalize_md(src_dir, dest_dir, strip_keys=("html_blocks", "images")) -> dic
         stripped = [k for k in strip_keys if k in before]
         lines = lines[:start + 1] + new_fm + lines[fm_end:]
         text = "\n".join(lines)
-    (dest).mkdir(parents=True, exist_ok=True)
-    (dest / "index.md").write_bytes(text.encode("utf-8"))
-    # images 全量拷
+    dest.mkdir(parents=True, exist_ok=True)
+    # images 全量拷（先拷图后写 md——拷图中途 OSError 时 dest 只余 images/、无半成品 md，重跑覆盖自愈）
     img_count = 0
     src_img = src / "images"
     if src_img.exists():
@@ -182,6 +181,7 @@ def normalize_md(src_dir, dest_dir, strip_keys=("html_blocks", "images")) -> dic
                 (dest / "images").mkdir(exist_ok=True)
                 shutil.copyfile(f, dest / "images" / f.name)
                 img_count += 1
+    (dest / "index.md").write_bytes(text.encode("utf-8"))
     # missing_h1：用**替换后**的闭合索引（删键使 fm 缩短，原 fm_end 过期——审查 C3 修订）
     close = start + 1 + len(new_fm) if fm_end is not None else None
     body_first = next((ln for ln in lines[close + 1:] if ln.strip() != "") if close is not None
