@@ -2624,3 +2624,73 @@ def test_entity_sync_short_circuits(tmp_path):
     import compile as _c
     m = _c.load_manifest(str(root))
     assert m["ent1"]["origin"] == "manual" and m["ent1"]["raw_hashes"] == {}
+
+
+# ============================================================================
+# Task 7 — 跨命令集成测（A2×commit updated 不 bump + B5 topic 占位端到端）
+# ============================================================================
+
+def test_append_related_commit_keeps_updated(tmp_path):
+    """A2×commit 集成：--append-related → commit，updated 不 bump + manifest hash 更新（§14）。"""
+    from compile import append_related, commit_session, load_manifest
+    root = _setup_minimal_vault(tmp_path)
+    _write_card(root, "concepts", "t1",
+                "id: t1\ntype: concept\nupdated: 2026-08-01", "# t1\n\n正文。\n")
+    h = compute_file_hash(root / "wiki" / "concepts" / "t1.md")
+    _write_manifest(root, {"t1": {"type": "concept", "origin": "manual", "raw_hashes": {},
+                                  "content_hash": h, "adapter_version": "", "protocol_version": "x",
+                                  "last_session": "", "updated": "2026-08-01"}})
+    append_related(str(root), "s1", "newcard", ["t1"])
+    commit_session("s1", str(root))
+    final = load_manifest(str(root))
+    import re as _re
+    card_text = (root / "wiki" / "concepts" / "t1.md").read_text(encoding="utf-8")
+    assert "updated: 2026-08-01" in card_text                 # 不 bump
+    assert final["t1"]["content_hash"] == compute_file_hash(root / "wiki" / "concepts" / "t1.md")
+
+def test_topic_placeholder_zone_regen_e2e(tmp_path):
+    """B5 端到端：新 topic 按合法占位形态（zone① 标题+占位行 / zone② 完整 Dataview / zone③ 导读）
+    → commit → F4 重生三区完整、占位行消失、成员填充。"""
+    root = _setup_minimal_vault(tmp_path)
+    # 成员卡：tag domain/ai/rag
+    _write_card(root, "concepts", "member-a",
+                "id: member-a\ntype: concept\ntitle: A\nsummary: 成员A定位\ntags: [domain/ai/rag]\nupdated: 2026-08-01",
+                "# A\n")
+    # topic staging：合法占位形态
+    body = ("# 主题：domain/ai/rag\n\n（本页是 domain/ai/rag 枢纽页。）\n\n"
+            "## 成员卡（静态列表 · Agent 可读，编译期双写 · 全量）\n\n"
+            "（成员列表由 commit F4 机械重生填充）\n\n"
+            "## 成员卡（Dataview 表 · 人类扫全貌，实时刷新）\n\n"
+            "```dataview\nTABLE title, status, confidence\nFROM #domain/ai/rag\n"
+            "WHERE file.name != \"domain-ai-rag\"\nSORT file.name ASC\n```\n\n"
+            "## 核心导读（正文嵌入 · 人类精读，agent 自选若干）\n\n![[member-a]]\n")
+    _write_staging_full(root, "domain-ai-rag",
+                        "id: domain-ai-rag\ntype: topic\ntitle: 主题：domain/ai/rag\n"
+                        "summary: domain/ai/rag 枢纽页\ntags: [domain/ai/rag]\n"
+                        "tag-of: domain/ai/rag\nupdated: 2026-08-01", body)
+    from compile import commit_session, journal_append
+    journal_append(str(root), "s1", "domain-ai-rag", "created")
+    commit_session("s1", str(root))
+    out = (root / "wiki" / "topics" / "domain-ai-rag.md").read_text(encoding="utf-8")
+    assert "（成员列表由 commit F4 机械重生填充）" not in out   # 占位被替换
+    assert "[[member-a]] — 成员A定位" in out                   # 成员 + 定位句（派生 summary）
+    assert "![[member-a]]" in out                              # zone ③ 保留
+
+def test_topic_bare_placeholder_not_stripped(tmp_path):
+    """B5 对照：裸文本占位（无 ## 头错误形态）不被剥除——钉住剥除行为，防未来误改协议措辞。"""
+    root = _setup_minimal_vault(tmp_path)
+    _write_card(root, "concepts", "member-a",
+                "id: member-a\ntype: concept\ntitle: A\nsummary: 定位\ntags: [domain/ai/rag]\nupdated: 2026-08-01", "# A\n")
+    body = ("# 主题：domain/ai/rag\n\n（简介。）\n\n（成员列表由 commit F4 机械重生填充）\n\n"
+            "## 成员卡（Dataview 表 · 人类扫全貌，实时刷新）\n\n"
+            "```dataview\nTABLE title, status, confidence\nFROM #domain/ai/rag\n"
+            "WHERE file.name != \"domain-ai-rag\"\nSORT file.name ASC\n```\n\n"
+            "## 核心导读（正文嵌入 · 人类精读，agent 自选若干）\n\n![[member-a]]\n")
+    _write_staging_full(root, "domain-ai-rag",
+                        "id: domain-ai-rag\ntype: topic\ntitle: T\nsummary: s\n"
+                        "tags: [domain/ai/rag]\ntag-of: domain/ai/rag\nupdated: 2026-08-01", body)
+    from compile import commit_session, journal_append
+    journal_append(str(root), "s1", "domain-ai-rag", "created")
+    commit_session("s1", str(root))
+    out = (root / "wiki" / "topics" / "domain-ai-rag.md").read_text(encoding="utf-8")
+    assert "（成员列表由 commit F4 机械重生填充）" in out      # 裸占位残留（错误形态的既定行为）
