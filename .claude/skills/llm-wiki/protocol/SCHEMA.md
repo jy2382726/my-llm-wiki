@@ -53,7 +53,7 @@
 | type | 含义 | 落盘目录 | 专属字段 |
 |------|------|----------|----------|
 | `concept` | 抽象概念 / 术语 / 原理 / 方法 | `wiki/concepts/` | — |
-| `entity` | 具体实体（人 / 组织 / 产品 / 工具 / 论文 / 项目） | `wiki/entities/` | `entity-type`（枚举：`person\|org\|product\|tool\|benchmark\|paper\|project\|other`） |
+| `entity` | 具体实体（人 / 组织 / 产品 / 工具 / 基准 / 论文 / 项目） | `wiki/entities/` | `entity-type`（枚举：`person\|org\|product\|tool\|benchmark\|paper\|project\|other`） |
 | `source` | 原始文献摘要卡（反向链到 raw） | `wiki/sources/` | `sources`（**必填**，指向 raw） |
 | `topic` | 主题枢纽页（某 tag 的物理化身，Dataview 维护） | `wiki/topics/` | `tag-of`（物化的 tag） |
 | `comparison` | 对比分析（X vs Y） | `wiki/comparisons/` | `compares`（被对比的 slug 列表） |
@@ -770,7 +770,7 @@ tags: [domain/ai/evaluation]
 
 **两卡可并存**。**链接方向**：entity → source（**单向**，Obsidian 反链自动补另一向）。
 
-**何时双建 entity 卡**（触发判据，T4 定）：论文 `source` 卡被 **≥3 张其他卡**以 `[[slug]]` 引用（反链 ≥3）时，补建 `entity(paper)` 卡（元数据面 + 单向反链）；否则只留 `source` 卡。判据可由 `lint.py` 统计反链数提示（T5e），Phase I 手工判定。
+**何时双建 entity(paper) 卡**：触发判据见上表 paper 行（反链 ≥3、两卡制）——判定可借 `lint.py` 反链统计辅助，其余手工判定；未达阈值只留 `source` 卡。
 
 **entity 卡示例片段**：
 
