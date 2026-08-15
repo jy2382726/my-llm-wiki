@@ -111,6 +111,85 @@ def place_raw_images(vault, stem, raw_type, raw_id) -> int:
     return len(files)
 
 
+def _flat_fm_keys(text: str):
+    """极简 frontmatter 键值提取（顶层 `key: scalar`；遇缩进续行返回 None = 复杂形态）。
+    仅供 normalize_md 的 diff 校验用（不 import compile，ingest_front 保持独立）。"""
+    lines = text.split("\n")
+    start = 0
+    while start < len(lines) and lines[start].strip() == "":
+        start += 1
+    if start >= len(lines) or lines[start].strip() != "---":
+        return {}
+    result = {}
+    for ln in lines[start + 1:]:
+        if ln.strip() == "---":
+            return result
+        if ln.startswith((" ", "\t")):
+            return None                    # 续行 → 复杂形态
+        m = re.match(r"^([A-Za-z_][A-Za-z0-9_-]*):\s*(.*)$", ln)
+        if m:
+            result[m.group(1)] = m.group(2).strip()
+    return None                            # 无闭合 --- → 异常
+
+
+def normalize_md(src_dir, dest_dir, strip_keys=("html_blocks", "images")) -> dict:
+    """--normalize-md 核心（BL-44①）：飞书型 md 归一化 src/{index.md,images/} → dest/。
+    - 行级删 frontmatter 噪音键（不重序列化，raw 保真）；
+    - 防御（diff 校验）：删键前后 _flat_fm_keys 均非 None 且 diff == 仅少指定键，
+      否则 ValueError 不落盘（多行折叠值删不干净等）；
+    - images/ 全量拷（含 orphan）；byte-preserving（read_bytes/write_bytes）；
+    - 报告 missing_h1（首行非 `# `——检测不自动加）。"""
+    src = Path(src_dir); dest = Path(dest_dir)
+    md_path = src / "index.md"
+    if not md_path.exists():
+        raise ValueError(f"源缺 index.md: {src}")
+    raw = md_path.read_bytes()
+    text = raw.decode("utf-8")
+    lines = text.split("\n")
+    # 定位 frontmatter 区
+    start = 0
+    while start < len(lines) and lines[start].strip() == "":
+        start += 1
+    fm_end = None
+    if start < len(lines) and lines[start].strip() == "---":
+        for i in range(start + 1, len(lines)):
+            if lines[i].strip() == "---":
+                fm_end = i; break
+    stripped = []
+    if fm_end is not None:
+        fm_lines = lines[start + 1:fm_end]
+        new_fm = [ln for ln in fm_lines
+                  if not any(ln.startswith(k + ":") for k in strip_keys)]
+        before, after = _flat_fm_keys(text), None
+        cand_text = "\n".join(lines[:start + 1] + new_fm + lines[fm_end:])
+        after = _flat_fm_keys(cand_text)
+        if before is None or after is None:
+            raise ValueError("frontmatter 含多行/折叠值（行级删除不安全），请人工处理")
+        expected = {k: v for k, v in before.items() if k not in strip_keys}
+        if after != expected:
+            raise ValueError(f"删键 diff 校验失败: 期望仅移除 {strip_keys}")
+        stripped = [k for k in strip_keys if k in before]
+        lines = lines[:start + 1] + new_fm + lines[fm_end:]
+        text = "\n".join(lines)
+    (dest).mkdir(parents=True, exist_ok=True)
+    (dest / "index.md").write_bytes(text.encode("utf-8"))
+    # images 全量拷
+    img_count = 0
+    src_img = src / "images"
+    if src_img.exists():
+        for f in sorted(src_img.iterdir()):
+            if f.is_file():
+                (dest / "images").mkdir(exist_ok=True)
+                shutil.copyfile(f, dest / "images" / f.name)
+                img_count += 1
+    # missing_h1：用**替换后**的闭合索引（删键使 fm 缩短，原 fm_end 过期——审查 C3 修订）
+    close = start + 1 + len(new_fm) if fm_end is not None else None
+    body_first = next((ln for ln in lines[close + 1:] if ln.strip() != "") if close is not None
+                      else (ln for ln in lines if ln.strip() != ""), "")
+    missing_h1 = not body_first.startswith("# ")
+    return {"stripped": stripped, "images": img_count, "missing_h1": missing_h1}
+
+
 def _entry(file: Path, status: str, converter: str = "", stem: str = None,
            version: str = "", images_count: int = 0) -> dict:
     return {
@@ -373,6 +452,24 @@ def main(argv) -> int:
             return 1
         _, vault, stem, raw_type, raw_id = argv
         print(place_raw_images(vault, stem, raw_type, raw_id))
+        return 0
+    if argv and argv[0] == "--normalize-md":
+        args = argv[1:]
+        strip_keys = ("html_blocks", "images")
+        if "--strip-keys" in args:
+            i = args.index("--strip-keys")
+            strip_keys = tuple(s.strip() for s in args[i + 1].split(",") if s.strip())
+            args = args[:i] + args[i + 2:]
+        if len(args) != 2:
+            sys.stderr.write("用法: ingest_front.py --normalize-md <src_dir> <dest_dir> [--strip-keys k1,k2]\n")
+            return 1
+        try:
+            report = normalize_md(args[0], args[1], strip_keys)
+        except (ValueError, OSError) as e:
+            sys.stderr.write(f"normalize-md 失败: {e}\n")
+            return 1
+        print(f"normalize-md: 删键 {report['stripped']} / 拷图 {report['images']}"
+              + (" / ⚠️ 缺 h1（agent 决定是否补）" if report["missing_h1"] else ""))
         return 0
     _load_dotenv()  # 加载 Skill 根 .env 注入 env（shell 优先），后续 _read_mineru_token/model 读到
     if len(argv) != 2:

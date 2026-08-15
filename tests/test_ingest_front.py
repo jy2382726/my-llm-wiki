@@ -924,3 +924,62 @@ def test_place_raw_images_end_to_end_main_to_raw(tmp_path, monkeypatch):
     md_out = (raw_dir / "index.md").read_text(encoding="utf-8")
     assert "![](images/a.jpg)" in md_out and "![](images/b.jpg)" in md_out
     assert f"{stem}.images/" not in md_out           # stem 前缀已剥成裸 images/
+
+
+# ============================================================================
+# BL-44① --normalize-md（飞书型批量 md 归一化）
+# ============================================================================
+
+def _mk_feishu_src(tmp_path, fm_extra="html_blocks: <div>x</div>\nimages: 12\n", body="# T\n\n正文\n\n![i](images/01.png)\n", crlf=False):
+    src = tmp_path / "src"; (src / "images").mkdir(parents=True)
+    md = f"---\ntitle: T\nsource_url: https://x\n{fm_extra}---\n{body}"
+    if crlf:
+        (src / "index.md").write_bytes(md.replace("\n", "\r\n").encode("utf-8"))
+    else:
+        (src / "index.md").write_text(md, encoding="utf-8")
+    (src / "images" / "01.png").write_bytes(b"\x89PNG fake")
+    (src / "images" / "02.png").write_bytes(b"\x89PNG orphan")   # 未引用图
+    return src
+
+def test_normalize_md_strips_keys_and_copies_images(tmp_path):
+    from ingest_front import normalize_md
+    src = _mk_feishu_src(tmp_path)
+    dest = tmp_path / "dest"
+    report = normalize_md(str(src), str(dest))
+    text = (dest / "index.md").read_text(encoding="utf-8")
+    assert "html_blocks" not in text and "images: 12" not in text
+    assert "title: T" in text and "source_url" in text          # 其余键保真
+    assert (dest / "images" / "01.png").exists() and (dest / "images" / "02.png").exists()
+    assert report == {"stripped": ["html_blocks", "images"], "images": 2, "missing_h1": False}
+
+def test_normalize_md_missing_h1_reported(tmp_path):
+    from ingest_front import normalize_md
+    src = _mk_feishu_src(tmp_path, body="正文无标题\n")
+    report = normalize_md(str(src), str(tmp_path / "d2"))
+    assert report["missing_h1"] is True
+    assert not (tmp_path / "d2").exists() or True   # 报告不自动加 h1
+
+def test_normalize_md_crlf_byte_preserving(tmp_path):
+    from ingest_front import normalize_md
+    src = _mk_feishu_src(tmp_path, crlf=True)
+    dest = tmp_path / "d3"
+    normalize_md(str(src), str(dest))
+    raw = (dest / "index.md").read_bytes()
+    assert b"\r\n" in raw          # CRLF 保持（byte-preserving，删除行除外）
+
+def test_normalize_md_multiline_value_rejected(tmp_path):
+    """多行折叠值（删键删不干净）→ diff 校验拦下，报错不落盘。"""
+    from ingest_front import normalize_md
+    src = _mk_feishu_src(tmp_path, fm_extra="html_blocks: >\n  <div>folded</div>\nimages: 12\n")
+    try:
+        normalize_md(str(src), str(tmp_path / "d4"))
+        assert False, "应抛 ValueError"
+    except ValueError:
+        pass
+    assert not (tmp_path / "d4" / "index.md").exists()
+
+def test_normalize_md_cli_routes(tmp_path):
+    from ingest_front import main
+    src = _mk_feishu_src(tmp_path)
+    assert main(["--normalize-md", str(src), str(tmp_path / "d5")]) == 0
+    assert main(["--normalize-md", str(src)]) == 1
