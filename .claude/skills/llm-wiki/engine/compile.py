@@ -1052,6 +1052,48 @@ def regen_index(vault_root, old_index_text) -> str:
     return "\n".join(out).rstrip("\n") + "\n"
 
 
+def _append_journal_line(sid, vault_root, entry: dict) -> Path:
+    """append 一行 JSON 到 <vault>/.session/<sid>.jsonl（目录/文件如缺则建）。
+    journal-append CLI 与 append_related（BL-39）共用（DRY）。字段序 = AGENTS §1③。"""
+    session_dir = Path(vault_root) / ".session"
+    session_dir.mkdir(parents=True, exist_ok=True)
+    path = session_dir / f"{sid}.jsonl"
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    return path
+
+
+def journal_append(vault_root, sid, card, action, raw="", tokens=0, model="") -> dict:
+    """--journal-append 核心（BL-44②）：agent 只声明语义字段，hash 全由 engine 算。
+    - baseline：created → None；updated → manifest[card].content_hash（无条目 → None）；
+      skipped:* → wiki 卡磁盘现值（卡不在 → None）——对齐 AGENTS §3 冲突记录语义。
+    - new：staging 卡存在 → compute_file_hash（归一口径）；skipped:* → None。
+    - created/updated 要求 staging 存在（缺失抛 FileNotFoundError，CLI 转 rc=1）。"""
+    root = Path(vault_root)
+    staging = root / ".staging" / f"{card}.md"
+    manifest = load_manifest(root)
+    if action.startswith("skipped"):
+        baseline = None
+        for tdir in _TYPE_DIRS:
+            wiki_p = root / "wiki" / tdir / f"{card}.md"
+            if wiki_p.exists():
+                baseline = compute_file_hash(wiki_p)
+                break
+        new_hash = None
+    else:
+        if not staging.exists():
+            raise FileNotFoundError(f"staging 卡缺失: {staging}")
+        baseline = None if action == "created" else manifest.get(card, {}).get("content_hash")
+        new_hash = compute_file_hash(staging)
+    entry = {
+        "card": card, "action": action,
+        "baseline_content_hash": baseline, "new_content_hash": new_hash,
+        "raw": raw or "", "tokens": tokens, "model": model or "",
+    }
+    _append_journal_line(sid, root, entry)
+    return entry
+
+
 # ---- commit_session（T5d）-----------------------------------------------------
 # M5 提交半：读 session journal 作变更集（不靠 git diff），staging 卡原子落盘到 wiki/，
 # 更新 manifest + INDEX + log，清空 journal。复用 T5b（_write_manifest / compute_file_hash /
@@ -1748,7 +1790,7 @@ def main(argv) -> int:
     argv = list[str]（不含脚本名，sys.argv[1:]）。
     vault_root 推断：最后一个非 flag 位置参数；缺省 = cwd（假定在 vault 内执行）。"""
     _ensure_utf8_stdio()
-    flags, positionals, commit_sid, rename_old, rename_new, restore_slug = _parse_argv(list(argv))
+    flags, positionals, commit_sid, rename_old, rename_new, restore_slug, ja_args, ar_args, opt_vals = _parse_argv(list(argv))
     vault_root = positionals[-1] if positionals else str(Path.cwd())
 
     if "--bootstrap" in flags:
@@ -1807,6 +1849,25 @@ def main(argv) -> int:
             return 3
         return 0
 
+    if "--journal-append" in flags:
+        if len(ja_args) != 3 or not positionals:
+            print("--journal-append 需要 <sid> <card> <action> [vault]。")
+            print(_USAGE)
+            return 1
+        sid, card, action = ja_args
+        try:
+            tokens = int(opt_vals.get("tokens", "0"))
+        except ValueError:
+            print("--tokens 须为整数。"); return 1
+        try:
+            entry = journal_append(vault_root, sid, card, action,
+                                   raw=opt_vals.get("raw", ""),
+                                   tokens=tokens, model=opt_vals.get("model", ""))
+        except FileNotFoundError as e:
+            print(str(e)); return 1
+        print(f"journal append: {card} ({action})")
+        return 0
+
     if "--commit" in flags:
         if commit_sid is None:
             print("--commit 需要一个 <sid> 参数。")
@@ -1838,17 +1899,23 @@ _USAGE = """\
   --bootstrap <new-vault-path>  新建空 vault（目录骨架 + 空 INDEX/log/manifest + config + .gitignore + git init）
   --migrate-protocol-version [vault] [--force]  补/刷新 manifest 条目 protocol_version（--force 刷新落后到当前）
   --rederive-raw-hashes [vault]   按 wiki 卡 sources 重算 manifest raw_hashes/origin/adapter_version（修复历史漏记；不动 content_hash/pv）
+  --journal-append <sid> <card> <action> [vault] [--raw <p>] [--tokens <n>] [--model <m>]  agent 声明语义字段，hash 由 engine 算并 append journal 行
 vault_path 缺省 = 当前目录（假定在 vault 内执行）。
 退出码：0=成功/无事；1=用法错误/未知/未实现；2=batch 超限；3=journal 残留。"""
 
 
 def _parse_argv(args):
-    """拆 argv 为 (flags, positionals, commit_sid, rename_old, rename_new, restore_slug)。
+    """拆 argv 为 (flags, positionals, commit_sid, rename_old, rename_new, restore_slug,
+    ja_args, ar_args, opt_vals)。
     --commit 吞下一个非 flag 参数作 sid；--rename 吞两个（old/new）；
-    --restore 吞一个（slug）；其余 --xxx 入 flags；非 flag 入 positionals。"""
+    --restore 吞一个（slug）；--journal-append 吞三个（sid/card/action）；
+    --append-related 吞到下一个 flag（sid/link-slug/to-slug...）；--raw/--tokens/--model
+    各吞一个值进 opt_vals；其余 --xxx 入 flags；非 flag 入 positionals。"""
     flags, positionals, commit_sid = [], [], None
     rename_old = rename_new = None
     restore_slug = None
+    ja_args, ar_args = [], []
+    opt_vals = {}
     i = 0
     while i < len(args):
         a = args[i]
@@ -1870,12 +1937,24 @@ def _parse_argv(args):
             if i + 1 < len(args) and not args[i + 1].startswith("--"):
                 restore_slug = args[i + 1]
                 i += 1
+        elif a == "--journal-append":
+            flags.append("--journal-append")
+            for _ in range(3):          # 吞 sid / card / action
+                if i + 1 < len(args) and not args[i + 1].startswith("--"):
+                    ja_args.append(args[i + 1]); i += 1
+        elif a == "--append-related":
+            flags.append("--append-related")
+            while i + 1 < len(args) and not args[i + 1].startswith("--"):
+                ar_args.append(args[i + 1]); i += 1   # 吞 sid / link-slug / to-slug...
+        elif a in ("--raw", "--tokens", "--model"):
+            if i + 1 < len(args) and not args[i + 1].startswith("--"):
+                opt_vals[a[2:]] = args[i + 1]; i += 1
         elif a.startswith("--"):
             flags.append(a)
         else:
             positionals.append(a)
         i += 1
-    return flags, positionals, commit_sid, rename_old, rename_new, restore_slug
+    return flags, positionals, commit_sid, rename_old, rename_new, restore_slug, ja_args, ar_args, opt_vals
 
 
 def _print_list(title, items):

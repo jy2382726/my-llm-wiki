@@ -2339,3 +2339,86 @@ def test_recover_derives_multi_source_raw_hashes(tmp_path):
     recover(str(root))
     m = load_manifest(root)
     assert m[slug]["raw_hashes"] == {a_rel: ha, b_rel: hb}     # 多源全记（非 journal 单 raw）
+
+
+# ============================================================================
+# BL-44② --journal-append（hash 由 engine 算，agent 不手写 jsonl）
+# ============================================================================
+
+def test_journal_append_created_baseline_null(tmp_path):
+    """created：baseline=null、new=staging 归一 hash、字段全落行。"""
+    from compile import journal_append
+    root = _setup_minimal_vault(tmp_path)
+    _write_staging_card(root, "newcard")            # 既有 helper（L438）
+    entry = journal_append(str(root), "s1", "newcard", "created", raw="raw/web/a.md", tokens=42, model="m1")
+    lines = (root / ".session" / "s1.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    import json as _j
+    row = _j.loads(lines[0])
+    assert row["card"] == "newcard" and row["action"] == "created"
+    assert row["baseline_content_hash"] is None
+    assert row["new_content_hash"] == compute_file_hash(root / ".staging" / "newcard.md")
+    assert row["raw"] == "raw/web/a.md" and row["tokens"] == 42 and row["model"] == "m1"
+
+
+def test_journal_append_updated_baseline_from_manifest(tmp_path):
+    """updated：baseline=manifest 现值（写前乐观锁基线）。"""
+    from compile import journal_append
+    root = _setup_minimal_vault(tmp_path)
+    p = _write_card(root, "concepts", "old", "id: old\ntype: concept")
+    _write_manifest(root, {"old": {"content_hash": "abc"}})
+    _write_staging_card(root, "old")
+    entry = journal_append(str(root), "s1", "old", "updated")
+    import json as _j
+    row = _j.loads((root / ".session" / "s1.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert row["baseline_content_hash"] == "abc"
+
+
+def test_journal_append_skipped_no_staging_allowed(tmp_path):
+    """skipped:conflict：允许无 staging，new=null，baseline=wiki 卡磁盘现值。"""
+    from compile import journal_append
+    root = _setup_minimal_vault(tmp_path)
+    p = _write_card(root, "concepts", "old", "id: old\ntype: concept")
+    _write_staging_card(root, "old")                # staging 也清掉
+    (root / ".staging" / "old.md").unlink()
+    entry = journal_append(str(root), "s1", "old", "skipped:conflict")
+    import json as _j
+    row = _j.loads((root / ".session" / "s1.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert row["new_content_hash"] is None
+    assert row["baseline_content_hash"] == compute_file_hash(p)
+
+
+def test_journal_append_missing_staging_raises(tmp_path):
+    """created/updated 无 staging 卡 → FileNotFoundError（CLI 转 rc=1，堵账实不符）。"""
+    from compile import journal_append
+    root = _setup_minimal_vault(tmp_path)
+    try:
+        journal_append(str(root), "s1", "ghost", "created")
+        assert False, "应抛 FileNotFoundError"
+    except FileNotFoundError:
+        pass
+
+
+def test_journal_append_same_card_multi_line_last_wins(tmp_path):
+    """同卡多行（created 后 updated）→ commit 取 last-wins（钉既有行为）。"""
+    from compile import journal_append, commit_session
+    root = _setup_minimal_vault(tmp_path)
+    _write_staging_card(root, "c1")
+    journal_append(str(root), "s1", "c1", "created")
+    # 改 staging 内容后再 append updated
+    sp = root / ".staging" / "c1.md"
+    sp.write_text(sp.read_text(encoding="utf-8") + "\n补充。\n", encoding="utf-8")
+    journal_append(str(root), "s1", "c1", "updated")
+    result = commit_session("s1", str(root))
+    assert result["committed"] == ["c1"]
+    assert (root / "wiki" / "concepts" / "c1.md").read_text(encoding="utf-8").endswith("补充。\n")
+
+
+def test_journal_append_cli_routes(tmp_path):
+    """CLI：--journal-append 路由 + 参数错误 rc=1。"""
+    from compile import main
+    root = _setup_minimal_vault(tmp_path)
+    _write_staging_card(root, "c1")
+    assert main(["--journal-append", "s1", "c1", "created", str(root)]) == 0
+    assert main(["--journal-append", "s1", str(root)]) == 1        # 缺 card/action
+    assert main(["--journal-append", "s1", "ghost", "created", str(root)]) == 1  # staging 缺失
