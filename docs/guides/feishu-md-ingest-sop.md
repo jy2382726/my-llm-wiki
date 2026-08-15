@@ -37,6 +37,8 @@ ingest_front（BL-3）设计给「异构格式 → md 归一化」（Office/PDF/
 
 → **结论**：这类源绕过 ingest_front，agent 直接读源 md 编排落 raw。ingest_front 留给真正的异构归一化（Office/PDF/图片）。
 
+**归一化支撑**：绕的是 ingest_front 主管道；批量带图 md 的归一化现有专用命令 `ingest_front.py --normalize-md`（行级删 chrome 键 + images 全量拷 + 缺 h1 报告），步骤 1/2 用之。
+
 ---
 
 ## 2. raw 存储结构（信源隔离 + 深层级）
@@ -68,23 +70,15 @@ raw/web/<信源>/<主题>/<文档>/{index.md, images/}
 - **Bitable/多维表格**（md 空 + html 含 `suite-bitable`）→ 跳过或单独抽表
 - **占位空文档**（仅标题 / "写作用..."）→ **跳过**（无内容，入库零价值）
 
-### 1. 落 raw md（去 chrome，B2 保留图占位）
-- 删：导航/广告/页脚/上下篇/og meta
-- 留：标题层级/正文/代码块（**标语言**）/列表/表格/**图占位 `![](images/..)`**/images 目录
-- frontmatter：去转换噪音（`html_blocks`/`images`），留 `title`/`source_url`/`source_space`/`author`/`archived_via`/`archived_on`
-- 加 h1（若源无首个 `#`）
-- **质量体检**：检测重复段落（HTML→md 缺陷）、丢块 → 标 `quality_note`（同批质量参差，逐篇看）
-
-### 2. 图片落盘（引用不错乱三保证）
-1. **结构保证**：md 与 `images/` 同目录（与源一致）→ 相对引用 `images/0N.png` **零改写**
-2. **命名保证**：逐个按**源文件名 + 源扩展名**拷（混 png/jpg，不统一、不转格式、不重编号）
-3. **全量保真**：全部图都拷——哪怕正文未引用（frontmatter 图数 ≠ 正文引用数是常态，跳号常见）
-
-> Git Bash `cp` 能正确处理中文 + 全角冒号路径（实测）。
+### 1-2. 落 raw（--normalize-md 一条龙）
+- agent 定 dest 路径（B2 信源隔离：`raw/web/<信源>/<主题>/<文档>`）；
+- `python .claude/skills/llm-wiki/engine/ingest_front.py --normalize-md <src_dir> <dest_dir>`（cwd = repo 根）——行级删 `html_blocks`/`images` 键 + images 全量拷（含 orphan）+ 缺 h1 报告；
+- 报告 `missing_h1: True` → agent 补 h1（源无首个 `#` 时）；**质量体检**仍逐篇看（重复段落/丢块 → `quality_note`）。
 
 ### 3. compile --plan
 - 验证深层级 raw 被 `rglob` 识别（`to_compile` 含新 raw）
 - 确认 `alias_conflicts: 0`、`batch_limit_exceeded: False`
+- plan 输出含 `batch_limit: <生效值>`（config 实际值，无需另查 config 文件）
 
 ### 4. 编 wiki 卡（纯文本，B2 去图占位）
 - **主卡 = source 型**（web 默认，每篇文档一张摘要卡）；slug = `<信源>-<描述>`（如 `code-secret-garden-rag-architecture`，和 `lewis-rag-2020` / `anthropic-contextual-retrieval` 前缀风格一致，多信源不撞）
@@ -94,9 +88,14 @@ raw/web/<信源>/<主题>/<文档>/{index.md, images/}
 - tags：`domain/ai/*` + `domain/source/blog` + 工具 tag（如 `domain/tooling/xxx`）
 - **关联卡**：选 5-15 张追加 `## 相关` 链接行（**不 bump `updated`**，SCHEMA §14）
 - **topic 枢纽**：**不手编**——新卡 tag 命中即被 compile `--commit` 自动重生进成员列表（zone ①②）
+- 主卡 staging 后必跑 `--find-related <slug> <vault>` 出候选清单（c/d 动作从清单出发）
+- 关联卡反链走 `--append-related`（不 bump updated）
+- 平铺/聚合按 AGENTS §1②a 判定序（独立成篇一律平铺；聚合仅限碎片三形态）
+- 工具/基准高频主题按 SCHEMA §15 entity 触发判据评估（被 ≥3 张卡提及 → 建 entity 卡）
 
 ### 5. journal + commit
 - `.session/<日期-信源-主题>.jsonl`，每卡一行 JSON（AGENTS §1③）
+- 逐卡调 `compile.py --journal-append <sid> <card> <action> [--raw ...] [--tokens ...] [--model ...] <vault>`（hash 由 engine 算，不手写 jsonl）
 - `content_hash` 基于**归一化行尾后字节**（`read_bytes()` 后 `replace(b"\r\n", b"\n")`，非 `.encode()`——BL-26 升级，免疫 CRLF 漂移）
 - 多主卡 + 关联卡可**批量**一次 journal + commit
 - `python .claude/skills/llm-wiki/engine/compile.py --commit <sid> <vault>`
@@ -105,6 +104,7 @@ raw/web/<信源>/<主题>/<文档>/{index.md, images/}
 - `raw_type_unknown` 不报子目录（验证信源层结构）
 - 新卡 orphan / broken_link / manifest hash 检查
 - `protocol_stale`：旧卡既有债，登记不擅改（非本轮引入）
+- **query 抽查（可选但推荐）**：挑本批 1-2 个典型问题，从 INDEX/topic 沿双链走到答案卡确认路径通——lint 抓不住 tag 与 tag-of 拼写不一致导致的枢纽死胡同（F4 重生空成员列表但结构完整）
 
 ---
 

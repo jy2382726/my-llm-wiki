@@ -17,12 +17,13 @@ token 从 mineru.net → 头像 → API 管理 → 创建（精准解析，免�
      - **`images_count == 0`**：Write `<vault>/raw/<type>/<id>.md`（扁平），**不调** helper。
      - **orphan 图（MinerU 提取但 md 未引用）是预期**：MinerU 对 PDF 表格做双轨——原图存 `images/`、内容转 HTML `<table>` 文本入 md，故 md 不回引这类表格原图（文本表格利于 RAG 全文检索 + LLM 摘要，优于图片表格）。`--place-raw-images` 全量落盘含 orphan（保留作人类查阅源证据）。agent 不必把表格型 orphan 当漏引用排查；仅当 orphan 明显是含独立信息的图（纯截图/流程图，md 无等价文本）才需关注。
    - **URL**：agent 调 `mcp__web-reader__webReader(url)` → 按 `adapters/web.md` 清洗 → Write `raw/web/<id>.md`。
+   - **飞书型批量带图 md**（源已是 md + 配套 `images/`，如飞书文档库/博客合集）：绕主管道，走 `python .claude/skills/llm-wiki/engine/ingest_front.py --normalize-md <src_dir> <dest_dir>`（行级删 chrome 键 + images 全量拷 + 缺 h1 报告；`--strip-keys` 默认 `html_blocks,images`）。
    - **编排成本**：type 识别每份约 1 次 LLM 调用（N 份 ≈ N 次，是本方案主要 token 开销）；超 `compile_batch_limit`（默认 10）分批 commit。归一化（ingest_front）本身是确定性管道，不烧 LLM token。
    - **`.ingest-in/_index.json` 是瞬态 agent 决策清单，不进 manifest**（与 manifest 的 raw_hashes / adapter_version 严格分层；manifest 只记编卡产物，归一化行尾后字节口径）。
    - compile 读 raw rglob → 卡 sources/origin/raw_hashes 自动跟实际路径（B2 目录式记 `raw/<type>/<id>/index.md`，扁平记 `raw/<type>/<id>.md`，新旧条目 compile 自动同步）。
    - 落 raw 后清理 `.ingest-in/` 对应暂存（agent 编排责任）。
 2. `python .claude/skills/llm-wiki/engine/compile.py --plan <vault>` → 算 sha256+adapter_version，输出待编译清单（未变跳过；alias 冲突前置；batch/journal 残留检测）。
-3. **按 `protocol/AGENTS.md` 四段 ② 编卡**：写 1 主卡 + 更新 5-15 关联卡到 `<vault>/.staging/<slug>.md`；每写/改一张 append 一行到 `<vault>/.session/<sid>.jsonl`（字段见 AGENTS §1③）；confidence 按 AGENTS §4。
+3. **按 `protocol/AGENTS.md` 四段 ② 编卡**：写 1 主卡 + 更新 5-15 关联卡到 `<vault>/.staging/<slug>.md`；写完主卡 staging 后必跑 `compile.py --find-related <slug> <vault>` 出候选清单；关联卡反链用 `--append-related <sid> <link-slug> <to-slug>... <vault>`；每写/改一张卡调 `compile.py --journal-append <sid> <card> <action> [--raw] [--tokens] [--model] <vault>`（hash 由 engine 算）；confidence 按 AGENTS §4。
 4. `python .claude/skills/llm-wiki/engine/compile.py --commit <sid> <vault>` → 原子落盘 + 更新 manifest/INDEX/log + 清空 journal。提交卡写当前 protocol_version。
 
 ## 协议变更后的重编
