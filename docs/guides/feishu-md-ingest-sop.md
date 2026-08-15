@@ -154,10 +154,12 @@ topic `domain-ai-rag` 经 compile 自动重生，3 张新卡全进成员列表�
 | 工具 | 用途 |
 |---|---|
 | `Read` | 读源 md（去 chrome 前看内容 + 质量） |
-| `Write` | 落 raw md / staging 卡 |
-| `cp`（Git Bash） | 拷 `images/`（中文 + 全角冒号路径 OK） |
-| `python -c` / heredoc | 算 sha256（raw hash + content_hash）、生成 journal |
-| `compile.py --plan / --commit` | 编译流程 |
+| `Write` | 落 staging 卡（raw md 由归一命令产） |
+| `ingest_front.py --normalize-md <src> <dest>` | 飞书型 md 归一（行级删 chrome 键 + `images/` 全量拷含 orphan + 缺 h1 报告） |
+| `compile.py --plan / --commit` | 编译流程（plan 输出 `batch_limit` 生效值） |
+| `compile.py --journal-append` | 每写/改一张卡后记 journal 行（hash 由 engine 算，不手写 jsonl 不手算 sha256） |
+| `compile.py --append-related` | 关联卡反链追加（乐观锁 + staging + journal 一条龙） |
+| `compile.py --find-related` | 编卡前既有卡候选检索（四信号） |
 | `lint.py` | 复验 |
 
 ---

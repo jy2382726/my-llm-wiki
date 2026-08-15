@@ -22,7 +22,7 @@ wiki/sources/<id>.md      # 主产物：source 型卡（摘要唯一放此）
 wiki/entities/<id>.md     # 可选：entity(paper) 卡（被多卡引用为实体时，§15）
 ```
 
-## 论文 source vs entity 不重复原则（SCHEMA §15）
+## entity 触发判据与不重复原则（SCHEMA §15）
 
 一篇论文按主要角色分两张卡，**摘要唯一放 `source` 卡**：
 
