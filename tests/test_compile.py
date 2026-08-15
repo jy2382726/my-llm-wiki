@@ -2580,3 +2580,17 @@ def test_find_related_cli_routes(tmp_path):
     _write_card(root, "concepts", "c", "id: c\ntype: concept\ntitle: T", "# T\n")
     assert main(["--find-related", "c", str(root)]) == 0
     assert main(["--find-related"]) == 1                # 真正缺参（positionals 空 → rc=1；审查 C2 修订）
+
+def test_plan_reports_batch_limit(tmp_path):
+    """plan_compile 返回含 batch_limit 生效值 + _print_plan 打印（BL-46①）。"""
+    from compile import plan_compile
+    root = _setup_minimal_vault(tmp_path)
+    (root / "config").write_text("compile_batch_limit: 20\n", encoding="utf-8")
+    result = plan_compile(str(root))
+    assert result["batch_limit"] == 20
+    import io, contextlib
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        from compile import _print_plan
+        _print_plan(result)
+    assert "batch_limit: 20" in buf.getvalue()

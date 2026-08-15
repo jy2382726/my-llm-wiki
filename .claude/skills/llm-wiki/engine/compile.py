@@ -907,7 +907,7 @@ def plan_compile(vault_root, raw_dir=None, adapters_dir=None) -> dict:
     alias 前置预检（冲突卡对应 raw 剔除）；batch 超限检测；journal 残留检测。
 
     返回 PlanResult（dict，字段名锁定，brief §2）：
-        to_compile, skipped, alias_conflicts, batch_limit_exceeded, journal_residue。
+        to_compile, skipped, alias_conflicts, batch_limit_exceeded, batch_limit, journal_residue。
     raw_dir 默认 vault_root/raw；adapters_dir 默认 PROTOCOL_DIR/adapters。"""
     root = Path(vault_root)
     raw_root = Path(raw_dir) if raw_dir is not None else root / "raw"
@@ -967,6 +967,7 @@ def plan_compile(vault_root, raw_dir=None, adapters_dir=None) -> dict:
         "skipped": skipped,
         "alias_conflicts": alias_conflicts,
         "batch_limit_exceeded": batch_limit_exceeded,
+        "batch_limit": batch_limit,
         "journal_residue": journal_residue,
     }
 
@@ -2144,6 +2145,7 @@ def _print_plan(result):
     _print_list("skipped", result["skipped"])
     _print_list("alias_conflicts", result["alias_conflicts"])
     print(f"batch_limit_exceeded: {result['batch_limit_exceeded']}")
+    print(f"batch_limit: {result['batch_limit']}")
     print(f"journal_residue: {result['journal_residue']}")
 
 
