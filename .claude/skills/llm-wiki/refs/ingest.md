@@ -23,7 +23,7 @@ token 从 mineru.net → 头像 → API 管理 → 创建（精准解析，免�
    - compile 读 raw rglob → 卡 sources/origin/raw_hashes 自动跟实际路径（B2 目录式记 `raw/<type>/<id>/index.md`，扁平记 `raw/<type>/<id>.md`，新旧条目 compile 自动同步）。
    - 落 raw 后清理 `.ingest-in/` 对应暂存（agent 编排责任）。
 2. `python .claude/skills/llm-wiki/engine/compile.py --plan <vault>` → 算 sha256+adapter_version，输出待编译清单（未变跳过；alias 冲突前置；batch/journal 残留检测）。
-3. **按 `protocol/AGENTS.md` 四段 ② 编卡**：写 1 主卡 + 更新 5-15 关联卡到 `<vault>/.staging/<slug>.md`；写完主卡 staging 后必跑 `compile.py --find-related <slug> <vault>` 出候选清单；关联卡反链用 `--append-related <sid> <link-slug> <to-slug>... <vault>`；每写/改一张卡调 `compile.py --journal-append <sid> <card> <action> <vault> [--raw <p>] [--tokens <n>] [--model <m>]`（hash 由 engine 算）；confidence 按 AGENTS §4。
+3. **按 `protocol/AGENTS.md` 四段 ② 编卡**：写 1 主卡 + 更新 5-15 关联卡到 `<vault>/.staging/<slug>.md`；写完主卡 staging 后必跑 `compile.py --find-related <slug> <vault>` 出候选清单；关联卡反链用 `--append-related <sid> <link-slug> <to-slug>... <vault>`；命令报 `skipped_staging`（该卡本批已有 staging——多实体共享提及卡必经）时手工并入：Edit 该 staging 卡追加 `- [[<link-slug>]]` 行 + 调 `--journal-append <sid> <card> updated <vault>` 刷 hash，`--commit` 取 last-wins；每写/改一张卡调 `compile.py --journal-append <sid> <card> <action> <vault> [--raw <p>] [--tokens <n>] [--model <m>]`（hash 由 engine 算）；confidence 按 AGENTS §4。
 4. `python .claude/skills/llm-wiki/engine/compile.py --commit <sid> <vault>` → 原子落盘 + 更新 manifest/INDEX/log + 清空 journal。提交卡写当前 protocol_version。
 
 ## 协议变更后的重编
