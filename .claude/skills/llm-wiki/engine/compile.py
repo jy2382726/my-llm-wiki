@@ -1094,6 +1094,89 @@ def journal_append(vault_root, sid, card, action, raw="", tokens=0, model="") ->
     return entry
 
 
+def _append_related_line(text: str, link_slug: str) -> str:
+    """在 ## 相关 节尾追加 `- [[link]]` 行；无该节 → 文末建节。
+    byte-preserving（审查 I1）：读入方须传 read_bytes().decode（非 read_text——后者
+    universal newlines 会把 CRLF 翻成 LF）；本函数检测主导行尾 eol，操作态归一 LF、
+    产出统一回 eol（混合行尾卡会被统一为主导 eol——vault 实际不存在，hash 归一无碍）。"""
+    eol = "\r\n" if "\r\n" in text else "\n"
+    norm = text.replace("\r\n", "\n")
+    lines = norm.split("\n")
+    sec_start = None
+    for i, ln in enumerate(lines):
+        if ln.startswith("## 相关"):
+            sec_start = i
+            break
+    if sec_start is None:
+        out = norm.rstrip("\n") + f"\n\n## 相关\n- [[{link_slug}]]\n"
+    else:
+        insert_at = len(lines)
+        for i in range(sec_start + 1, len(lines)):
+            if lines[i].startswith("## "):
+                insert_at = i
+                break
+        j = insert_at
+        while j > sec_start + 1 and lines[j - 1].strip() == "":
+            j -= 1
+        lines.insert(j, f"- [[{link_slug}]]")
+        out = "\n".join(lines)
+    return out.replace("\n", eol) if eol == "\r\n" else out
+
+
+def append_related(vault_root, sid, link_slug, to_slugs) -> dict:
+    """--append-related 核心（BL-39）：把 [[link_slug]] 追加到 N 张 wiki 既有卡 ## 相关。
+    逐卡（跳过不阻塞其余）：
+    - staging 已有该卡 → skipped_staging（agent 手工并入，无 journal 行）；
+    - wiki 卡缺失 → missing；manifest 无条目 → skipped_conflict + 提示先 --sync（**plan 层
+      防御增强，spec A2 未列**——防 journal 写了但卡无 manifest 条目的账实不符）；
+    - 乐观锁冲突（磁盘 ≠ manifest）→ skipped_conflict + journal skipped:conflict 行
+      （baseline=磁盘现值、new=null，对齐 AGENTS §3）；
+    - 正文已含 [[link_slug]] → skipped_idempotent（无 journal 行）；
+    - 否则 staging 写追加版 + journal updated 行（tokens=0/model=engine/raw=""）。
+    不 bump updated（§14：_has_substantive_change 排除 ## 相关，commit 侧天然不 bump）。"""
+    root = Path(vault_root)
+    manifest = load_manifest(root)
+    result = {"appended": [], "skipped_staging": [], "skipped_conflict": [],
+              "skipped_idempotent": [], "missing": []}
+    for slug in to_slugs:
+        if (root / ".staging" / f"{slug}.md").exists():
+            result["skipped_staging"].append(slug); continue
+        card_path = None
+        for tdir in _TYPE_DIRS:
+            cand = root / "wiki" / tdir / f"{slug}.md"
+            if cand.exists():
+                card_path = cand; break
+        if card_path is None:
+            result["missing"].append(slug); continue
+        if slug not in manifest:
+            result["skipped_conflict"].append(slug)
+            print(f"  跳过 {slug}: manifest 无条目（先跑 --sync 注册）")
+            continue
+        text = card_path.read_bytes().decode("utf-8")   # 不翻译行尾（审查 I1）
+        if f"[[{link_slug}]]" in text:
+            result["skipped_idempotent"].append(slug); continue
+        disk_hash = compute_file_hash(card_path)
+        if disk_hash != manifest[slug].get("content_hash"):
+            result["skipped_conflict"].append(slug)
+            _append_journal_line(sid, root, {
+                "card": slug, "action": "skipped:conflict",
+                "baseline_content_hash": disk_hash, "new_content_hash": None,
+                "raw": "", "tokens": 0, "model": "engine"})
+            print(f"  跳过 {slug}: 乐观锁冲突（磁盘 ≠ manifest）")
+            continue
+        new_text = _append_related_line(text, link_slug)
+        staging = root / ".staging" / f"{slug}.md"
+        staging.parent.mkdir(parents=True, exist_ok=True)
+        staging.write_bytes(new_text.encode("utf-8"))   # bytes 落盘不引入行尾转换
+        _append_journal_line(sid, root, {
+            "card": slug, "action": "updated",
+            "baseline_content_hash": manifest[slug].get("content_hash"),
+            "new_content_hash": compute_file_hash(staging),
+            "raw": "", "tokens": 0, "model": "engine"})
+        result["appended"].append(slug)
+    return result
+
+
 # ---- commit_session（T5d）-----------------------------------------------------
 # M5 提交半：读 session journal 作变更集（不靠 git diff），staging 卡原子落盘到 wiki/，
 # 更新 manifest + INDEX + log，清空 journal。复用 T5b（_write_manifest / compute_file_hash /
@@ -1868,6 +1951,19 @@ def main(argv) -> int:
         print(f"journal append: {card} ({action})")
         return 0
 
+    if "--append-related" in flags:
+        if len(ar_args) < 4:      # sid + link + ≥1 to + vault（vault 必须显式）
+            print("--append-related 需要 <sid> <link-slug> <to-slug>... <vault>。")
+            print(_USAGE)
+            return 1
+        sid, link_slug = ar_args[0], ar_args[1]
+        to_slugs, ar_vault = ar_args[2:-1], ar_args[-1]
+        res = append_related(ar_vault, sid, link_slug, to_slugs)
+        print(f"append-related [[{link_slug}]]: 追加 {len(res['appended'])} / "
+              f"幂等跳过 {len(res['skipped_idempotent'])} / 冲突 {len(res['skipped_conflict'])} / "
+              f"staging 占用 {len(res['skipped_staging'])} / 缺卡 {len(res['missing'])}")
+        return 0
+
     if "--commit" in flags:
         if commit_sid is None:
             print("--commit 需要一个 <sid> 参数。")
@@ -1900,6 +1996,7 @@ _USAGE = """\
   --migrate-protocol-version [vault] [--force]  补/刷新 manifest 条目 protocol_version（--force 刷新落后到当前）
   --rederive-raw-hashes [vault]   按 wiki 卡 sources 重算 manifest raw_hashes/origin/adapter_version（修复历史漏记；不动 content_hash/pv）
   --journal-append <sid> <card> <action> [vault] [--raw <p>] [--tokens <n>] [--model <m>]  agent 声明语义字段，hash 由 engine 算并 append journal 行
+  --append-related <sid> <link-slug> <to-slug>... <vault>  把 [[link-slug]] 追加到 N 张既有卡 ## 相关（乐观锁+journal 一条龙；vault 必须显式尾置）
 vault_path 缺省 = 当前目录（假定在 vault 内执行）。
 退出码：0=成功/无事；1=用法错误/未知/未实现；2=batch 超限；3=journal 残留。"""
 

@@ -2422,3 +2422,83 @@ def test_journal_append_cli_routes(tmp_path):
     assert main(["--journal-append", "s1", "c1", "created", str(root)]) == 0
     assert main(["--journal-append", "s1", str(root)]) == 1        # 缺 card/action
     assert main(["--journal-append", "s1", "ghost", "created", str(root)]) == 1  # staging 缺失
+
+
+# ============================================================================
+# BL-39 --append-related（关联卡反链追加机械命令）
+# ============================================================================
+
+def test_append_related_appends_and_journals(tmp_path):
+    from compile import append_related
+    root = _setup_minimal_vault(tmp_path)
+    p1 = _write_card(root, "concepts", "t1", "id: t1\ntype: concept\nupdated: 2026-08-01", "# t1\n\n## 相关\n- [[x]]\n")
+    p2 = _write_card(root, "concepts", "t2", "id: t2\ntype: concept\nupdated: 2026-08-01", "# t2\n")
+    man = {s: {"content_hash": compute_file_hash(root / "wiki" / "concepts" / f"{s}.md")}
+           for s in ("t1", "t2")}
+    _write_manifest(root, man)
+    res = append_related(str(root), "s1", "newcard", ["t1", "t2"])
+    assert res["appended"] == ["t1", "t2"]
+    # t1：已有 ## 相关 节 → 节尾追加
+    t1 = (root / ".staging" / "t1.md").read_text(encoding="utf-8")
+    assert "## 相关\n- [[x]]\n- [[newcard]]" in t1
+    # t2：无节 → 文末建节
+    t2 = (root / ".staging" / "t2.md").read_text(encoding="utf-8")
+    assert t2.rstrip().endswith("## 相关\n- [[newcard]]")
+    # journal 两行 updated、baseline=manifest、new=staging hash
+    import json as _j
+    rows = [_j.loads(l) for l in (root / ".session" / "s1.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [r["action"] for r in rows] == ["updated", "updated"]
+    assert rows[0]["baseline_content_hash"] == man["t1"]["content_hash"]
+    assert rows[0]["new_content_hash"] == compute_file_hash(root / ".staging" / "t1.md")
+    assert rows[0]["model"] == "engine" and rows[0]["tokens"] == 0 and rows[0]["raw"] == ""
+
+def test_append_related_idempotent_no_journal(tmp_path):
+    """正文已含 [[link]] → 跳过且不写 journal 行。"""
+    from compile import append_related
+    root = _setup_minimal_vault(tmp_path)
+    _write_card(root, "concepts", "t1", "id: t1\ntype: concept", "# t1\n\n## 相关\n- [[newcard]]\n")
+    h = compute_file_hash(root / "wiki" / "concepts" / "t1.md")
+    _write_manifest(root, {"t1": {"content_hash": h}})
+    res = append_related(str(root), "s1", "newcard", ["t1"])
+    assert res["skipped_idempotent"] == ["t1"] and res["appended"] == []
+    assert not (root / ".session" / "s1.jsonl").exists()
+
+def test_append_related_conflict_writes_skipped_journal(tmp_path):
+    """乐观锁冲突（磁盘 ≠ manifest）→ 写 skipped:conflict 行（baseline=磁盘现值、new=null）不阻塞其余。"""
+    from compile import append_related
+    root = _setup_minimal_vault(tmp_path)
+    _write_card(root, "concepts", "t1", "id: t1\ntype: concept", "# t1\n")
+    p2 = _write_card(root, "concepts", "t2", "id: t2\ntype: concept", "# t2\n")
+    _write_manifest(root, {"t1": {"content_hash": "stale"}, "t2": {"content_hash": compute_file_hash(p2)}})
+    res = append_related(str(root), "s1", "newcard", ["t1", "t2"])
+    assert res["skipped_conflict"] == ["t1"] and res["appended"] == ["t2"]
+    import json as _j
+    rows = [_j.loads(l) for l in (root / ".session" / "s1.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert rows[0]["action"] == "skipped:conflict" and rows[0]["new_content_hash"] is None
+    assert rows[0]["baseline_content_hash"] == compute_file_hash(root / "wiki" / "concepts" / "t1.md")
+
+def test_append_related_staging_exists_skips_silently(tmp_path):
+    """目标卡本批已有 staging 手编版 → 跳过不写 journal（提示 agent 手工并入）。"""
+    from compile import append_related
+    root = _setup_minimal_vault(tmp_path)
+    _write_card(root, "concepts", "t1", "id: t1\ntype: concept", "# t1\n")
+    h = compute_file_hash(root / "wiki" / "concepts" / "t1.md")
+    _write_manifest(root, {"t1": {"content_hash": h}})
+    _write_staging_card(root, "t1")
+    res = append_related(str(root), "s1", "newcard", ["t1"])
+    assert res["skipped_staging"] == ["t1"]
+    assert not (root / ".session" / "s1.jsonl").exists()
+
+def test_append_related_missing_card_reported(tmp_path):
+    from compile import append_related
+    root = _setup_minimal_vault(tmp_path)
+    res = append_related(str(root), "s1", "newcard", ["ghost"])
+    assert res["missing"] == ["ghost"]
+
+def test_append_related_cli_routes(tmp_path):
+    from compile import main
+    root = _setup_minimal_vault(tmp_path)
+    p = _write_card(root, "concepts", "t1", "id: t1\ntype: concept", "# t1\n")
+    _write_manifest(root, {"t1": {"content_hash": compute_file_hash(p)}})
+    assert main(["--append-related", "s1", "newcard", "t1", str(root)]) == 0
+    assert main(["--append-related", "s1", str(root)]) == 1        # 缺 link/to
