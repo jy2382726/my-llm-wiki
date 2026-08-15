@@ -38,20 +38,21 @@ the agent 在 `vault/` 内接到"编译"指令后，按下列四段顺序执行�
 
 ② 编卡按内容深度分四动作：**a. 写主卡**（type 单选，照现有决策树）+ **b. 分层建模**（评估从本 raw 提炼 `concept`）+ **c. 网络融入**（与既有卡语义整合）+ **d. 关联卡反链**（§2）。a 主卡 type 单选照旧（source/entity）；b/c 是在主卡基础上的**额外派生卡产出**（concept/topic），**非 type 替代**——不与下文 type 判断单选冲突。
 
+- **第 0 步（检索前置）**：写完主卡 staging 后**必跑** `python .claude/skills/llm-wiki/engine/compile.py --find-related <slug> <vault>`（cwd = 产品 repo 根）出既有卡候选清单；下文 c 网络融入与 d 关联卡都**从清单出发**，不靠上下文记忆。
 - **a. 主卡**：照 SCHEMA §6 对应 type 模板写一张（slug 字符集 / 唯一性见 SCHEMA §4）。
-  - **type 判断**（raw→card type；SCHEMA §2.5「raw type ≠ card type」）：按内容性质选——独立完整文献（论文 / 报告 / 完整文章）→ `source` 卡（摘要 + 反链 raw）；碎片 / 辅助 raw → 融入相关 source 卡的 `sources` 或提炼 `concept` / `query`；纯概念 → `concept`；具体实体 → `entity`。
-  - **source 卡建卡决策树**（三判据顺次判定）：① **独立性**——是独立完整原始文献（vs 碎片 / 附录 / 笔记 / 草稿）？否 → 不单独建（融入相关 source 的 `sources`，或提炼 `concept` / `query`）；是 → ② **摘要价值**——有值得结构化摘要的内容（结构 / 数据 / 结论，非空壳 / 模板 / 纯数据流）？否 → 不建；是 → ③ **唯一性**——已有 source 卡覆盖此 raw？是 → 并入既有卡 `sources`（避免重复）；否 → 建新 source 卡。raw type 默认倾向：`paper` / `doc` 常建；`web` 看完整度（完整文章建、推文 / 片段不建）；`code` 看是否「库 / 项目介绍」（纯代码更适 `entity`）；`chat` 通常不建（碎片提炼 `concept` / `query`）；`video` 看转录稿完整度。
+  - **type 判断**（raw→card type；SCHEMA §2.5「raw type ≠ card type」）：按内容性质选——独立完整文献（论文 / 报告 / 完整文章）→ `source` 卡（摘要 + 反链 raw）；碎片 / 辅助 raw → 融入相关 source 卡的 `sources` 或提炼 `concept` / `query`；纯概念 → `concept`；具体实体 → `entity`（何时建见 SCHEMA §15 触发判据；entity 卡永不记 `sources`，一律纯派生聚合）。
+  - **source 卡建卡决策树**（三判据顺次判定）：① **独立性**——是独立完整原始文献（vs 碎片 / 附录 / 笔记 / 草稿）？否 → 不单独建（融入相关 source 的 `sources`，或提炼 `concept` / `query`）；是 → ② **摘要价值**——有值得结构化摘要的内容（结构 / 数据 / 结论，非空壳 / 模板 / 纯数据流）？否 → 不建；是 → ③ **唯一性**——已有 source 卡覆盖此 raw？是 → 按判定序处理：**先判独立成篇**（有独立标题 + 完整正文，无论长短，含同篇 part 2/续篇 → **平铺新建 source 卡，终判**，slug/tag 与系列前篇呼应如图谱自然聚合）；**非独立成篇 → 并入**既有卡 `sources`，仅限三形态：无独立标题的碎片/片段、主文档的附录/番外/引用材料、同一论题的增量短更（不构成完整文章的短补充）。否 → 建新 source 卡。raw type 默认倾向：`paper` / `doc` 常建；`web` 看完整度（完整文章建、推文 / 片段不建）；`code` 看是否「库 / 项目介绍」（纯代码更适 `entity`）；`chat` 通常不建（碎片提炼 `concept` / `query`）；`video` 看转录稿完整度。
   - `source` 卡的 `## 原文` 段由 compile 机械注入（据 frontmatter `sources`），**agent 不手写**。
   - **派生卡 sources 锚定**：派生卡（`query` / `howto` / `concept` 等）若内容派生自某 raw，frontmatter `sources` **必记**该 raw 路径（成编译卡 `origin=<raw_path>`、`raw_hashes` 记源，随源 raw 变更重编）；仅**纯派生卡**（`topic` 枢纽、无 raw 锚定的统领 `concept`）才 `origin=manual`、`raw_hashes={}`。漏记 sources（raw 存在但无卡锚定）会被 lint `raw_unanchored`（SCHEMA §8.5）提示。
-- **b. 分层建模**：写完主卡后评估是否从本 raw 提炼 `concept` 卡（在主卡基础上**额外产出**，非 type 替代）。**触发判据三信号合取**——① **多独立概念**：raw 内 ≥2 个可独立成立的概念 / 原理 / 方法（非同概念展开）；② **定义价值**：候选概念是领域通用概念，离开本 raw 仍有独立意义、可被引用；③ **预期复用**：与库内主题相关，或属会持续增长的主题域。**三信号都满足** → 提炼 concept；**任一不满足**（如单一主题数据型报告）→ 单 source 卡即可。**中粒度产出**：核心概念各立 concept 卡，细节留 source 摘要，过场示例不立卡。**产出约束**：① concept 卡派生自本 raw → frontmatter `sources` **必记**该 raw（复用上文「派生卡 sources 锚定」：`origin`/`raw_hashes` 记源）；② concept 卡随源 raw 变更重编 = agent 重新读 raw 重新提炼概念（语义工作，走 §1 正常流程），非 `compute_file_hash` 式机械重算；③ concept ↔ source **双向链**：source 的 `## 相关` 列 concept、concept 正文引 source 作证据出处；④ **hash 交互**（SCHEMA §14）：source 卡 `## 相关` 追加 concept 反链 = 非实质变更 → **不 bump `updated`**，但 `commit_session` 重算 `content_hash` 落 manifest（manifest 自洽）；若同时改 source 正文 / 摘要（融入新证据）= 实质变更 → bump `updated`。
+- **b. 分层建模**：写完主卡后评估是否从本 raw 提炼 `concept` 卡（在主卡基础上**额外产出**，非 type 替代）。**触发判据三信号合取**——① **多独立概念**：raw 内 ≥2 个可独立成立的概念 / 原理 / 方法（非同概念展开）；② **定义价值**：候选概念是领域通用概念，离开本 raw 仍有独立意义、可被引用；③ **预期复用**：与库内主题相关，或属会持续增长的主题域。**三信号都满足** → 提炼 concept；**任一不满足**（如单一主题数据型报告）→ 单 source 卡即可。**中粒度产出**：核心概念各立 concept 卡，细节留 source 摘要，过场示例不立卡。**产出约束**：① concept 卡派生自本 raw → frontmatter `sources` **必记**该 raw（复用上文「派生卡 sources 锚定」：`origin`/`raw_hashes` 记源）；② concept 卡随源 raw 变更重编 = agent 重新读 raw 重新提炼概念（语义工作，走 §1 正常流程），非 `compute_file_hash` 式机械重算；③ concept ↔ source **双向链**：source 的 `## 相关` 列 concept、concept 正文引 source 作证据出处用**专行格式**（观点写正文，出处集中一行 `证据出处：[[<source-slug>]]`，多源空格分隔；不内联嵌句）；④ **hash 交互**（SCHEMA §14）：source 卡 `## 相关` 追加 concept 反链 = 非实质变更 → **不 bump `updated`**，但 `commit_session` 重算 `content_hash` 落 manifest（manifest 自洽）；若同时改 source 正文 / 摘要（融入新证据）= 实质变更 → bump `updated`。
 - **c. 网络融入**：评估本次主卡（及 b 产出的 concept）如何与既有卡**语义整合**（在主卡基础上**额外评估**，非 type 替代）。① **新主题检测**：若 §2 关联启发式对本次主卡返回 **0 候选**（库内无共享 tag / alias / 反链 / 标题术语的卡）→ 这是**新主题信号**，触发 agent 评估分层建模（接 b 三信号判据）+ topic 物化（接 §2.6），而非静默孤立；② **语义整合**（命中相关卡时，不止追加 `## 相关` 反链）：更新既有 concept 定义（新证据补充 / 修正，concept frontmatter `sources` 追加新 raw 路径——多源演化，否则新 raw 失锚被 `raw_unanchored` 兜底）、标 `conflicts`（主张冲突，主动评估非被动）、并入既有 topic（确认 tag 正确，成员列表靠 §2.6 F4 机械重生自动纳入）。
-- **d. 关联卡**：按本文 §2 选卡启发式选 5–15 张，仅做两类更新（追加 `## 相关` 链接行 / 用 `conflicts` 标注直接冲突，SCHEMA §9 / §14）。
+- **d. 关联卡**：按本文 §2 选卡启发式（`--find-related` 输出）选 5–15 张；反链追加**优先走** `compile.py --append-related <sid> <link-slug> <to-slug>... <vault>`（engine 机械命令：乐观锁 + staging + journal + hash 一条龙；conflicts 标注保持手编——语义判断），仅两类更新（追加 `## 相关` 链接行 / 用 `conflicts` 标注直接冲突，SCHEMA §9 / §14）。
 - 写卡目标：`<vault>/.staging/<slug>.md`（**不直接写 `wiki/`**，见 §3）。
 - compile 时按本文 §4 给 `confidence` 赋值。
 
 ### ③ 每写 / 改一张卡 append session journal
 
-- 每写 / 改一张卡（含 staging 写入、含 skipped），即向 `<vault>/.session/<sid>.jsonl` append **一行** JSON：
+- 每写 / 改一张卡（含 skipped），即调 `python .claude/skills/llm-wiki/engine/compile.py --journal-append <sid> <card> <action> [--raw <path>] [--tokens <n>] [--model <m>] <vault>` 向 `<vault>/.session/<sid>.jsonl` append 一行（**hash 由 engine 按归一口径计算**——created 基线 null、updated 基线 = manifest 现值；the agent 不手写 jsonl、不手算 hash）。字段语义：
 
   ```json
   {"card": "<slug>", "action": "created|updated|skipped:conflict",
@@ -77,12 +78,14 @@ the agent 在 `vault/` 内接到"编译"指令后，按下列四段顺序执行�
 
 **候选卡**（任一命中即入候选集）：
 
-- 与主卡**共享 ≥1 tag**；
+- 与主卡**共享 ≥1 tag**（精确相等或前缀包含——`domain/ai` 命中 `domain/ai/*`，对齐 F4 成员反查含子 tag）；
 - **alias 重叠**（大小写不敏感，与解析层一致）；
 - 主卡已对其有**反链**，或它对主卡已有反链；
 - **标题术语重叠**（去停用词后 token 交集 ≥1）。
 
 **选取与更新规则**：
+
+候选集来源：`--find-related` 输出（与本节四启发式一致，单一真相源）。
 
 - 从候选集选 **5–15** 张最相关；**硬上限 15**，超出记"更多关系见 `INDEX.md`"。
 - 关联卡更新**仅限**两类（不得改正文 / 其他 frontmatter）：
@@ -112,7 +115,9 @@ topic 卡是手工/派生卡（无 raw，`origin=manual`），不走 §1 raw→c
 
 **导读选卡启发式**：① 该主题的 concept 定义卡（必选）；② 奠基/关键 source；③ 直接相关的 comparison / decision。嵌入只服务人类视图——Agent 检索读到 `![[slug]]` 字符串**不展开**，不影响检索链 token。结构完整性（缺区）由 `lint.py:topic_structure` 兜底（§6）。
 
-**前两区机械重生（F4）**：zone ①②由 `compile.py` 机械重生（`--commit` 后自动 + `lint.py --refresh-topics` 手动）——成员按 `tag-of` 反查全库（含子 tag），定位句派生成员卡 `summary`，Dataview 用 `#<tag-of>` + `WHERE file.name != "<本卡 slug>"`。zone ③导读嵌入是 agent 语义选卡，**重生不触碰**——重生只改前两区，③原样保留。agent 编 topic 时写全三区；之后改了成员卡的 tag / summary，下次 `--commit` 或手动 `--refresh-topics` 自动刷前两区。
+**agent 编 topic 时的占位形态**：写**一句话简介 + zone ② Dataview 块（照 §6.4 模板抄，F4 重生锚点不可省略）+ zone ③ 导读**；zone ① 只写标准标题行 + 单行占位（如 `（成员列表由 commit F4 机械重生填充）`）——手写静态成员列表是**立刻失效的缓存**（staging 无读者，commit F4 立即整段重写）。zone ① 占位必须带 `## ` 标题头（裸文本占位会被当 intro 永久保留）。
+
+**前两区机械重生（F4）**：zone ①②由 `compile.py` 机械重生（`--commit` 后自动 + `lint.py --refresh-topics` 手动）——成员按 `tag-of` 反查全库（含子 tag），定位句派生成员卡 `summary`，Dataview 用 `#<tag-of>` + `WHERE file.name != "<本卡 slug>"`。zone ③导读嵌入是 agent 语义选卡，**重生不触碰**——重生只改前两区，③原样保留。agent 编 topic 时按上方**占位形态**写（一句话简介 + zone ② 完整 Dataview + zone ③ 导读 + zone ① 标题行+占位行）；之后改了成员卡的 tag / summary，下次 `--commit` 或手动 `--refresh-topics` 自动刷前两区。
 
 ## 3. staging 写卡 + 写前乐观锁
 
