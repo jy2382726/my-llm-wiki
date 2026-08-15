@@ -28,6 +28,51 @@
 - **证据**：T12 主 vault entity 回填实测（2026-08-15，11 追加卡中共享提及卡触发 skipped_staging 分支）；BL-48 登记。
 - **普适教训**：**新机械命令文档化时须问「哪个设计内分支在生产编排里会成为主路径」**——分支的主副不是命令本身的属性，是编排场景的属性（单实体 vs 多实体、单批 vs 并发批）。happy path 文档 + 边角分支沉默 = agent 下次遇到必经路径时无文档可循、现场重新摸索。命令文档须覆盖其所有「编排中可达」的出口，不只 happy path。延续 L25（跨层参数契约文档化）——从「参数语义」扩到「分支出口的编排语义」。
 
+### L29. plan 的「行为声称句」是对抗审查盲区——plan 审查时无代码可对照，必须靠实现后的 diff review 回验
+
+- **阶段 / 功能**：Phase IX · BL-39…46 批次 · T3 `--find-related` CLI（模块 A review 抓到）。
+- **现象**：plan 注记称「`--find-related <slug>` 单参数时 slug==vault_root，命令语义是『找 cwd vault 里的这张卡』，可接受」——**描述的不是代码真实行为**：`vault_root = positionals[-1]` 在单参时把 slug 本身当 vault 路径，实际搜 `./<slug>/`（不存在）→ 静默「0 候选」rc=0。该 plan 经**两轮 subagent 对抗审查**（3C+4I+9M）全部通过，最后是模块 A 的**代码级 review** 才抓到（标 Important，plan-mandated）。
+- **根因**：plan 对抗审查的对象是 plan 文本，而「代码会怎样运行」的**行为声称句**（描述运行时语义的辩解句）在 plan 阶段**无代码可对照、无法证伪**——审查者只能核对内部一致性，不能核对「声称 vs 实现」。两轮审查都把这个辩解句当设计决策放过了。
+- **对策**：① plan 里描述运行时行为的句子视为「待实现验证的假设」——实现后的 diff review 必须回验每条行为声称（本批靠模块级 review 兜住）；② reviewer 看到 plan 辩解句（「XX 时语义是 YY，可接受」）要主动怀疑并对照实现；③ 发现 plan 事实错误时按「让代码实现 spec 意图」优先于「改接口迁就 plan 错误描述」——本例 spec A1 契约本就是「vault 尾置缺省 cwd」，修 main 路由（单参 vault="."）而非把 vault 改必填。
+- **证据**：产品 `e6093ef`（fix：单参 vault 缺省 cwd，对齐 spec A1）+ `ed977c7`（plan 原句事实订正）；模块 A review Important-1（plan-mandated）→ fix → re-review 接受闭环。
+- **普适教训**：**plan 对抗审查抓「设计缺陷」，抓不了「行为谎言」**——判据/枚举/引用可静态核对（L13/L14/L16），但「代码会怎样」的声称只有实现后才可验证。行为声称句 + 辩解语气（「可接受」）是审查盲区高发形态；实现后 review 是唯一兜底层。延续 L13/L14「plan 不是绝对真理」——从「判据/边界/引用可能错」扩到「行为描述必然待验」。
+
+### L30. 修复（fix）场景的测试同样要判别性——修前挂 / 修后过，否则没钉住语义
+
+- **阶段 / 功能**：Phase IX · BL-39…46 批次 · 模块 A fix（find-related 单参）+ final review fix（I-1 pipe 变体）。
+- **现象**：单参 fix 第一版只加断言 `main(["--find-related", "c"]) == 0`——re-review 指出**在旧代码下也通过**（旧代码搜 `./c/` 同样返回空 rc=0），断言不判别、没钉住「cwd 缺省」语义；final review ⑦ 补成 `os.chdir(root)` + 候选卡 + stdout 捕获的真判别形态。对照正例：I-1（pipe 变体）的 fix 测试经 **stash 复演**验证——无 fix 两测 FAILED、有 fix 全 PASS。
+- **根因**：修复场景常犯「fix 后跑绿即收」——没有 RED 对照（旧代码下跑同测试），绿灯只说明「现在不错」，不说明「测试能区分对错」。TDD 的 RED 纪律在 fix dispatch 里默认丢失（fix 时测试往往与修复同时落，没人先在旧代码上跑一遍）。
+- **对策**：① fix dispatch 的测试指令明确「断言须在旧代码下失败」；② 判别性验证最可靠的办法是 **stash 复演**：`git stash` 恢复旧代码 → 跑新测试确认 FAILED → unstash → 确认 PASS；③ 弱断言（rc=0 这类修前修后都过的）只能钉「不崩溃」，要钉语义须加环境控制（chdir）+ 非空结果断言。
+- **证据**：模块 A re-review Minor（单参断言非判别）→ final review ⑦ 修（产品 `a96ff43`）；I-1 fix 的 stash 复演（fix subagent 报告，final reviewer 独立复核成立）。
+- **普适教训**：**TDD 的 RED 纪律要延伸到修复场景**——修复的测试若不能在旧代码下失败，就没有钉住被修的语义，等于白写。判别性验证的黄金标准是「旧代码跑新测试 = FAIL」（stash 复演），「新代码跑新测试 = PASS」只是半个证明。延续 L13「TDD 首跑验证 brief」——从「新功能的 RED」扩到「修复的判别性」。
+
+### L31. SDD subagent 中途死掉的恢复路径——git status 定位实际状态 + SendMessage 恢复同 agent 续做
+
+- **阶段 / 功能**：Phase IX · BL-39…46 批次 · final review fix subagent（API 服务端错误中途死亡）。
+- **现象**：fix subagent 完成 10 个文件的全部编辑后、**两次 commit 之前**被 API 错误杀死（`Agent terminated early due to an API error`）。若重派新 agent：需重新读全部上下文、可能与工作区半成品冲突、重复劳动；若放弃：编辑成果全部悬空。
+- **根因**：长链路 subagent（多 finding 修复 + 多文件 + 验证 + commit）跨越多个工具调用，任一环节遇 API 服务端错误即整段死亡——而 Claude Code 的 agent 可经 SendMessage **从 transcript 恢复**（上下文保留），这一恢复路径在死亡时不是第一反应。
+- **对策**：实测有效的恢复三步：① **先 `git status` 定位实际状态**（本例：10 文件已改 / 0 commit / HEAD 未动——编辑都在、只缺收尾）；② **SendMessage 恢复同一个 agent**（上下文保留），告知中断点与工作区现状，令其自查完整性后从中断点续做（勿重派新 agent）；③ 恢复产物交 **reviewer 独立复核**（防死亡前最后一段输出不完整）。ledger 记中断点 + git 状态是恢复的定位依据。
+- **证据**：final fix subagent API 死亡（2026-08-15，10 文件改/0 commit）→ git status 定位 → SendMessage 恢复同 agent → 补齐 commit（`2924945`/`a96ff43`）+ report → opus final reviewer 独立复核通过。
+- **普适教训**：**subagent 非正常死亡 ≠ 工作丢失**——先查工作区实际状态（git status / 产物文件），再恢复**同** agent 续做（上下文保留是最大资产），最后独立复核产物完整性。「重派新 agent」是下策（重复+冲突），「放弃重做」是错策。执行中断的通用模式：**状态定位 → 同 agent 恢复 → 独立验证**。
+
+### L32. 改协议目录下文件前先查 pv 覆盖范围——修复成本（是否触发两 vault re-migrate）由它决定
+
+- **阶段 / 功能**：Phase IX · BL-39…46 批次 · 模块 B review 后续处置 + final review triage。
+- **现象**：模块 B review 报 adapters/paper.md:25 嵌旧 §15 标题（Minor）——若按「留给 final review 顺手修」的默认节奏，修完会**误以为触 pv** 而考虑两 vault re-migrate；实查 `compute_protocol_version`（compile.py:703-713）发现 **pv 只 hash AGENTS.md + SCHEMA.md 两文件**，adapters/refs/SOP/docs 修改全部免费。反向应用：final review 的 M-G 三处（AGENTS L46/L64 + SCHEMA L56 含义列）确在 pv 覆盖内——修复 = 两 vault force migrate，故攒进 BL-48 等下次必然触 pv 的批次捎带。
+- **根因**：pv（protocol_version）的语义是「协议指纹」，但「协议目录下哪些文件进指纹」是实现细节（两文件显式列表，非目录递归）——不读实现凭直觉以为「协议目录下的都算」，导致修复时机决策（现在修 vs 攒批修）失据。
+- **对策**：决定协议侧修复时机前先跑/读 `compute_protocol_version` 覆盖范围：**AGENTS/SCHEMA 字节变 = 必触 pv = 两 vault force migrate**（成本高，攒批）；**adapters / refs / SOP / docs / CLAUDE.md = 免费**（当场修）。修复清单按此分桶排期。
+- **证据**：compile.py:703-713（pv = sha256(AGENTS+SCHEMA)，adapters 不在内）；本批 adapters 标题对齐当场免费修（`a96ff43`）；M-G 三处因触 pv 攒 BL-48（登记册 final review 扩充段）。
+- **普适教训**：**「改 X 的成本」由 X 的下游覆盖范围决定，不直觉**——类似 hash/指纹/缓存失效这类机制，修改前先查「什么进指纹、什么不进」，把修复清单按失效成本分桶（免费即修 / 高成本攒批）。本仓具体化：pv 只看 AGENTS+SCHEMA 两文件，这是「协议改动集中一个模块、回填一次」批次结构的成本依据。
+
+### L33. session journal 是瞬态的（commit 后清空）——查历史 session 生产记录须去 wiki/log.md
+
+- **阶段 / 功能**：Phase IX · BL-39…46 批次 · T12 主 vault entity 回填备料（查 journal `model` 字段惯例）。
+- **现象**：T12 dispatch 前查 `vault/.session/*.jsonl` 找 journal `model` 值的既有惯例——**全部文件 0 字节**（含最近几个 session），一度无从下手；改查 `vault/wiki/log.md`（commit 产物）找到 `model: glm-5.3` / `glm-5.2` 惯例，T12 的 `--journal-append --model` 才有据可填。
+- **根因**：`.session/<sid>.jsonl` 是 commit_session 的**输入**（消费后清空，防跨批残留），设计上就是瞬态工作区；持久记录在 commit 产物 `wiki/log.md`（session 汇总）与 manifest。把 journal 文件当历史档案查是角色误认。
+- **对策**：查历史生产记录（model/tokens/session 明细）的路径：**`wiki/log.md`（session 汇总，commit 产物）→ `.compile-manifest.json`（每卡终态）**；`.session/` 只对「进行中未 commit 的批」有意义。给 implementer 传生产惯例值前先走对查询路径。
+- **证据**：T12 备料实测（2026-08-15，`vault/.session/` 4 个 jsonl 全 EMPTY；log.md grep 得 `model: glm-5.3`）。
+- **普适教训**：**流水线里「输入侧工作区」与「输出侧档案」是不同角色，查询要走对侧**——被消费即清空的暂存（journal/staging）不是历史来源，commit 产物（log/manifest）才是。给下游 task 传「生产惯例值」时，先确认值的第一手来源在哪一层，避免在瞬态层扑空后瞎猜。
+
 ---
 
 ## Phase VIII · 测试入库复盘（Agent Skill 课件实测 · 2026-08-01）
