@@ -2502,3 +2502,81 @@ def test_append_related_cli_routes(tmp_path):
     _write_manifest(root, {"t1": {"content_hash": compute_file_hash(p)}})
     assert main(["--append-related", "s1", "newcard", "t1", str(root)]) == 0
     assert main(["--append-related", "s1", str(root)]) == 1        # 缺 link/to
+
+
+# ============================================================================
+# BL-40 --find-related（编卡检索统一入口，四信号）
+# ============================================================================
+
+def test_find_related_tag_exact_and_prefix(tmp_path):
+    from compile import find_related
+    root = _setup_minimal_vault(tmp_path)
+    _write_staging_card(root, "base", type="concept", title="Base")
+    # 直接改 staging frontmatter 不便——用整文件写
+    (root / ".staging" / "base.md").write_text(
+        "---\nid: base\ntype: concept\ntitle: Base\ntags: [domain/ai/eval]\n---\n# Base\n", encoding="utf-8")
+    _write_card(root, "concepts", "exact", "id: exact\ntype: concept\ntitle: E\ntags: [domain/ai/eval]", "# E\n")
+    _write_card(root, "concepts", "parent", "id: parent\ntype: concept\ntitle: P\ntags: [domain/ai]", "# P\n")
+    _write_card(root, "concepts", "other", "id: other\ntype: concept\ntitle: O\ntags: [domain/tooling]", "# O\n")
+    res = find_related(str(root), "base")
+    slugs = {r["slug"]: r["signals"] for r in res}
+    assert "tag" in slugs["exact"] and "tag" in slugs["parent"]   # 精确 + 前缀
+    assert "other" not in slugs
+
+def test_find_related_alias_case_insensitive(tmp_path):
+    from compile import find_related
+    root = _setup_minimal_vault(tmp_path)
+    (root / ".staging").mkdir()   # _setup_minimal_vault 不建 .staging，直写前须建（对齐既有先例）
+    (root / ".staging" / "base.md").write_text(
+        "---\nid: base\ntype: concept\ntitle: MMLU Benchmark\ntags: []\naliases: [MMLU]\n---\n# M\n", encoding="utf-8")
+    _write_card(root, "concepts", "cand", "id: cand\ntype: concept\ntitle: X\ntags: []\naliases: [mmlu]", "# X\n")
+    res = find_related(str(root), "base")
+    assert any("alias" in r["signals"] for r in res if r["slug"] == "cand")
+
+def test_find_related_backlink_either_direction(tmp_path):
+    from compile import find_related
+    root = _setup_minimal_vault(tmp_path)
+    (root / ".staging").mkdir()   # _setup_minimal_vault 不建 .staging，直写前须建（对齐既有先例）
+    (root / ".staging" / "base.md").write_text(
+        "---\nid: base\ntype: concept\ntitle: B\ntags: []\n---\n# B\n\n见 [[to-base]]。\n", encoding="utf-8")
+    _write_card(root, "concepts", "to-base", "id: tb\ntype: concept\ntitle: T\ntags: []", "# T\n")  # base → 候选
+    _write_card(root, "concepts", "from-out", "id: fo\ntype: concept\ntitle: F\ntags: []", "# F\n\n- [[base]]\n")  # 候选 → base
+    res = find_related(str(root), "base")
+    slugs = {r["slug"] for r in res}
+    assert {"to-base", "from-out"} <= slugs
+
+def test_find_related_title_token_overlap(tmp_path):
+    from compile import find_related
+    root = _setup_minimal_vault(tmp_path)
+    (root / ".staging").mkdir()   # _setup_minimal_vault 不建 .staging，直写前须建（对齐既有先例）
+    (root / ".staging" / "base.md").write_text(
+        "---\nid: base\ntype: concept\ntitle: RAG Architecture Guide\ntags: []\n---\n# R\n", encoding="utf-8")
+    _write_card(root, "concepts", "cand", "id: cand\ntype: concept\ntitle: Modern RAG Survey\ntags: []", "# C\n")
+    _write_card(root, "concepts", "noise", "id: noise\ntype: concept\ntitle: Cooking Tips\ntags: []", "# N\n")
+    res = find_related(str(root), "base")
+    assert any("title" in r["signals"] for r in res if r["slug"] == "cand")
+    assert not any(r["slug"] == "noise" for r in res)
+
+def test_find_related_sorted_by_signal_count(tmp_path):
+    from compile import find_related
+    root = _setup_minimal_vault(tmp_path)
+    (root / ".staging").mkdir()   # _setup_minimal_vault 不建 .staging，直写前须建（对齐既有先例）
+    (root / ".staging" / "base.md").write_text(
+        "---\nid: base\ntype: concept\ntitle: Quantization\ntags: [domain/ai/deploy]\naliases: [Quant]\n---\n# Q\n", encoding="utf-8")
+    _write_card(root, "concepts", "two", "id: two\ntype: concept\ntitle: Quantization Methods\ntags: [domain/ai/deploy]\naliases: []", "# 2\n")
+    _write_card(root, "concepts", "one", "id: one\ntype: concept\ntitle: Other\ntags: [domain/ai/deploy]\naliases: []", "# 1\n")
+    res = find_related(str(root), "base")
+    assert res[0]["slug"] == "two"          # 2 信号（tag+title）排前
+    assert [r["slug"] for r in res[1:]] == ["one"]  # 同数按字典序
+
+def test_find_related_no_card_returns_empty(tmp_path):
+    from compile import find_related
+    root = _setup_minimal_vault(tmp_path)
+    assert find_related(str(root), "ghost") == []
+
+def test_find_related_cli_routes(tmp_path):
+    from compile import main
+    root = _setup_minimal_vault(tmp_path)
+    _write_card(root, "concepts", "c", "id: c\ntype: concept\ntitle: T", "# T\n")
+    assert main(["--find-related", "c", str(root)]) == 0
+    assert main(["--find-related"]) == 1                # 真正缺参（positionals 空 → rc=1；审查 C2 修订）

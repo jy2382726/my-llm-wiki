@@ -1177,6 +1177,68 @@ def append_related(vault_root, sid, link_slug, to_slugs) -> dict:
     return result
 
 
+_STOPWORDS = {"the", "a", "an", "of", "for", "and", "to", "in", "on", "with", "guide", "survey"}
+
+
+def _title_tokens(title) -> set:
+    """标题 token 化（小写、非字母数字切分、去停用词）；中文无空格天然弱（tags/alias 主通道）。"""
+    toks = re.split(r"[^A-Za-z0-9]+", str(title or "").lower())
+    return {t for t in toks if len(t) > 1 and t not in _STOPWORDS}
+
+
+def _tags_overlap(a, b) -> bool:
+    """共享 tag：精确相等或前缀包含（对齐 F4 成员反查含子 tag；spec I6 与 §2 同步此口径）。"""
+    for ta in a:
+        for tb in b:
+            if ta == tb or ta.startswith(tb + "/") or tb.startswith(ta + "/"):
+                return True
+    return False
+
+
+def find_related(vault_root, slug) -> list:
+    """--find-related 核心（BL-40）：读 staging 卡（无则回退 wiki）按 §2 四启发式扫全库候选。
+    只读，不写盘不进 journal。返回 [{slug, signals}] 按命中信号数降序、同数 slug 字典序。"""
+    root = Path(vault_root)
+    src = root / ".staging" / f"{slug}.md"
+    if not src.exists():
+        for tdir in _TYPE_DIRS:
+            cand = root / "wiki" / tdir / f"{slug}.md"
+            if cand.exists():
+                src = cand; break
+    if not src.exists():
+        return []
+    fm, body = parse_card(str(src))
+    my_tags = fm.get("tags") or []
+    if isinstance(my_tags, str):
+        my_tags = [my_tags]
+    my_alias_set = {a.lower() for a in _card_aliases(fm)}
+    my_alias_set.update({str(fm.get("slug", slug)).lower(), str(fm.get("title", "")).lower()})
+    my_tokens = _title_tokens(fm.get("title"))
+    results = []
+    for cand_slug, tdir, cand_fm in _iter_wiki_cards(root):
+        if cand_slug == slug:
+            continue
+        cand_body = (root / "wiki" / tdir / f"{cand_slug}.md").read_text(encoding="utf-8")
+        cand_tags = cand_fm.get("tags") or []
+        if isinstance(cand_tags, str):
+            cand_tags = [cand_tags]
+        signals = []
+        if _tags_overlap(my_tags, cand_tags):
+            signals.append("tag")
+        cand_alias_set = {a.lower() for a in _card_aliases(cand_fm)}
+        cand_alias_set.update({cand_slug.lower(), str(cand_fm.get("title", "")).lower()})
+        if my_alias_set & cand_alias_set:
+            signals.append("alias")
+        if f"[[{slug}]]" in cand_body or f"[[{cand_slug}]]" in body:
+            signals.append("backlink")
+        if my_tokens & _title_tokens(cand_fm.get("title")):
+            signals.append("title")
+        if signals:
+            results.append({"slug": cand_slug, "signals": signals})
+    results.sort(key=lambda r: (-len(r["signals"]), r["slug"]))
+    return results
+
+
 # ---- commit_session（T5d）-----------------------------------------------------
 # M5 提交半：读 session journal 作变更集（不靠 git diff），staging 卡原子落盘到 wiki/，
 # 更新 manifest + INDEX + log，清空 journal。复用 T5b（_write_manifest / compute_file_hash /
@@ -1964,6 +2026,18 @@ def main(argv) -> int:
               f"staging 占用 {len(res['skipped_staging'])} / 缺卡 {len(res['missing'])}")
         return 0
 
+    if "--find-related" in flags:
+        if not positionals:
+            print("--find-related 需要 <slug> [vault]。")
+            print(_USAGE)
+            return 1
+        slug = positionals[0]
+        results = find_related(vault_root, slug)
+        print(f"find-related [{slug}]（{len(results)} 候选，命中信号数降序）:")
+        for r in results:
+            print(f"  - {r['slug']}: {'+'.join(r['signals'])}")
+        return 0
+
     if "--commit" in flags:
         if commit_sid is None:
             print("--commit 需要一个 <sid> 参数。")
@@ -1997,6 +2071,7 @@ _USAGE = """\
   --rederive-raw-hashes [vault]   按 wiki 卡 sources 重算 manifest raw_hashes/origin/adapter_version（修复历史漏记；不动 content_hash/pv）
   --journal-append <sid> <card> <action> [vault] [--raw <p>] [--tokens <n>] [--model <m>]  agent 声明语义字段，hash 由 engine 算并 append journal 行
   --append-related <sid> <link-slug> <to-slug>... <vault>  把 [[link-slug]] 追加到 N 张既有卡 ## 相关（乐观锁+journal 一条龙；vault 必须显式尾置）
+  --find-related <slug> [vault]   按四启发式（tag 精确/前缀、alias 大小写不敏感、反链互指、标题 token）输出既有卡候选清单
 vault_path 缺省 = 当前目录（假定在 vault 内执行）。
 退出码：0=成功/无事；1=用法错误/未知/未实现；2=batch 超限；3=journal 残留。"""
 
