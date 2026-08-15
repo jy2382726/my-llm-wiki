@@ -242,27 +242,27 @@ tags: [domain/ai/evaluation]
 
 ### D3 全批验收
 
-- pytest 全绿（基线 234 passed + 5 skipped，预计 +20 → ~254）；
+- pytest 全绿（基线 234 passed + 5 skipped，+30 → **264**）；
 - 两 vault lint：0 新 finding（vault-test 余 7 条既有 `raw_hashes_stale` 测试数据漂移非本批引入）；
 - 新命令输出样例（find-related 候选清单 / normalize-md 报告 / journal-append 行）录进 plan 执行记录；
 - CLAUDE.md「当前状态」追加本批段落（pytest 计数 / lint rule 数——本批**不加 lint rule，21→22 后保持 22**）。
 
 ---
 
-## 6. 测试计划（预计 +20 → ~254）
+## 6. 测试计划（+30 → 264）
 
 | 命令/行为 | 测试 | 数 |
 |------|------|---|
-| A1 `--find-related` | 五信号各 1（tag 精确 / tag 前缀 / alias 大小写 / 反链互指 / 标题 token）+ 命中数排序 + 空候选 + CLI 参数错误 rc=1 | 8 |
-| A2 `--append-related` | 追加成功 / 幂等（已存在跳过不写行）/ 无 `## 相关` 自动建段 / 乐观锁冲突写 `skipped:conflict` 行不阻塞 / staging 已有跳过不写行 / journal 行字段 | 6 |
-| A2 × commit 集成 | `--append-related` → `--commit` 端到端：updated 不 bump + manifest content_hash 更新（M4：此二者是 commit_session 行为，须跑 commit 断言） | 1 |
-| A3 `--journal-append` | created（baseline null）/ updated（baseline=manifest）/ skipped（new null，无 staging 允许）/ staging 缺失 rc=1 / 同卡多行 last-wins（M4） | 5 |
-| A4 `--normalize-md` | 删键 + 缺 h1 报告 / images 全拷含 orphan / CRLF byte-preserving / diff 校验拦异常形态（删后字段级 diff ≠ 仅少该键）报错不落盘 | 4 |
+| A1 `--find-related` | 四信号各 1（tag 精确+前缀 / alias 大小写 / 反链互指双向 / 标题 token）+ 命中数排序 + 空候选 + CLI 路由 | 7 |
+| A2 `--append-related` | 追加成功（节尾+建节两形态）/ 幂等（已存在跳过不写行）/ 乐观锁冲突写 `skipped:conflict` 行不阻塞 / staging 已有跳过不写行 / journal 行字段 / 缺卡报告 + CLI 路由 | 6 |
+| A2 × commit 集成 | `--append-related` → `--commit` 端到端：updated 不 bump + manifest content_hash 更新 | 1 |
+| A3 `--journal-append` | created（baseline null）/ updated（baseline=manifest）/ skipped（new null，无 staging 允许）/ staging 缺失 rc=1 / 同卡多行 last-wins + CLI 路由 | 6 |
+| A4 `--normalize-md` | 删键 + 缺 h1 报告 / images 全拷含 orphan / CRLF byte-preserving / diff 校验拦异常形态报错不落盘 + CLI 路由 | 5 |
 | A5 plan | `plan_compile` 返回含 `batch_limit` + 输出打印 | 1 |
-| A6 entity 短路 | commit 回归：entity journal 误填 raw 仍 origin=manual / sync 或 rederive 入口 entity 短路（四入口至少再钉 1，M4） | 2 |
-| B5 端到端 | 新 topic 合法占位形态（zone ① 标题+占位行 / zone ② 完整 Dataview）→ commit → F4 重生三区完整占位消失 / 裸文本占位（无 `## ` 头错误形态）不被剥除的对照钉住（C1） | 2 |
+| A6 entity 短路 | commit 回归：entity journal 误填 raw 仍 origin=manual / sync 入口 entity 短路 | 2 |
+| B5 端到端 | 新 topic 合法占位形态 → commit → F4 重生三区完整占位消失 / 裸文本占位（无 `## ` 头错误形态）不被剥除的对照钉住（C1） | 2 |
 
-合计 ~29 个用例（预计净增 20-22 个测试函数）。
+合计 30 个测试函数（plan 对抗审查实排校正；终态 234→264）。
 
 ---
 
@@ -287,7 +287,7 @@ tags: [domain/ai/evaluation]
 
 ## 9. 验收清单
 
-- [ ] 模块 A：6 项落地 + 测试全绿（pytest ~254 passed + 5 skipped）
+- [ ] 模块 A：6 项落地 + 测试全绿（pytest 264 passed + 5 skipped）
 - [ ] 模块 B：AGENTS/SCHEMA 修订（含 entity-type 三处镜像 + entity sources 排除 + B5 占位形态）+ 触 pv + 两 vault force migrate（`protocol_stale` 清零）
 - [ ] 模块 C：SOP 六处 + refs/ingest.md 三处修订（Skill 自闭环复核——无 docs 引用）
 - [ ] 模块 D：entity 存量回填 ≥3 张（Easy Dataset / MMLU / Ollama）+ query 抽查走通 + 两 vault lint 0 新 finding
