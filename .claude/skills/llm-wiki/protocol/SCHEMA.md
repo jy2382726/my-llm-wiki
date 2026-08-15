@@ -25,7 +25,7 @@
 12. [log.md 格式](#12-logmd-格式)
 13. [config.example 键清单](#13-configexample-键清单)
 14. [updated bump 规则](#14-updated-bump-规则)
-15. [论文 source vs entity（不重复原则）](#15-论文-source-vs-entity不重复原则)
+15. [entity 触发判据与不重复原则](#15-entity-触发判据与不重复原则)
 16. [约束自检矩阵](#16-约束自检矩阵)
 
 ---
@@ -53,7 +53,7 @@
 | type | 含义 | 落盘目录 | 专属字段 |
 |------|------|----------|----------|
 | `concept` | 抽象概念 / 术语 / 原理 / 方法 | `wiki/concepts/` | — |
-| `entity` | 具体实体（人 / 组织 / 产品 / 工具 / 论文 / 项目） | `wiki/entities/` | `entity-type`（枚举：`person\|org\|product\|tool\|paper\|project\|other`） |
+| `entity` | 具体实体（人 / 组织 / 产品 / 工具 / 论文 / 项目） | `wiki/entities/` | `entity-type`（枚举：`person\|org\|product\|tool\|benchmark\|paper\|project\|other`） |
 | `source` | 原始文献摘要卡（反向链到 raw） | `wiki/sources/` | `sources`（**必填**，指向 raw） |
 | `topic` | 主题枢纽页（某 tag 的物理化身，Dataview 维护） | `wiki/topics/` | `tag-of`（物化的 tag） |
 | `comparison` | 对比分析（X vs Y） | `wiki/comparisons/` | `compares`（被对比的 slug 列表） |
@@ -261,7 +261,7 @@ title: Andrej Karpathy
 summary: Andrej Karpathy：深度学习工程师，编译时 RAG 概念的提出者
 aliases: [Andrej Karpathy, 卡帕西]
 tags: [domain/ai, domain/people]
-entity-type: person                      # 枚举：person|org|product|tool|paper|project|other
+entity-type: person                      # 枚举：person|org|product|tool|benchmark|paper|project|other
 status: stable
 confidence: high
 created: 2026-07-12
@@ -277,7 +277,7 @@ hash: <sha256-of-primary-raw>
 - [[compile-time-rag]]
 ```
 
-`entity-type` 枚举（锁定）：`person` `org` `product` `tool` `paper` `project` `other`。
+`entity-type` 枚举（锁定）：`person` `org` `product` `tool` `benchmark` `paper` `project` `other`。
 
 ### 6.3 source（专属字段 `sources`，**必填**）
 
@@ -334,8 +334,7 @@ hash: ""                                 # topic 为派生卡，origin=manual、
 
 ## 成员卡（静态列表 · Agent 可读，编译期双写 · 全量）
 
-- [[<member-slug>]] — <一句话定位，派生自成员卡 summary>
-- ……（全量成员，每条 `[[slug]] — <定位>`）
+（成员列表由 commit F4 机械重生填充）
 
 ## 成员卡（Dataview 表 · 人类扫全貌，实时刷新）
 
@@ -357,6 +356,8 @@ SORT file.name ASC
 > topic 枢纽页**三区结构**（v1.4）：① 静态成员列表（Agent 可读链接，编译期双写，**全量**）② Dataview 动态表（人类扫全貌，`TABLE title, status, confidence`，`WHERE` 排除自身）③ 核心导读嵌入（`![[slug]]` 整篇嵌入，人类精读；agent 编制时按主题重要性**自选若干、非全量**）。结构完整性由 lint `topic_structure` 规则保障（T10）。
 
 > **前两区机械重生（F4 · compile.py）**：zone ①静态成员列表 + ②Dataview 表由 `compile.py` 机械重生——① `--commit` 后自动重生全库 topic 卡的前两区（成员按 `tag-of` 反查全库含子 tag，定位句派生成员卡 `summary`）；② `lint.py --refresh-topics` 手动触发（compile 间手改 tag 时刷前两区）。两入口复用同一重生函数（DRY）。zone ③核心导读嵌入由 agent 手编，机械重生**不触碰**；重生只改前两区，③原样保留。重生不 bump `updated`（机械重组非语义编辑，§14）。
+
+> 新建 topic 时 zone ① 只写标题行 + 占位行（F4 立即重生）；zone ② Dataview 块照模板完整写出（F4 锚点）。
 
 ### 6.5 comparison（专属字段 `compares`）
 
@@ -567,7 +568,7 @@ committed 文件：`vault/.compile-manifest.json`（vault 根）。以 **card sl
 - **卡侧** = 卡文件字节（`content_hash`）。
 - **frontmatter `hash` 字段**：人类可读镜像，**compile/lint 不校验**（非必填）；raw 真相见 manifest `raw_hashes`（§8.1）。既写则按以下惯例。
 - **多源卡**：`raw_hashes` 记各源（真相源）；frontmatter `hash` 字段记**主源** hash。
-- **衍生卡分两类**（**跨任意 type**——concept / query / howto / topic 等均可能）：① **派生自 raw 的卡**（内容派生自某 raw）——`sources` 必记该 raw、`origin=<raw_path>`、`raw_hashes` 记源（随源 raw 变更重编）；② **纯派生卡**（无 raw 锚定，如 `topic` 枢纽、统领 `concept`）——`origin=manual`、`raw_hashes={}`，frontmatter `hash` 填 `""`（§6.4 topic 模板同此）。漏记 sources（raw 存在但无卡锚定）会被 lint `raw_unanchored`（§8.5）提示。
+- **衍生卡分两类**（**跨任意 type**——concept / query / howto / topic 等均可能）（**例外：entity 卡永不记 sources**，一律纯派生聚合，见 §15）：① **派生自 raw 的卡**（内容派生自某 raw）——`sources` 必记该 raw、`origin=<raw_path>`、`raw_hashes` 记源（随源 raw 变更重编）；② **纯派生卡**（无 raw 锚定，如 `topic` 枢纽、统领 `concept`）——`origin=manual`、`raw_hashes={}`，frontmatter `hash` 填 `""`（§6.4 topic 模板同此）。漏记 sources（raw 存在但无卡锚定）会被 lint `raw_unanchored`（§8.5）提示。
 
 ### 8.3 跳过判定（增量编译）
 
@@ -736,7 +737,7 @@ conflicts:
 
 ---
 
-## 15. 论文 source vs entity（不重复原则）
+## 15. entity 触发判据与不重复原则
 
 **（锁定）**：一篇论文按其主要角色分两张卡，**摘要唯一放 `source` 卡**。
 
@@ -744,6 +745,28 @@ conflicts:
 |------|------|------|
 | 主要作为**输入来源** | `source` | 完整摘要 + `sources: [raw/...]` |
 | 被多卡引用为**实体** | `entity`（`entity-type: paper`） | **不放摘要**；只放一行 `primary-source: [[<source-slug>]]` 反链 + 元数据（作者 / 年份 / venue） |
+
+**entity 触发判据总表**（tool/product/benchmark/person/org/project/other 与 paper 统一）：
+
+| entity-type | 触发判据 | 卡内容面 |
+|------|------|------|
+| `paper` | 反链 ≥3（上表两卡制） | 只放 `primary-source` 反链 + 元数据，不放摘要 |
+| `tool` / `product` / `benchmark` | 被 ≥3 张卡**提及**（正文或反链；agent 语义判断——别名变体/中英文/顺带提及机器判别误报面大，不设 lint rule） | 简面：是什么 / 关键属性（benchmark：测什么、提出方、形式）/ `## 相关` 反链；**不放文献摘要**（摘要在 source 卡） |
+| `person` / `org` / `project` / `other` | 按需（被多次引用时） | 同上简面 |
+
+**三层分工**：entity（实体聚合）/ source（文献摘要·按篇平铺，判据见 AGENTS §1②a）/ concept（概念定义）各司其职。**entity 卡永不记 frontmatter `sources`，一律纯派生聚合**（`origin=manual`、`raw_hashes={}`；实体的一手文献走 source 卡，entity 聚合之——engine 派生对 entity 强制 manual）。
+
+**benchmark 型示例片段**：
+
+```yaml
+type: entity
+entity-type: benchmark
+title: MMLU
+summary: MMLU：大规模多任务语言理解基准，57 学科 4 选 1
+aliases: [Massive Multitask Language Understanding]
+tags: [domain/ai/evaluation]
+# 无 sources：纯派生聚合卡（origin=manual、raw_hashes={}，与 topic 同类聚合层）
+```
 
 **两卡可并存**。**链接方向**：entity → source（**单向**，Obsidian 反链自动补另一向）。
 
