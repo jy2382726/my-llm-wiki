@@ -160,6 +160,8 @@
 
 - **2026-08-15 BL-49 收口（✅）+ vault-test 优化后首轮编译效果轮**：BL-49 两部分当日清（原定攒下次协议触点，用户裁定清理当日债）——**49a** AGENTS §1②d 措辞对齐 CLI stdout（产品 `59a8d4c`；触 pv `e234f9ea→cceff71b`，两 vault force migrate 回填：vault `fd90474` 67 条 / vault-test `b06fc09` 27 条，protocol_stale 双清零）+ **49b** DeepSeek 卡 summary 精化（vault `9512ed4`，MoE 归属公司级 + R1 措辞收敛；commit 联动 F4 重生 domain-ai-llm / domain-ai-deployment 两 topic zone①，lint 0）。**优化后首轮编译（vault-test `850859c`，效果观察轮）**：plan 前置（batch_limit 输出生效）→ 6 张 agent-skill 系卡重签（raw 漂移琐碎 `#2`→`问题2`，语义判断无实质变更，重编=确认+刷新 raw_hashes）+ aorijing 标 `standalone: "true"`（isolated_source 豁免）+ 计划外第 8 卡 lewis-rag-2020（plan av 双比对检出 adapter_version 陈旧——lint 22 rule 盲区）；终态 **lint 7→0 finding** / plan to_compile 0 / journal·staging 清空。**效果要点**：8 卡全程新命令链（find-related 出候选清单幂等确认 / journal-append / §14 bump·不 bump 两侧机械验证）——零手算 hash、零手写 jsonl、零记忆选卡；append-related 未真实触发（关联已齐，留新卡入库补测）。编译轮新发现登记 **BL-50**（`adapter_stale` rule 评估）。pytest **266 passed + 5 skipped 不变**、lint rule **22 不变**。
 
+- **2026-08-15 CLAUDE.md「当前状态」去流水账（文档治理，用户发起）**：CLAUDE.md 状态段累积约 20 段批次流水账（占全文约四分之一），与登记册 §2/§4 + plans + git log 三重重复；重写为「阶段定位 + 事实清单」（11 行，Phase I–V 完成 + engine 命令集 + pytest 266 基线 + 动手前先读 + 登记册指针），全文 168→131 行，删除前经 21 段锚点核对表确认无独有信息。防复发双落：「开发约定」加状态段纪律（收口只写登记册、禁追加批次段）+ memory `claude-md-status-no-batch-log`。spec [`2026-08-15-claude-md-status-slim-design.md`](../superpowers/specs/2026-08-15-claude-md-status-slim-design.md) + [plan](../superpowers/plans/2026-08-15-claude-md-status-slim.md)。**本条即新纪律首例**——本批次收口记录只进本日志，不进 CLAUDE.md。
+
 ---
 
 *本文件是 Phase IV 及后续的待办真相源；与 [设计 spec](../superpowers/specs/2026-07-12-llm-wiki-design.md) / [开发流程手册](../prompts/2026-07-13-phase-iii-development-flow.md) / [LEARNINGS](../LEARNINGS.md) 配套。每条改动可追溯到 `来源`。*
