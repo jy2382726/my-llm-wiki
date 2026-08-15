@@ -3,12 +3,34 @@
 > **来源**：Phase I（T0–T4 · 手工可用）+ Phase II（T5–T7 · 自动化）开发测试过程复盘。
 > **用途**：日后开发的踩坑预警。每条 = 一个可复用教训。
 > **证据基准**：两仓 git log（产品 repo / vault 独立 repo）+ 实施计划修订记录 + Phase II 验收记录。commit hash 标仓库名以避两仓混淆（`产品:` / `vault:`）。
-> **结构**：按开发阶段划分、**倒序**——最新阶段在上（当前：Phase VIII · 测试入库复盘）；较早阶段（Phase VII / VI / V / IV / 〇 Phase III / 二 Phase II / 一 Phase I）在下。每条六字段：阶段/功能 · 现象 · 根因 · 对策 · 证据 · 普适教训。
+> **结构**：按开发阶段划分、**倒序**——最新阶段在上（当前：Phase IX · BL-39…46 优化修复批次）；较早阶段（Phase VIII / VII / VI / V / IV / 〇 Phase III / 二 Phase II / 一 Phase I）在下。每条六字段：阶段/功能 · 现象 · 根因 · 对策 · 证据 · 普适教训。
 > **维护**：新增踩坑按 L<n> 追加到对应阶段段。spec/plan 文档对齐缺口已于 v1.4 收口（见各条「对策」里「spec 已显式化」标注），本文不再单列对齐清单。
 
 ---
 
-## Phase VIII · 测试入库复盘（Agent Skill 课件实测 · 2026-08-01）【最新】
+## Phase IX · BL-39…46 优化修复批次（编排层 engine 化 + entity 判据 · 2026-08-15）【最新】
+
+### L27. plan 内经验性预期数字（提及计数）与实测不符——经验数字进 plan 须标「待实测」，执行以实测为准、超阈不扩 scope 登记后续
+
+- **阶段 / 功能**：Phase IX · BL-39…46 批次 · T12 主 vault entity 存量回填（BL-41 SCHEMA §15 判据首应用）。
+- **现象**：plan 按 §15「≥3 提及建 entity」判据扫主 vault 存量，预期清单 3 实体（easy-dataset / mmlu / ollama）+ 备注「DeepSeek 提及不足 3 不建」；T12 实测 DeepSeek **17 卡语义真提及**（5 concept + 9 source + 3 topic）——远超阈却不在 plan 预期内，按判据本应建卡。当时 scope 锁 3 卡未扩（批次纪律，正确决策），登记 BL-47 后续补建。
+- **根因**：plan 写作时「DeepSeek 提及不足 3」是**经验性预期**（无 grep 实测支撑），却写成了判据结论——提及计数是机械可测的事实，plan 用了记忆/印象估计。LLM 写 plan 时对库内容的量化断言天然不可靠，未经实测的数字与实测数字在同一文本里无区分标记。
+- **对策**：① 经验性数字进 plan 必须标注「待实测」，不可写成判据结论（或 plan 阶段直接跑 grep 实测再写）；② 执行期实测与预期不符 → **执行以实测为准**；③ 超阈项不扩 scope（批次纪律），登记 backlog（BL-47）走后续批次——「≥3 规则不选择性适用」的判据一致性靠后续批次补，不靠单批顺手扩 scope。
+- **证据**：BL-41 T12 实测（2026-08-15，主 vault 17 卡 DeepSeek 语义提及 vs plan 预期「<3」）；BL-47 登记；vault entity 回填 commit `e74996d`（scope 锁 3 卡）。
+- **普适教训**：**plan 里的量化断言（计数 / 阈值命中 / 规模）分两类——实测值可直接写、经验预期必须标「待实测」**；LLM 对语料的量化记忆不可靠，判据结论只能建立在执行期实测上。实测与预期不符时「实测为准 + 不扩 scope + 登记」三件套，既保批次纪律又保判据一致性。延续 L13/L14「plan 不是绝对真理」——从「判据 / 枚举 / 文档引用可能错」扩到「经验性数字必然待验」。
+
+### L28. 机械命令的「设计内分支」在生产编排里可能是主路径——append-related skipped_staging 处置路径须随命令文档化
+
+- **阶段 / 功能**：Phase IX · BL-39…46 批次 · T12 主 vault entity 存量回填（`--append-related` 生产首跑）。
+- **现象**：多实体批量回填时，一张提及卡同时进多个 entity 的候选清单 → 该卡 append 第二个实体的反链时 `--append-related` 报 `skipped_staging` 跳过不写行（staging 已被本批前序 append 占用，防覆盖 by design）。生产实测处置路径 = **Edit staging 卡手工并入本批反链 + `--journal-append updated` 刷 hash + commit last-wins**——该路径 AGENTS/refs 均无文档，agent 须现场重新摸索。
+- **根因**：`--append-related` 文档化时只覆盖单实体 happy path（命令 → staging → journal → commit）；「staging 占用」在单实体场景是边角，在**多实体共享提及卡**场景是必经路径（触发概率随批内实体数上升）——分支的主副地位随编排场景翻转，文档没跟上。L25 同族（agent 编排路径缺文档），但本条的缺口在命令侧：engine 命令的 by-design 分支出口没有配套编排文档。
+- **对策**：登记 BL-48（文档层小修）：AGENTS §1②d 或 refs/ingest.md 补「staging 占用 → 手工并入」处置段（Edit staging + `--journal-append updated` + commit last-wins 三步）。不触 engine——skipped_staging 防覆盖语义正确。
+- **证据**：T12 主 vault entity 回填实测（2026-08-15，11 追加卡中共享提及卡触发 skipped_staging 分支）；BL-48 登记。
+- **普适教训**：**新机械命令文档化时须问「哪个设计内分支在生产编排里会成为主路径」**——分支的主副不是命令本身的属性，是编排场景的属性（单实体 vs 多实体、单批 vs 并发批）。happy path 文档 + 边角分支沉默 = agent 下次遇到必经路径时无文档可循、现场重新摸索。命令文档须覆盖其所有「编排中可达」的出口，不只 happy path。延续 L25（跨层参数契约文档化）——从「参数语义」扩到「分支出口的编排语义」。
+
+---
+
+## Phase VIII · 测试入库复盘（Agent Skill 课件实测 · 2026-08-01）
 
 ### L25. 暂存 stem 与 raw_id 是两套标识符——agent 编排勿把 helper `<stem>` 传成 slug
 
