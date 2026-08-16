@@ -8,17 +8,11 @@
 
 **GitHub**：<https://github.com/jy2382726/my-llm-wiki>（产品 repo：engine 脚本 + 编译协议 + AI 代理 Skill，全部开源。个人知识库 vault 是私有独立仓库、不随 repo 分发——你的知识只属于你。）
 
-**这是什么**：my-llm-wiki 是一套「编译时 RAG」个人知识库方案。让 AI 代理（Claude Code / Codex / openclaw）当「编译器」，把 PDF、网页、Office 文档、飞书导出等原始资料**一次性编译**成结构化、双向链接的 Markdown 知识卡片；此后查询只读卡片网络——零检索、零延迟、结果确定。像翻一本已经替你编好的百科全书，而不是每次提问都让 AI 现场把原文重新检索一遍。
+**这是什么项目**：my-llm-wiki 是一套「编译时 RAG」个人知识库方案。让 AI 代理（Claude Code / Codex / openclaw）当「编译器」，把 PDF、网页、Office 文档、飞书导出等原始资料**一次性编译**成结构化、双向链接的 Markdown 知识卡片；此后查询只读卡片网络——零检索、零延迟、结果确定。像翻一本已经替你编好的百科全书，而不是每次提问都让 AI 现场把原文重新检索一遍。
 
-**几个数字**：8 种卡片类型 × 6 种来源类型；23 条结构层 lint 护栏；281 项引擎测试全绿；作者生产库现状——49 篇源文档编译成 92 张互链知识卡、10 个主题枢纽。
+**本项目的编译时RAG的基本参数**：8 种卡片类型 × 6 种来源类型；23 条结构层 lint 护栏；281 项引擎测试全绿。
 
 **适合谁**：① 用 AI 代理工作、资料越攒越多的人；② 受够了「明明存过却找不到」的个人知识库用户；③ 对「把检索前置到编译期」这一反主流范式好奇的工程师。不需要向量库、不需要数据库——一个文件夹 + git + Obsidian 就是全部基础设施。
-
-> 📷 **截图占位｜图 1：Obsidian 知识图谱全景**（建议兼作公众号头图）
-> - 拍什么：主 vault 在 Obsidian 图谱视图下的双链网络——92 张卡彼此连接的知识星系
-> - 取景建议：graph filter `-path:raw/` 已隐去 raw 节点；按 card type 分组着色（concepts / entities / topics 各一色），让「概念-实体-枢纽」的聚簇结构一眼可辨
->
-> ![图1：Obsidian 知识图谱全景](images/fig1-obsidian-graph.png)
 
 ## 目录
 
@@ -32,7 +26,6 @@
 8. **人类使用手册** — 5 动词、四条工作流、协议升级、常见排错
 9. **仓库结构与上手速查** — 目录树、关键文件指针、三步上手
 
-> 本文档描述 **Phase V（Skill/vault 解耦）之后的当前真相**。根 `README.md` 是 Phase V 之前的设置文档、部分内容已过时；当二者冲突时以本文档为准，当本文档与 `protocol/AGENTS.md` / `protocol/SCHEMA.md` 冲突时，以那两份协议文件为最终裁决。
 
 ---
 
@@ -631,12 +624,6 @@ sources: [raw/web/karpathy-ctrag.md]   # 层① 机器契约（agent 填）
 
 三层各管一段，失效各有兜底：机器契约层失配，lint 三条 raw rule 兜住（raw 删除报 `raw_lost`、raw 内容漂移报 `raw_hashes_stale`、raw 失锚即无卡引用报 `raw_unanchored`）；正文链接没注入，人还能从 frontmatter `sources` 看路径；图谱没配 filter，导航链接仍然可用。
 
-> 📷 **截图占位｜图 2：一张 source 卡的真容（Obsidian 阅读视图）**
-> - 拍什么：`wiki/sources/` 下任一 source 卡的完整阅读态——frontmatter（tags / aliases / sources 机器契约）+ 结构化摘要正文 + `## 原文` 可点回链 + `## 相关` 双链列表
-> - 取景建议：选内容丰富的卡（如 Verbalized Sampling 论文解读卡）；用阅读视图展示渲染效果，鼠标悬停 `## 原文` 的 📄 链接弹出 raw 预览浮窗时截下，追溯感最直观
->
-> ![图2：source 卡阅读视图](images/fig2-source-card.png)
-
 ### 4.3 B2 布局：原图保真留在 raw，wiki 卡纯文本
 
 原始文档常带配图（截图、流程图、数据表截图）。这些图该怎么处理？my-llm-wiki 给了一个看似反直觉、实则精准的取舍——**图留在 raw，不进 wiki 卡**。
@@ -720,12 +707,6 @@ topic 卡不是人手维护的清单（那样会随成员增减立刻过时）�
 - **核心导读是 agent 语义选卡，机械重生不碰**。agent 按「concept 定义卡必选 + 奠基 source + 相关 comparison/decision」的启发式自选 2–4 张整篇嵌入。zone ③ 是唯一需要 agent 判断的区，compile 重生时**原样保留**，只刷前两区。这把「机械可做的」和「必须语义判断的」划清边界。
 
 topic 是纯派生卡——`origin=manual`、`raw_hashes={}`、无 raw 锚定（它是 tag 的物化，不依赖某篇文献）。它在追溯网络里扮演**枢纽**：从任何成员卡沿 tag 反查都能定位到 topic，从 topic 又能扫到全主题成员。它是知识网络的「主题索引页」，但索引内容由机器维护、永远新鲜。
-
-> 📷 **截图占位｜图 3：topic 枢纽页的三区结构**
-> - 拍什么：`wiki/topics/` 下任一主题枢纽卡（如 domain-ai-prompting）——zone① 静态成员列表（`[[slug]] — 定位句`）、zone② Dataview 实时表（title / status / confidence 列）、zone③ `![[...]]` 核心导读嵌入
-> - 取景建议：Obsidian 阅读视图 + Dataview 插件已装（zone② 渲染为真表格而非代码块）；三区完整入镜，zone① 定位句与 zone② 表头清晰可读
->
-> ![图3：topic 三区结构](images/fig3-topic-zones.png)
 
 ### 4.7 Obsidian 图谱：让追溯网络肉眼可视
 
@@ -1315,12 +1296,6 @@ compile.py --commit  ──►  重生全库 topic 卡的前两区
 
 **一个易被忽视的边界**：lint 是被动工具——须有人跑才报。其中 `raw_lost` / `raw_hashes_stale` 只遍历 manifest **已登记**条目、对未注册的新 raw 静默（无对比对象）；但 `raw_unanchored` 扫描 `raw/` **全目录**、会把未编译的新 raw 当 orphan 报出（提示编译）。不过 raw **内容漂移**（同一文件被改）的全面检测仍只靠 `--plan` 主动算 sha256——「编译前必先 `--plan`」铁律不变，「lint 0 finding」也**不代表** raw 无改动。
 
-> 📷 **截图占位｜图 6：lint 体检全绿（终端输出）**
-> - 拍什么：`lint.py <vault>` 输出——`== lint 结果（共 0 条）==` / `汇总: 无 finding`
-> - 取景建议：全绿是日常态、最有说服力；如想同时展示检测能力，可加拍一张对照图——人为改坏一张卡后 lint 报 `manifest_hash_stale`（可选第二张）
->
-> ![图6：lint 0 finding 输出](images/fig6-lint-output.png)
-
 ### 7.4 两层分工：机器查结构，agent 查语义
 
 把 23 条 rule 翻一遍会发现它们有个共同特征：**全是字符串/集合运算**——slug 在不在 manifest 里、hash 等不等、链接命中没命中、tag 大小写是否一致。这些事 Python 干得又快又确定。但有一类问题 Python 永远答不了：
@@ -1361,12 +1336,6 @@ AGENTS §6 把这些显式划归「**agent 周期性跑的语义 lint**」，并
 - **人工批注守护区**。INDEX 是机械产物，但用户可能想往里加人工批注（如「本月重点阅读」）。`compile.py` 重生成前会抽取 `<!-- human-notes:start -->` … `<!-- human-notes:end -->` 标记对内容，重生成后再注回。标记对必须成对出现，不成对视为格式错误。这让「机械重组」与「人工批注」共存——机器不擦掉人写的东西，人也不破坏机器的重组。
 
 INDEX 与 topic 枢纽页的静态成员列表是同一思想的两处应用：**凡是机器能机械重生的，绝不付 LLM token**。
-
-> 📷 **截图占位｜图 7：INDEX.md——全库一张目录**
-> - 拍什么：`wiki/INDEX.md` 在编辑器 / Obsidian 中的形态——按 8 个 type 分组、每卡一行内联 summary
-> - 取景建议：VS Code 打开带语法高亮，或 Obsidian 阅读视图；体现「agent 一次读完全库目录」的密度感
->
-> ![图7：INDEX 全库目录](images/fig7-index.png)
 
 ### 7.7 去 Claude 化三原则：协议为何能跨 agent
 
@@ -1554,12 +1523,6 @@ python .claude/skills/llm-wiki/engine/compile.py --plan <vault>
 
 算每份 raw 的 sha256 + adapter_version，输出待编译清单。未变的跳过（避免重复烧 token），alias 冲突前置检测，batch/journal/staging 残留也在此暴露。**「编译前必先 plan」是铁律**——跳过 plan 直接编卡会失去变更检测与冲突前置，是新手最易犯的流程错误。
 
-> 📷 **截图占位｜图 4：compile --plan 待编译清单（终端输出）**
-> - 拍什么：`compile.py --plan <vault>` 的终端输出——to_compile 待编译清单、skipped（已编译增量跳过）、`batch_limit` 生效值、`journal_residue` / `staging_residue` 残留检查
-> - 取景建议：VS Code / Windows Terminal，中文输出正常（引擎已内置 UTF-8 处理）；用新批入库前的真实运行——to_compile 非空、skipped 列表长，增量编译的对比感最强
->
-> ![图4：plan 待编译清单输出](images/fig4-plan-output.png)
-
 **第③段——agent 编卡。** 按 `protocol/AGENTS.md` 四段②执行：主卡落 staging 后**必跑** `compile.py --find-related <slug> <vault>`（**第 0 步**）出既有卡候选清单，四个动作从清单出发——a 主卡 / b 分层建模（三信号合取判据，全满足才提炼 concept）/ c 网络融入（与既有卡语义整合）/ d 关联卡反链（**优先走 `--append-related`**：engine 机械命令一条龙——乐观锁 + staging + journal + hash，遇既有 staging 自动并入）。每张写/改的卡落到 `<vault>/.staging/<slug>.md` 后，调 `compile.py --journal-append <sid> <card> <action> [--raw] [--tokens] [--model] <vault>` 记 journal——agent 只声明 card/action/raw/tokens/model，**hash 由 engine 按归一口径计算**，不手写 jsonl、不手算 sha256。confidence 按 AGENTS §4。
 
 **第④段——commit（原子提交）。**
@@ -1569,12 +1532,6 @@ python .claude/skills/llm-wiki/engine/compile.py --commit <sid> <vault>
 ```
 
 提交前先校验：重算磁盘 content_hash == journal 记录且文件确实存在；通过后 `os.replace` 原子落盘到 `wiki/`、原子更新 manifest、重组 INDEX、追加 log、清空 journal。提交卡写当前 protocol_version——这决定了它何时会进入 protocol_stale 清单。
-
-> 📷 **截图占位｜图 5：compile --commit 原子提交（终端输出）**
-> - 拍什么：`compile.py --commit <sid> <vault>` 输出——committed 卡清单（新卡与既有卡反链更新混列）、`skipped (0)` / `suspect (0)` 双零
-> - 取景建议：与图 4 同一期终端会话连拍，体现「plan → 编卡 → commit」完整闭环；多卡批量（十几行 committed 清单）信息量最足
->
-> ![图5：commit 提交结果输出](images/fig5-commit-output.png)
 
 ### 8.6 工作流 C：源文档变更与删除
 
