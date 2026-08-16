@@ -1133,21 +1133,38 @@ def _has_link(text: str, slug: str) -> bool:
 def append_related(vault_root, sid, link_slug, to_slugs) -> dict:
     """--append-related 核心（BL-39）：把 [[link_slug]] 追加到 N 张 wiki 既有卡 ## 相关。
     逐卡（跳过不阻塞其余）：
-    - staging 已有该卡 → skipped_staging（agent 手工并入，无 journal 行）；
+    - staging 已有该卡 → **merged_staging（BL-51：engine 自动并入）**——直接改既有
+      staging 追加行 + journal updated（与 agent 手工处置等价：本批半成品基底已过
+      乐观锁；commit last-wins + 提交校验双重兜底；多实体批量反链零手工链）；
     - wiki 卡缺失 → missing；manifest 无条目 → skipped_conflict + 提示先 --sync（**plan 层
       防御增强，spec A2 未列**——防 journal 写了但卡无 manifest 条目的账实不符）；
     - 乐观锁冲突（磁盘 ≠ manifest）→ skipped_conflict + journal skipped:conflict 行
       （baseline=磁盘现值、new=null，对齐 AGENTS §3）；
-    - 正文已含 [[link_slug]] → skipped_idempotent（无 journal 行）；
+    - 正文已含 [[link_slug]] → skipped_idempotent（无 journal 行；staging 文本同查）；
     - 否则 staging 写追加版 + journal updated 行（tokens=0/model=engine/raw=""）。
     不 bump updated（§14：_has_substantive_change 排除 ## 相关，commit 侧天然不 bump）。"""
     root = Path(vault_root)
     manifest = load_manifest(root)
-    result = {"appended": [], "skipped_staging": [], "skipped_conflict": [],
+    result = {"appended": [], "merged_staging": [], "skipped_conflict": [],
               "skipped_idempotent": [], "missing": []}
     for slug in to_slugs:
-        if (root / ".staging" / f"{slug}.md").exists():
-            result["skipped_staging"].append(slug); continue
+        staging_p = root / ".staging" / f"{slug}.md"
+        if staging_p.exists():
+            # BL-51：staging 占用 → engine 自动并入（staging 是安全半成品：写入时已过
+            # 乐观锁；幂等同查 staging 文本；journal updated 刷最终 hash）。
+            st_text = staging_p.read_bytes().decode("utf-8")
+            if _has_link(st_text, link_slug):
+                result["skipped_idempotent"].append(slug); continue
+            new_text = _append_related_line(st_text, link_slug)
+            staging_p.write_bytes(new_text.encode("utf-8"))
+            _append_journal_line(sid, root, {
+                "card": slug, "action": "updated",
+                "baseline_content_hash": manifest[slug].get("content_hash") if slug in manifest else None,
+                "new_content_hash": compute_file_hash(staging_p),
+                "raw": "", "tokens": 0, "model": "engine"})
+            result["merged_staging"].append(slug)
+            print(f"  并入 {slug}: 已有 staging，追加 [[{link_slug}]]")
+            continue
         card_path = None
         for tdir in _TYPE_DIRS:
             cand = root / "wiki" / tdir / f"{slug}.md"
@@ -2030,7 +2047,7 @@ def main(argv) -> int:
         res = append_related(ar_vault, sid, link_slug, to_slugs)
         print(f"append-related [[{link_slug}]]: 追加 {len(res['appended'])} / "
               f"幂等跳过 {len(res['skipped_idempotent'])} / 冲突 {len(res['skipped_conflict'])} / "
-              f"staging 占用 {len(res['skipped_staging'])} / 缺卡 {len(res['missing'])}")
+              f"staging 并入 {len(res['merged_staging'])} / 缺卡 {len(res['missing'])}")
         return 0
 
     if "--find-related" in flags:

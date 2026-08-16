@@ -2492,17 +2492,45 @@ def test_append_related_conflict_writes_skipped_journal(tmp_path):
     assert rows[0]["action"] == "skipped:conflict" and rows[0]["new_content_hash"] is None
     assert rows[0]["baseline_content_hash"] == compute_file_hash(root / "wiki" / "concepts" / "t1.md")
 
-def test_append_related_staging_exists_skips_silently(tmp_path):
-    """目标卡本批已有 staging 手编版 → 跳过不写 journal（提示 agent 手工并入）。"""
+def test_append_related_staging_exists_merges(tmp_path):
+    """BL-51：目标卡已有 staging（本批半成品或历史残留）→ engine 自动并入——
+    直接改 staging 追加行 + journal updated（与 agent 手工处置等价），不再 skip。"""
+    import json as _j
+    from compile import append_related
+    root = _setup_minimal_vault(tmp_path)
+    _write_card(root, "concepts", "t1", "id: t1\ntype: concept", "# t1\n\n## 相关\n- [[x]]\n")
+    h = compute_file_hash(root / "wiki" / "concepts" / "t1.md")
+    _write_manifest(root, {"t1": {"content_hash": h}})
+    # 第一次 append A → 走正常分支建 staging（追加 [[new-a]]）
+    res1 = append_related(str(root), "s1", "new-a", ["t1"])
+    assert res1["appended"] == ["t1"]
+    # 第二次 append B → 同卡 staging 已存在 → 自动并入
+    res2 = append_related(str(root), "s1", "new-b", ["t1"])
+    assert res2.get("merged_staging") == ["t1"]
+    staging = (root / ".staging" / "t1.md").read_text(encoding="utf-8")
+    assert "[[new-a]]" in staging and "[[new-b]]" in staging
+    rows = [_j.loads(l) for l in (root / ".session" / "s1.jsonl").read_text(encoding="utf-8").splitlines()]
+    upd = [r for r in rows if r["card"] == "t1"]
+    assert len(upd) == 2 and all(r["action"] == "updated" for r in upd)
+    assert upd[-1]["new_content_hash"] == compute_file_hash(root / ".staging" / "t1.md")
+    assert upd[-1]["baseline_content_hash"] == h
+
+
+def test_append_related_staging_merge_idempotent(tmp_path):
+    """BL-51 边界：staging 已含该 link → 幂等跳过（归 skipped_idempotent，无新 journal 行）。"""
+    import json as _j
     from compile import append_related
     root = _setup_minimal_vault(tmp_path)
     _write_card(root, "concepts", "t1", "id: t1\ntype: concept", "# t1\n")
     h = compute_file_hash(root / "wiki" / "concepts" / "t1.md")
     _write_manifest(root, {"t1": {"content_hash": h}})
-    _write_staging_card(root, "t1")
-    res = append_related(str(root), "s1", "newcard", ["t1"])
-    assert res["skipped_staging"] == ["t1"]
-    assert not (root / ".session" / "s1.jsonl").exists()
+    append_related(str(root), "s1", "new-a", ["t1"])          # 建 staging（含 [[new-a]]）
+    res = append_related(str(root), "s1", "new-a", ["t1"])    # 同 link 再来 → 幂等
+    assert "t1" in res["skipped_idempotent"]
+    staging = (root / ".staging" / "t1.md").read_text(encoding="utf-8")
+    assert staging.count("[[new-a]]") == 1
+    rows = [_j.loads(l) for l in (root / ".session" / "s1.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len([r for r in rows if r["card"] == "t1"]) == 1   # 只有第一次的 journal 行
 
 def test_append_related_missing_card_reported(tmp_path):
     from compile import append_related
