@@ -12,7 +12,7 @@
 4. **设计亮点② 双向追溯：知识卡 ↔ 源文档** — 三层引用、B2 布局、双链与图谱
 5. **设计亮点③ 版本控制与文档同步** — manifest 三哈希、乐观锁、协议升级、raw 同步
 6. **设计亮点④ raw 增删改查与库管理** — ingest / archive / rename / recover / sync
-7. **设计亮点⑤ 质量护栏与自动化** — 编译期双写、lint 22 rule、跨 agent 可移植
+7. **设计亮点⑤ 质量护栏与自动化** — 编译期双写、lint 23 rule、跨 agent 可移植
 8. **人类使用手册** — 5 动词、四条工作流、协议升级、常见排错
 9. **仓库结构与上手速查** — 目录树、关键文件指针、三步上手
 
@@ -109,7 +109,7 @@ LLM 不被用作查询期的「带知识的大脑」，而被用作编译期的�
 
 | 代价 | 具体含义 | 本项目的应对 |
 |------|----------|--------------|
-| 编译成本前置 | 编译要调 LLM，每篇 raw 都要付一次加工成本 | sha256 增量编译（未变则跳过）+ 单次 `--commit` ≤10 篇的批量上限 |
+| 编译成本前置 | 编译要调 LLM，每篇 raw 都要付一次加工成本 | sha256 增量编译（未变则跳过）+ 单次 `--commit` ≤10 篇的批量上限（engine 默认 10，vault config 可覆盖） |
 | 内容更新需重编 | raw 一改，相关卡片要重新编译才反映新内容 | hash 契约（`content_hash` / `raw_hashes` / `protocol_version`）自动检测漂移；`--plan` 是 raw 同步检测的唯一自动入口，每次编译前算 raw sha256 vs manifest |
 | 协议演进需回填 | 卡片契约（SCHEMA）或编译协议（AGENTS）升级后，旧卡按旧协议编译、需重编 | `protocol_version` 字段记录每卡编译时的协议指纹，升级后旧卡被标记为 `protocol_stale`，进入待重编清单 |
 
@@ -188,9 +188,9 @@ git clone <vault-private-remote> vault   # 落在被忽略的 /vault/
 产品 repo .claude/skills/llm-wiki/        ── 单一 Skill，承载全部 KB 管理能力
 ├── SKILL.md                              # 5 动词分发表 + cwd 契约 + 指针
 ├── engine/                               # 胶水脚本（不调 LLM）
-│   ├── compile.py                        # plan/commit/sync + archive/restore/rename/recover
-│   ├── lint.py                           # 22 条结构层 rule 的机械复验
-│   └── ingest_front.py                   # 归一化前端（异构格式 → raw/<type>/<id>.md）
+│   ├── compile.py                        # plan/commit/sync + archive/restore/rename/recover + 编排命令（journal-append/append-related/find-related）
+│   ├── lint.py                           # 23 条结构层 rule 的机械复验
+│   └── ingest_front.py                   # 归一化前端（异构格式 → raw/<type>/<id>.md；--normalize-md 批量 md 归一）
 ├── protocol/                             # 协议层（跨 agent 通用）
 │   ├── AGENTS.md                         # 编译器执行协议（真相源 #1）
 │   ├── SCHEMA.md                         # 卡片契约（真相源 #2，8 型完整模板内联于此）
@@ -263,9 +263,9 @@ Skill 的对外接口是 SKILL.md 里的 **5 个动词**，每个动词映射到
   ┌──────────────────────────────────────────────────────────────────┐
   │  编译器 agent（读 protocol/AGENTS.md + protocol/SCHEMA.md）        │
   │    ① 读 SCHEMA + 接 raw + --plan 出清单                            │
-  │    ② 编卡（a 主卡 / b 分层建模 / c 网络融入 / d 关联卡反链）         │
-  │       → 写 .staging/（不直接写 wiki/）                             │
-  │    ③ 每卡 append session journal（.session/<sid>.jsonl）           │
+  │    ② 编卡（第 0 步 --find-related 出候选；a 主卡 / b 分层建模 /     │
+  │       c 网络融入 / d 反链走 --append-related）→ 写 .staging/        │
+  │    ③ 每卡调 --journal-append 记 journal（hash 由 engine 算）        │
   │    ④ compile.py --commit <sid>：                                   │
   │       提交校验（重算 content_hash == journal 且文件存在）            │
       │       → os.replace 落盘 wiki/ → 原子更新 manifest              │
@@ -430,7 +430,7 @@ wiki/
 | type | 含义 | 落盘目录 | 专属字段 |
 |------|------|----------|----------|
 | `concept` | 抽象概念 / 术语 / 原理 / 方法 | `wiki/concepts/` | — |
-| `entity` | 具体实体（人 / 组织 / 产品 / 工具 / 论文 / 项目） | `wiki/entities/` | `entity-type`（枚举：`person\|org\|product\|tool\|paper\|project\|other`） |
+| `entity` | 具体实体（人 / 组织 / 产品 / 工具 / 基准 / 论文 / 项目） | `wiki/entities/` | `entity-type`（枚举：`person\|org\|product\|tool\|benchmark\|paper\|project\|other`） |
 | `source` | 原始文献摘要卡（反向链到 raw） | `wiki/sources/` | `sources`（**必填**，指向 raw） |
 | `topic` | 主题枢纽页（某 tag 的物理化身，Dataview 维护） | `wiki/topics/` | `tag-of`（物化的 tag） |
 | `comparison` | 对比分析（X vs Y） | `wiki/comparisons/` | `compares`（被对比的 slug 列表） |
@@ -1016,7 +1016,7 @@ raw 落定后进入四段编译（AGENTS §1），这里只点与「增」相关
 ```
 ① ingest_front 归一化 → .ingest-in/<stem>.md → agent 按 adapter 写 raw/<type>/<id>.md
 ② compile.py --plan   → 算 raw sha256 + adapter_version，比对 manifest，出待编译清单
-③ agent 按 AGENTS §1② 编卡（四动作）→ 写 .staging/<slug>.md + append .session/<sid>.jsonl
+③ agent 按 AGENTS §1② 编卡（第 0 步 --find-related；四动作，d 反链走 --append-related）→ 写 .staging/<slug>.md + 调 --journal-append 记 journal（hash 由 engine 算）
 ④ compile.py --commit <sid> → 提交校验 → os.replace 落盘 wiki/ + 原子更新 manifest + regen INDEX + 追加 log + 清 journal
 ```
 
@@ -1164,7 +1164,7 @@ recover 最优雅的设计是**幂等**：全基于磁盘真值裁决，没有�
 
 `compile.py --sync` 把这类卡注册进 manifest——按 frontmatter `sources` 派生 `origin`/`raw_hashes`/`adapter_version`（与 commit/recover 同口径）：有 `sources` 的卡（如手写 source 卡）记 `origin=<主源 raw_path>`、`raw_hashes` 各源；无 `sources` 的纯派生卡记 `origin=manual`、`raw_hashes={}`。`--plan` 也会顺手做这件事——每次编译前 sync 新出现的 wiki 卡进 manifest（AGENTS §1①），故手写卡无需单独跑 `--sync`，下次 `--plan` 即自动登记；若只想同步不编译，可显式用 `--sync`。
 
-注意 `origin=manual` 的语义分层：纯派生卡（topic 枢纽、无 raw 锚定的统领 concept）的 `origin` 也是 `manual`——因为它们不依赖任何 raw，是 agent 的语义综合产物，不是 raw 的编译产物。engine 在 `_derive_sources_fields` 里对 `card_type=="topic"` 强制短路返回 `origin=manual`，从源头杜绝纯派生 topic 卡被误派生 raw 锚定。
+注意 `origin=manual` 的语义分层：纯派生卡（topic 枢纽、无 raw 锚定的统领 concept）的 `origin` 也是 `manual`——因为它们不依赖任何 raw，是 agent 的语义综合产物，不是 raw 的编译产物。engine 在 `_derive_sources_fields` 里对 `card_type=="topic"` 与 `card_type=="entity"` 都强制短路返回 `origin=manual`，从源头杜绝纯派生 topic 卡与 entity 聚合卡被误派生 raw 锚定（entity 是跨文献聚合层，永不记 `sources`——SCHEMA §15）。
 
 sync 之后，新登记的卡就进入 lint 的保护范围——broken_link、orphan 等 rule 会覆盖它。archive 只针对 `raw_hashes` 全源失联的卡，无 sources 的纯派生卡（`raw_hashes={}`）天然不会被 archive。
 
@@ -1203,7 +1203,7 @@ def _write_manifest(vault_root, manifest: dict) -> None:
 
 ## 第七部分　设计亮点⑤　质量护栏与自动化
 
-编译时 RAG 把检索与结构化前置到编译期，查询零检索——这意味着 wiki 层的「质量」就是查询质量的全部。运行时 RAG 出错时可以靠重排序、重检索兜；编译时 RAG 没有「下次查询」这个安全网，任何断链、漂移、孤岛都会被原样读进 agent 的上下文。因此本项目把质量保证做成了「编译期就钉死」的护栏体系：**机械可判别的事绝不交给 LLM 自由心证，语义层判断则显式划归 agent 周期性兜底**。本节拆解这套体系的五块拼图——topic 编译期双写、22 条 lint rule、两层分工、双轴元数据、INDEX 机械重组，以及贯穿其中的「去 Claude 化」可移植设计。
+编译时 RAG 把检索与结构化前置到编译期，查询零检索——这意味着 wiki 层的「质量」就是查询质量的全部。运行时 RAG 出错时可以靠重排序、重检索兜；编译时 RAG 没有「下次查询」这个安全网，任何断链、漂移、孤岛都会被原样读进 agent 的上下文。因此本项目把质量保证做成了「编译期就钉死」的护栏体系：**机械可判别的事绝不交给 LLM 自由心证，语义层判断则显式划归 agent 周期性兜底**。本节拆解这套体系的五块拼图——topic 编译期双写、23 条 lint rule、两层分工、双轴元数据、INDEX 机械重组，以及贯穿其中的「去 Claude 化」可移植设计。
 
 ### 7.1 编译期双写：topic 枢纽页为何要写两遍
 
@@ -1247,9 +1247,9 @@ compile.py --commit  ──►  重生全库 topic 卡的前两区
 
 这套链路让 agent 编 topic 时**只管写 zone ③ 的导读选卡**，成员列表永不手编。结构完整性由 lint `topic_structure` rule（见 7.3）兜底——缺区会被报出来。
 
-### 7.3 lint 22 rule：机械复验护栏体系
+### 7.3 lint 23 rule：机械复验护栏体系
 
-`lint.py` 是一个不调 LLM 的纯 Python 脚本，跑 22 条 rule 做结构层复验。它的定位很克制：**只查 Python 字符串能力范围内的事，查不动的留给 agent**。下面按职责把这 22 条分成六组：
+`lint.py` 是一个不调 LLM 的纯 Python 脚本，跑 23 条 rule 做结构层复验。它的定位很克制：**只查 Python 字符串能力范围内的事，查不动的留给 agent**。下面按职责把这 23 条分成六组：
 
 | 分组 | rule | 严重度 | 查什么 |
 |------|------|--------|--------|
@@ -1261,9 +1261,10 @@ compile.py --commit  ──►  重生全库 topic 卡的前两区
 | | `protocol_stale` | warning | 卡的 `protocol_version` ≠ 当前协议指纹（待重编清单） |
 | | `manifest_missing_entry` | warning | 卡存在但 manifest 未登记（跑 `--sync`） |
 | | `manifest_dangling_entry` | warning | manifest 有条目但卡文件缺失，或 type 不符 |
-| **raw 三 rule（互补）** | `raw_lost` | warning | 卡 `raw_hashes` 指向的 raw 文件不存在（全源失联=可归档候选；部分失联=仅警告不归档） |
+| **raw / adapter 四 rule（互补）** | `raw_lost` | warning | 卡 `raw_hashes` 指向的 raw 文件不存在（全源失联=可归档候选；部分失联=仅警告不归档） |
 | | `raw_hashes_stale` | warning | raw 存在但 sha256 ≠ manifest 记录（raw 已改待重编） |
 | | `raw_unanchored` | warning | raw 存在但无任何卡锚定（防派生卡漏记 `sources`） |
+| | `adapter_stale` | warning | 卡锚定 raw 的 type 对应 `adapters/<type>.md` 当前指纹 ≠ manifest `adapter_version`（adapter 文档改动后存量卡待重编；与 `--plan` 双比对同判据） |
 | **结构层护栏** | `raw_type_unknown` | warning | raw 路径首段 ∉ 6 类封闭集 |
 | | `topic_structure` | warning | topic 三区结构缺区 |
 | | `tag_near_dup` | warning | tag 大小写近重复（`domain/AI` vs `domain/ai`） |
@@ -1278,7 +1279,7 @@ compile.py --commit  ──►  重生全库 topic 卡的前两区
 
 整张表只有两条 `error`（`broken_link` / `missing_frontmatter`），其余是 `warning`（须处理但不阻断）或 `info`（提示）。几个设计点值得拆开看：
 
-**raw 三 rule 的互补性**。raw 与卡的关系有三个方向可能出错——卡指向不存在的 raw（`raw_lost`）、卡指向的 raw 内容变了（`raw_hashes_stale`）、raw 存在但没人指向它（`raw_unanchored`）。三条 rule 恰好覆盖三个失效方向，互不重复。第三条特别重要：派生卡（concept/query/howto）若忘了在 `sources` 里记 raw 路径，raw 就成无主孤儿，`raw_unanchored` 从 raw 侧反向兜住——否则 raw 静默漂移谁都不知道。
+**raw 三 rule 的互补性 + adapter 漂移检测**。raw 与卡的关系有三个方向可能出错——卡指向不存在的 raw（`raw_lost`）、卡指向的 raw 内容变了（`raw_hashes_stale`）、raw 存在但没人指向它（`raw_unanchored`）。三条 rule 恰好覆盖三个失效方向，互不重复。第三条特别重要：派生卡（concept/query/howto）若忘了在 `sources` 里记 raw 路径，raw 就成无主孤儿，`raw_unanchored` 从 raw 侧反向兜住——否则 raw 静默漂移谁都不知道。`adapter_stale` 补上第四维：adapter 契约文件（`adapters/<type>.md`）改动后，存量卡的 `adapter_version` 潜伏陈旧——lint 与 `--plan` 双比对同判据，闭合「lint 0 finding ≠ raw/adapter 无漂移」的检测盲区。
 
 **链接图只扫 `wiki/` 活跃集**。归档卡（`archive/`）既不计入入链、也不判 orphan，引用归档卡的活跃卡由独立的 `references_archived` 报告（而非 `broken_link`）——把「软删除」和「真断链」区分开，避免归档操作误触发一片断链告警。
 
@@ -1288,7 +1289,7 @@ compile.py --commit  ──►  重生全库 topic 卡的前两区
 
 ### 7.4 两层分工：机器查结构，agent 查语义
 
-把 22 条 rule 翻一遍会发现它们有个共同特征：**全是字符串/集合运算**——slug 在不在 manifest 里、hash 等不等、链接命中没命中、tag 大小写是否一致。这些事 Python 干得又快又确定。但有一类问题 Python 永远答不了：
+把 23 条 rule 翻一遍会发现它们有个共同特征：**全是字符串/集合运算**——slug 在不在 manifest 里、hash 等不等、链接命中没命中、tag 大小写是否一致。这些事 Python 干得又快又确定。但有一类问题 Python 永远答不了：
 
 | 语义层检查 | 为什么 Python 做不了 |
 |------------|---------------------|
@@ -1418,7 +1419,7 @@ llm-wiki Skill 的全部入口只有 5 个动词，每个动词对应一个 ref 
 |------|--------|--------------------------|--------|
 | `bootstrap <new-path>` | 新建空 vault | `compile.py --bootstrap <new-path>` | refs/bootstrap.md |
 | `ingest <vault>` | 吃新源 / 改源（四段编译） | `ingest_front.py` 归一化 → `compile.py --plan` → agent 编卡 → journal → `compile.py --commit <sid>` | refs/ingest.md |
-| `lint <vault>` | 体检（22 条结构层 rule，含 protocol_stale 待重编清单） | `lint.py <vault>` | refs/lint.md |
+| `lint <vault>` | 体检（23 条结构层 rule，含 protocol_stale 待重编清单） | `lint.py <vault>` | refs/lint.md |
 | `curate <vault>` | 归档 / 恢复 / 改名 / 崩溃恢复 / 手工卡入册 | `compile.py --archive / --restore / --rename / --recover / --sync` | refs/curate.md |
 | `query <vault>` | Tier 0 检索（只读 INDEX 沿双链） | 只读 `wiki/INDEX.md`（无 engine 调用） | refs/query.md |
 
@@ -1511,9 +1512,9 @@ B2 布局的关键规则：`images_count > 0` 写 `raw/<type>/<id>/index.md`（�
 python .claude/skills/llm-wiki/engine/compile.py --plan <vault>
 ```
 
-算每份 raw 的 sha256 + adapter_version，输出待编译清单。未变的跳过（避免重复烧 token），alias 冲突前置检测，batch/journal 残留也在此暴露。**「编译前必先 plan」是铁律**——跳过 plan 直接编卡会失去变更检测与冲突前置，是新手最易犯的流程错误。
+算每份 raw 的 sha256 + adapter_version，输出待编译清单。未变的跳过（避免重复烧 token），alias 冲突前置检测，batch/journal/staging 残留也在此暴露。**「编译前必先 plan」是铁律**——跳过 plan 直接编卡会失去变更检测与冲突前置，是新手最易犯的流程错误。
 
-**第③段——agent 编卡。** 按 `protocol/AGENTS.md` 四段②执行四个动作：a 主卡 / b 分层建模（三信号合取判据，全满足才提炼 concept）/ c 网络融入（与既有卡语义整合）/ d 关联卡反链。每张写/改的卡落到 `<vault>/.staging/<slug>.md`，并 append 一行到 `<vault>/.session/<sid>.jsonl`（journal）。confidence 按 AGENTS §4。
+**第③段——agent 编卡。** 按 `protocol/AGENTS.md` 四段②执行：主卡落 staging 后**必跑** `compile.py --find-related <slug> <vault>`（**第 0 步**）出既有卡候选清单，四个动作从清单出发——a 主卡 / b 分层建模（三信号合取判据，全满足才提炼 concept）/ c 网络融入（与既有卡语义整合）/ d 关联卡反链（**优先走 `--append-related`**：engine 机械命令一条龙——乐观锁 + staging + journal + hash，遇既有 staging 自动并入）。每张写/改的卡落到 `<vault>/.staging/<slug>.md` 后，调 `compile.py --journal-append <sid> <card> <action> [--raw] [--tokens] [--model] <vault>` 记 journal——agent 只声明 card/action/raw/tokens/model，**hash 由 engine 按归一口径计算**，不手写 jsonl、不手算 sha256。confidence 按 AGENTS §4。
 
 **第④段——commit（原子提交）。**
 
@@ -1650,7 +1651,7 @@ my-llm-wiki/                      # 产品 repo（本仓库）
 ├── src/                          # Path A 下保持空（预留给 Path B 产品化）
 ├── tests/                        # engine 单测 + L2 集成
 │   ├── test_compile.py           #   compile.py 全分支测
-│   ├── test_lint.py              #   lint.py 22 rule 测
+│   ├── test_lint.py              #   lint.py 23 rule 测
 │   ├── test_ingest_front.py      #   ingest_front 归一化测（契约）
 │   ├── test_ingest_front_integration.py  #   L2 真跑 MinerU/markitdown
 │   ├── fixtures/                 #   测试 fixtures
@@ -1667,9 +1668,9 @@ my-llm-wiki/                      # 产品 repo（本仓库）
 └── .claude/skills/llm-wiki/      # ★ 单一 Skill：KB 管理能力全部在此
     ├── SKILL.md                  #   Skill 入口（5 动词分发表 + cwd 契约）
     ├── engine/                   #   薄脚本（Python，stdlib 优先）
-    │   ├── compile.py            #     plan/commit/sync + archive/restore/rename/recover/bootstrap
-    │   ├── lint.py               #     22 条 rule 的机械复验
-    │   └── ingest_front.py       #     异构文档归一化前端
+    │   ├── compile.py            #     plan/commit/sync + archive/restore/rename/recover/bootstrap + 编排命令（journal-append/append-related/find-related）
+    │   ├── lint.py               #     23 条 rule 的机械复验
+    │   └── ingest_front.py       #     异构文档归一化前端（+ --normalize-md）
     ├── protocol/                 #   协议真相源（编译器读这里，agent 无关）
     │   ├── AGENTS.md             #     ★ 编译器协议（四段编译 + 选卡 + confidence）
     │   ├── SCHEMA.md             #     ★ 卡片契约（8 type / 三轴分类 / 字段 / slug 规则）
@@ -1730,9 +1731,9 @@ vault 里**没有治理 markdown**——没有 `vault/AGENTS.md`、没有 `vault
 | 文件 | 职责 | 典型读者 / 时机 |
 |------|------|----------------|
 | `.claude/skills/llm-wiki/SKILL.md` | Skill 入口；5 动词分发表 + cwd 硬约束 | 第一次用 Skill 时读；查「这个动词调哪个 engine」 |
-| `engine/compile.py` | plan / commit / sync / archive / restore / rename / recover / bootstrap（外加 `--rederive-raw-hashes` / `--migrate-protocol-version` 等 manifest 维护命令） | 看编译/库管理实现；改哈希派生逻辑 |
-| `engine/lint.py` | 22 条 rule 的机械复验（结构层，不调 LLM） | 看体检实现；加新 rule |
-| `engine/ingest_front.py` | 异构文档（pdf/office/图片/网页）归一化成 `raw/<type>/<id>.md` | 看 raw 生成；接新格式 |
+| `engine/compile.py` | plan / commit / sync / archive / restore / rename / recover / bootstrap + 编排命令族（`--journal-append` / `--append-related` / `--find-related`）+ manifest 维护命令（`--rederive-raw-hashes` / `--migrate-protocol-version` 等） | 看编译/库管理实现；改哈希派生逻辑 |
+| `engine/lint.py` | 23 条 rule 的机械复验（结构层，不调 LLM） | 看体检实现；加新 rule |
+| `engine/ingest_front.py` | 异构文档（pdf/office/图片/网页）归一化 + `--normalize-md` 飞书型批量 md 归一 | 看 raw 生成；接新格式 |
 | `protocol/adapters/<type>.md` | 6 种 raw type 各自的解析桩（web/paper/code/chat/doc/video） | 入库特定类型源前；扩 raw type 时（封闭集，慎加） |
 | `refs/<verb>.md` | 5 个动词的详细操作手册（bootstrap/ingest/lint/curate/query） | 执行某动词前查具体步骤 |
 | `templates/config.example` | vault config 模板（键清单见 SCHEMA §13） | bootstrap 新库时被自动 seed 为 `<vault>/config` |
