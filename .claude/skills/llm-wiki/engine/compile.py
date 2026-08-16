@@ -962,6 +962,10 @@ def plan_compile(vault_root, raw_dir=None, adapters_dir=None) -> dict:
 
     # --- journal 残留（.session/ 下非空 .jsonl）---
     journal_residue = _has_journal_residue(root)
+    # review I2：staging 残留检测——journal 为空的 .staging/*.md 对 plan 旧版不可见
+    #（agent 弃批/中断产物）；提示 agent 跑 --recover 清理或确认后并入。
+    staging_residue = (root / ".staging").is_dir() and any(
+        (root / ".staging").glob("*.md"))
 
     return {
         "to_compile": to_compile,
@@ -970,6 +974,7 @@ def plan_compile(vault_root, raw_dir=None, adapters_dir=None) -> dict:
         "batch_limit_exceeded": batch_limit_exceeded,
         "batch_limit": batch_limit,
         "journal_residue": journal_residue,
+        "staging_residue": staging_residue,
     }
 
 
@@ -1152,6 +1157,26 @@ def append_related(vault_root, sid, link_slug, to_slugs) -> dict:
         if staging_p.exists():
             # BL-51：staging 占用 → engine 自动并入（staging 是安全半成品：写入时已过
             # 乐观锁；幂等同查 staging 文本；journal updated 刷最终 hash）。
+            # review I1：并入前复查乐观锁——staging 的成立前提是 wiki 基底仍 == manifest；
+            # 批次窗口内 wiki 被外部改（Obsidian/他批）→ 不并入报冲突；wiki 卡已删 → missing。
+            merge_card = None
+            for tdir in _TYPE_DIRS:
+                cand = root / "wiki" / tdir / f"{slug}.md"
+                if cand.exists():
+                    merge_card = cand; break
+            if merge_card is None:
+                result["missing"].append(slug); continue   # 基底已不存在，不复活旧半成品
+            if slug in manifest:
+                merge_disk = compute_file_hash(merge_card)
+                if merge_disk != manifest[slug].get("content_hash"):
+                    result["skipped_conflict"].append(slug)
+                    _append_journal_line(sid, root, {
+                        "card": slug, "action": "skipped:conflict",
+                        "baseline_content_hash": merge_disk, "new_content_hash": None,
+                        "raw": "", "tokens": 0, "model": "engine"})
+                    print(f"  跳过 {slug}: 乐观锁冲突（wiki 基底 ≠ manifest，staging 不并入）")
+                    continue
+            #（slug 不在 manifest：无 baseline 可比，维持并入——commit 侧自愈注册，结局无害）
             st_text = staging_p.read_bytes().decode("utf-8")
             if _has_link(st_text, link_slug):
                 result["skipped_idempotent"].append(slug); continue
@@ -2171,6 +2196,7 @@ def _print_plan(result):
     print(f"batch_limit_exceeded: {result['batch_limit_exceeded']}")
     print(f"batch_limit: {result['batch_limit']}")
     print(f"journal_residue: {result['journal_residue']}")
+    print(f"staging_residue: {result['staging_residue']}")
 
 
 def _print_commit(result, sid):

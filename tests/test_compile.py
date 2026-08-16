@@ -309,6 +309,20 @@ def test_plan_batch_limit_exceeded(tmp_path):
     assert result["batch_limit_exceeded"] is True
 
 
+def test_plan_staging_residue_detected(tmp_path):
+    """review I2：.staging/ 有 md 残留（journal 为空，plan 旧版不可见）→
+    plan_compile.staging_residue is True；staging 空/无目录 → False。"""
+    root = _setup_minimal_vault(tmp_path)
+    # 无 staging 目录 → False
+    assert plan_compile(root).get("staging_residue") is False
+    # 空 staging 目录 → False
+    (root / ".staging").mkdir()
+    assert plan_compile(root).get("staging_residue") is False
+    # 有残留卡（无对应 journal——模拟 agent 弃批/中断）→ True
+    (root / ".staging" / "orphan.md").write_text("# 半成品\n", encoding="utf-8")
+    assert plan_compile(root)["staging_residue"] is True
+
+
 def test_journal_residue_detected(tmp_path):
     # .session/abc.jsonl 写一行非空 → plan_compile.journal_residue is True
     # 空目录 / 空 journal → False
@@ -2531,6 +2545,63 @@ def test_append_related_staging_merge_idempotent(tmp_path):
     assert staging.count("[[new-a]]") == 1
     rows = [_j.loads(l) for l in (root / ".session" / "s1.jsonl").read_text(encoding="utf-8").splitlines()]
     assert len([r for r in rows if r["card"] == "t1"]) == 1   # 只有第一次的 journal 行
+
+def test_append_related_merge_conflict_when_wiki_edited(tmp_path):
+    """review I1：staging 占用时 wiki 基底被外部改（磁盘 ≠ manifest）→
+    不并入，报 skipped_conflict + journal skipped:conflict 行（对齐正常分支/AGENTS §3）。"""
+    import json as _j
+    from compile import append_related
+    root = _setup_minimal_vault(tmp_path)
+    _write_card(root, "concepts", "t1", "id: t1\ntype: concept", "# t1\n")
+    h = compute_file_hash(root / "wiki" / "concepts" / "t1.md")
+    _write_manifest(root, {"t1": {"content_hash": h}})
+    append_related(str(root), "s1", "new-a", ["t1"])           # 建 staging（过锁）
+    # 批次窗口内外部改 wiki 卡（manifest 未跟上）→ staging 基底前提失效
+    (root / "wiki" / "concepts" / "t1.md").write_text(
+        "# t1 被外部大改\n", encoding="utf-8")
+    res = append_related(str(root), "s1", "new-b", ["t1"])
+    assert "t1" in res["skipped_conflict"] and not res.get("merged_staging")
+    staging = (root / ".staging" / "t1.md").read_text(encoding="utf-8")
+    assert "[[new-b]]" not in staging                           # 未并入
+    rows = [_j.loads(l) for l in (root / ".session" / "s1.jsonl").read_text(encoding="utf-8").splitlines()]
+    last = [r for r in rows if r["card"] == "t1"][-1]
+    assert last["action"] == "skipped:conflict" and last["new_content_hash"] is None
+    assert last["baseline_content_hash"] == compute_file_hash(root / "wiki" / "concepts" / "t1.md")
+
+
+def test_append_related_merge_missing_when_wiki_card_gone(tmp_path):
+    """review I1 边界：staging 占用但 wiki 卡已被删（异常态）→ 归 missing，
+    不并入不复活（防旧半成品静默发布）。"""
+    from compile import append_related
+    root = _setup_minimal_vault(tmp_path)
+    _write_card(root, "concepts", "t1", "id: t1\ntype: concept", "# t1\n")
+    h = compute_file_hash(root / "wiki" / "concepts" / "t1.md")
+    _write_manifest(root, {"t1": {"content_hash": h}})
+    append_related(str(root), "s1", "new-a", ["t1"])           # 建 staging
+    (root / "wiki" / "concepts" / "t1.md").unlink()             # wiki 卡没了
+    res = append_related(str(root), "s1", "new-b", ["t1"])
+    assert res["missing"] == ["t1"] and not res.get("merged_staging")
+    staging = (root / ".staging" / "t1.md").read_text(encoding="utf-8")
+    assert "[[new-b]]" not in staging
+
+
+def test_append_related_merge_then_commit_lands(tmp_path):
+    """review I1 回归：锁复查不误伤正常链路——merge 后 commit 落地、wiki 含两链、manifest 刷新。"""
+    from compile import append_related, commit_session, load_manifest
+    root = _setup_minimal_vault(tmp_path)
+    _write_card(root, "concepts", "t1", "id: t1\ntype: concept\nupdated: 2026-08-01", "# t1\n")
+    h = compute_file_hash(root / "wiki" / "concepts" / "t1.md")
+    _write_manifest(root, {"t1": {"content_hash": h}})
+    append_related(str(root), "s1", "new-a", ["t1"])
+    res2 = append_related(str(root), "s1", "new-b", ["t1"])
+    assert res2.get("merged_staging") == ["t1"]
+    out = commit_session("s1", str(root))
+    assert out["committed"] == ["t1"] and not out["suspect"]
+    landed = (root / "wiki" / "concepts" / "t1.md").read_text(encoding="utf-8")
+    assert "[[new-a]]" in landed and "[[new-b]]" in landed
+    assert load_manifest(root)["t1"]["content_hash"] == compute_file_hash(
+        root / "wiki" / "concepts" / "t1.md")
+
 
 def test_append_related_missing_card_reported(tmp_path):
     from compile import append_related
