@@ -5,7 +5,7 @@
 **以报告为主**（不阻断编译、不改卡 / raw / manifest）。**语义判断**（术语归一 / tag 合并建议 /
 语义近重复 / stale 复查）由 the agent 周期性跑（AGENTS §6）。
 
-**实现进度**：`run_lint`（22 类结构 Finding）已实现（T5e + M1 summary/topic_structure + M4 raw_lost/references_archived + Skill/vault 解耦 protocol_stale + raw_hashes_stale + raw_unanchored + isolated_source + alias_conflict）；CLI `main`
+**实现进度**：`run_lint`（23 类结构 Finding）已实现（T5e + M1 summary/topic_structure + M4 raw_lost/references_archived + Skill/vault 解耦 protocol_stale + raw_hashes_stale + raw_unanchored + isolated_source + alias_conflict + adapter_stale）；CLI `main`
 已实现（T5f，默认跑 run_lint 报告 + 汇总）。`--refresh-topics`（F4）已实现：重生全库 topic 卡前两区
 （显式写动作，调 compile._regen_topics_two_zones）。配套延期：`--fix`（破坏性自动修，首交付仅报告）。
 语义层（术语归一 / tag 合并 / 语义近重复 / stale 复查）由 the agent 周期性跑（AGENTS §6），不在本脚本。
@@ -32,6 +32,7 @@ load_manifest / _iter_wiki_cards。stdlib 优先（pathlib/re/datetime/fnmatch�
     - topic_structure（type=topic 卡缺 Dataview 块 / ![[嵌入]] / 静态 [[列表]] 任一区）
     - raw_lost（卡 raw_hashes 指向的 raw 文件不存在；全源失联=可归档候选，部分失联=警告）
     - raw_hashes_stale（raw 文件存在但 sha256 ≠ manifest 记录；raw 已改待重编；warning；与 raw_lost 互补——失联走 raw_lost 不重复报）
+    - adapter_stale（卡锚定 raw 的 type 对应 adapters/<type>.md 当前指纹 ≠ manifest adapter_version；adapter 文档改动后存量卡待重编；warning；BL-50；与 --plan 双比对同判据）
     - raw_unanchored（raw 文件存在但无任何卡锚定（raw_hashes/origin 均未引用）；orphan raw；warning；BL-36②；raw 视角，与 raw_lost/raw_hashes_stale 互补）
     - raw_type_unknown（raw 路径首段 ∉ 6 类封闭集；warning；BL-3）
     - references_archived（活跃卡 [[slug]] 指向归档卡；broken_link 改查 manifest 分流）
@@ -48,6 +49,7 @@ import sys
 
 from compile import (build_link_index, load_manifest, parse_card, _iter_wiki_cards,
                      _regen_topics_two_zones, _write_manifest, compute_file_hash,
+                     compute_adapter_version,
                      _config_path, _parse_config_text, _collect_alias_owners,
                      PROTOCOL_DIR, TEMPLATES_DIR, compute_protocol_version)
 
@@ -483,6 +485,32 @@ def _check_raw_hashes_stale(manifest, vault_root, findings):
                              "msg": f"raw 已改，source 卡待重编（跑 compile --plan）：{', '.join(stale)}"})
 
 
+def _check_adapter_stale(manifest, vault_root, findings):
+    """adapter_stale：卡锚定 raw 的 type 对应 adapter 当前指纹 ≠ manifest
+    adapter_version → warning（adapter 文档改动后存量卡潜伏待重编；与 --plan
+    双比对同判据，闭合「lint 0 ≠ plan 0」盲区）。manual 卡（无 raw 锚定）
+    不涉及；archived 跳过；adapter 文件缺失（cur=""==recorded）不报。
+    多源卡逐 type 比对，任一失配即报（对齐 plan to_compile 口径）。"""
+    for slug, entry in manifest.items():
+        if not isinstance(entry, dict) or entry.get("archived"):
+            continue
+        raw_paths = set(entry.get("raw_hashes", {}).keys())
+        origin = entry.get("origin")
+        if origin and origin != "manual":
+            raw_paths.add(origin)
+        if not raw_paths:
+            continue  # manual 卡不涉及
+        recorded = entry.get("adapter_version", "")
+        stale_types = sorted({rp.split("/")[1] for rp in raw_paths
+                              if len(rp.split("/")) > 1
+                              and compute_adapter_version(
+                                  PROTOCOL_DIR / "adapters", rp.split("/")[1]) != recorded})
+        if stale_types:
+            findings.append({"rule": "adapter_stale", "slug": slug,
+                             "severity": "warning",
+                             "msg": f"adapter 已改（{', '.join(stale_types)}），卡待重编（跑 compile --plan）"})
+
+
 def _check_raw_unanchored(manifest, vault_root, findings):
     """raw_unanchored：raw 文件存在但无任何卡锚定（raw_hashes/origin 均未引用）→ warning。
     防 orphan raw 再现（派生卡漏 sources → raw 无主，BL-36②）。raw 视角，与 raw_lost
@@ -644,6 +672,7 @@ def run_lint(vault_root) -> list:
     _check_manifest_hash_stale(cards, manifest, findings)   # BL-1
     _check_raw_lost(manifest, root, findings)
     _check_raw_hashes_stale(manifest, root, findings)
+    _check_adapter_stale(manifest, root, findings)   # BL-50：av 陈旧盲区（lint 0 ≠ plan 0）
     _check_raw_unanchored(manifest, root, findings)   # BL-36②：raw 视角查孤立 raw
     _check_confidence_collapse(cards, findings)
     _check_tier1_index(root, findings)

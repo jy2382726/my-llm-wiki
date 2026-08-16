@@ -753,6 +753,95 @@ def test_lint_raw_hashes_stale_not_duplicated_when_raw_lost(tmp_path):
 
 
 # ============================================================================
+# BL-50 — adapter_stale（manifest adapter_version ≠ 当前 adapters/<type>.md 指纹；warning）
+# ============================================================================
+
+def _write_av_card(v, slug, av, raw_rel="raw/web/src.md", raw_type="web"):
+    """造一张 origin=raw 的卡 + raw 文件 + 指定 adapter_version 的 manifest 条目。"""
+    import compile as C
+    _write_card(v, "concepts", slug, _fm(slug), f"# {slug}\n")
+    (v / "raw" / raw_type).mkdir(parents=True, exist_ok=True)
+    (v / "raw" / raw_type / "src.md").write_text("# raw\n", encoding="utf-8")
+    _write_manifest(v, {
+        slug: {"type": "concept", "origin": raw_rel,
+               "raw_hashes": {raw_rel: C.compute_file_hash(v / raw_rel)},
+               "content_hash": "x", "adapter_version": av,
+               "last_session": "", "updated": "2026-08-16"},
+    })
+
+
+def test_adapter_stale_reports_when_adapter_changed(tmp_path):
+    """BL-50：av=陈旧值（≠当前 adapters/web.md 指纹）→ 报 warning。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_av_card(v, "src1", "0" * 64)
+    findings = run_lint(str(v))
+    stale = [f for f in findings if f["rule"] == "adapter_stale" and f["slug"] == "src1"]
+    assert len(stale) == 1
+    assert stale[0]["severity"] == "warning"
+    assert "web" in stale[0]["msg"]
+
+
+def test_adapter_stale_clean_when_fresh(tmp_path):
+    """BL-50：av=当前指纹 → 不报。"""
+    import compile as C
+    v = _setup_lint_vault(tmp_path / "vault")
+    fresh = C.compute_adapter_version(C.PROTOCOL_DIR / "adapters", "web")
+    _write_av_card(v, "src1", fresh)
+    findings = [f for f in run_lint(str(v)) if f["rule"] == "adapter_stale"]
+    assert not findings
+
+
+def test_adapter_stale_manual_card_skipped(tmp_path):
+    """BL-50：manual 卡（raw_hashes={} + origin=manual）无 raw 锚定 → 不涉及。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_card(v, "concepts", "m1", _fm("m1"), "# m1\n")
+    _write_manifest(v, {
+        "m1": {"type": "concept", "origin": "manual", "raw_hashes": {},
+               "content_hash": "x", "adapter_version": "",
+               "last_session": "", "updated": "2026-08-16"},
+    })
+    findings = [f for f in run_lint(str(v)) if f["rule"] == "adapter_stale"]
+    assert not findings
+
+
+def test_adapter_stale_archived_skipped(tmp_path):
+    """BL-50：archived 条目跳过（与 raw_lost / raw_hashes_stale 一致）。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_av_card(v, "src1", "0" * 64)  # av 陈旧 + archived → 豁免
+    m = json.loads((v / ".compile-manifest.json").read_text(encoding="utf-8"))
+    m["src1"]["archived"] = True
+    _write_manifest(v, m)
+    findings = [f for f in run_lint(str(v)) if f["rule"] == "adapter_stale"]
+    assert not findings
+
+
+def test_adapter_stale_no_adapter_file_empty_av(tmp_path):
+    """BL-50：type 无 adapter 文件（cur=""==recorded ""）→ 相等不报。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_av_card(v, "src1", "", raw_rel="raw/nosuchtype/src.md", raw_type="nosuchtype")
+    findings = [f for f in run_lint(str(v)) if f["rule"] == "adapter_stale"]
+    assert not findings
+
+
+def test_adapter_stale_e2e_adapter_byte_change(tmp_path, monkeypatch):
+    """BL-50 端到端：改 adapters/web.md 字节 → 存量卡报（对齐 plan 双比对检测面）。"""
+    import compile as C
+    import shutil
+    v = _setup_lint_vault(tmp_path / "vault")
+    fresh = C.compute_adapter_version(C.PROTOCOL_DIR / "adapters", "web")
+    _write_av_card(v, "src1", fresh)
+    # 拷协议到 tmp + 改 web.md 字节（防污染真 protocol/，先例 test_protocol_stale_e2e）
+    tmp_proto = tmp_path / "proto"
+    shutil.copytree(C.PROTOCOL_DIR, tmp_proto)
+    ap = tmp_proto / "adapters" / "web.md"
+    ap.write_text(ap.read_text(encoding="utf-8") + "\n<!-- av 变更 -->\n", encoding="utf-8")
+    monkeypatch.setattr(lint, "PROTOCOL_DIR", tmp_proto)  # rule 内经 lint 模块绑定取协议目录
+    findings = run_lint(str(v))
+    stale = [f for f in findings if f["rule"] == "adapter_stale" and f["slug"] == "src1"]
+    assert len(stale) == 1
+
+
+# ============================================================================
 # BL-36② — raw_unanchored（raw 视角查孤立 raw：raw 存在但无任何卡锚定）
 # ============================================================================
 
