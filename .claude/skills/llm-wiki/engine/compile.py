@@ -1130,9 +1130,27 @@ def _append_related_line(text: str, link_slug: str) -> str:
     return out.replace("\n", eol) if eol == "\r\n" else out
 
 
+# 围栏代码块正则（SCHEMA §10.2）：``` ... ``` 块内的 [[link]] 不计为语义链。
+# DOTALL 跨行、非贪婪匹配首个闭合 ```；未闭合围栏不匹配（保留原文，保守）。
+# BL-52 起为 compile/lint 共用单一真相源（lint 从此处 import），链口径不再分叉。
+_FENCED_RE = re.compile(r"```.*?```", re.DOTALL)
+
+
+def _strip_fenced_blocks(text):
+    """移除围栏代码块（``` ... ```，含 ```dataview）内的内容（SCHEMA §10.2）。
+    Dataview 查询块内的 [[link]] 不计为静态入链。未闭合围栏不匹配（保留原文，保守）。
+    行内反引码 `[[x]]` 不移除（SCHEMA 只要求 Dataview 块；行内双链极少，YAGNI）。
+    BL-52：自 lint 移入（compile._has_link 与 lint 各 rule 共用）。"""
+    return _FENCED_RE.sub("", text)
+
+
 def _has_link(text: str, slug: str) -> bool:
-    """正文是否含指向 slug 的双链（精确闭合 `[[slug]]` 或带 alias/锚点前缀 `[[slug|`/`[[slug#`）。"""
-    return (f"[[{slug}]]" in text) or (f"[[{slug}|" in text) or (f"[[{slug}#" in text)
+    """正文是否含指向 slug 的双链（精确闭合 `[[slug]]` 或带 alias/锚点/转义管道
+    前缀 `[[slug|`/`[[slug#`/`[[slug\\|`）。判定前先剥围栏代码块（SCHEMA §10.2；
+    BL-52：围栏内 [[slug]] 字面量不算语义链，与 lint 链口径一致）。"""
+    stripped = _strip_fenced_blocks(text)
+    return (f"[[{slug}]]" in stripped) or (f"[[{slug}|" in stripped) \
+        or (f"[[{slug}#" in stripped) or (f"[[{slug}\\|" in stripped)
 
 
 def append_related(vault_root, sid, link_slug, to_slugs) -> dict:

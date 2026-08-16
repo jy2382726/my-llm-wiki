@@ -2546,6 +2546,49 @@ def test_append_related_staging_merge_idempotent(tmp_path):
     rows = [_j.loads(l) for l in (root / ".session" / "s1.jsonl").read_text(encoding="utf-8").splitlines()]
     assert len([r for r in rows if r["card"] == "t1"]) == 1   # 只有第一次的 journal 行
 
+# BL-52 — _has_link 口径（围栏剥离 + 转义管道，与 lint 链口径对齐 SCHEMA §10.2）
+# ============================================================================
+
+def test_has_link_fenced_literal_not_counted():
+    """BL-52①：围栏代码块内的 [[slug]] 字面量不算语义链（SCHEMA §10.2）——
+    幂等判定不误报「已含」（旧裸子串查会 → 真链静默漏加）。"""
+    from compile import _has_link
+    text = "# t\n\n## 相关\n- [[other]]\n\n```\n示例写法 [[new-a]]\n```\n"
+    assert not _has_link(text, "new-a")     # 围栏内字面量不算
+    assert _has_link(text, "other")         # 围栏外真链仍判已含
+
+
+def test_has_link_escaped_pipe_counted():
+    """BL-52②：Obsidian 表格转义管道 [[slug\\|alias]] 判已含（幂等，不重复加链）。"""
+    from compile import _has_link
+    text = "# t\n\n| 列 |\n|---|\n| [[new-a\\|别名]] |\n"
+    assert _has_link(text, "new-a")
+
+
+def test_has_link_normal_forms_regression():
+    """回归：正常三形态（精确/alias/锚点）判定不变；前缀撞名不算。"""
+    from compile import _has_link
+    assert _has_link("x [[new-a]] y", "new-a")
+    assert _has_link("x [[new-a|别名]] y", "new-a")
+    assert _has_link("x [[new-a#章节]] y", "new-a")
+    assert not _has_link("x [[new-ab]] y", "new-a")
+
+
+def test_append_related_fenced_literal_still_appends(tmp_path):
+    """BL-52① 集成：wiki 卡正文围栏块含 [[new-a]] 字面量 → append 仍追加真链
+    （不误判幂等静默丢链；staging 围栏内容原样保留）。"""
+    from compile import append_related
+    root = _setup_minimal_vault(tmp_path)
+    body = "# t1\n\n```\n示例 [[new-a]]\n```\n"
+    _write_card(root, "concepts", "t1", "id: t1\ntype: concept", body)
+    h = compute_file_hash(root / "wiki" / "concepts" / "t1.md")
+    _write_manifest(root, {"t1": {"content_hash": h}})
+    res = append_related(str(root), "s1", "new-a", ["t1"])
+    assert res["appended"] == ["t1"]
+    out = (root / ".staging" / "t1.md").read_text(encoding="utf-8")
+    assert "示例 [[new-a]]" in out          # 围栏内容保留
+    assert "## 相关" in out and "- [[new-a]]" in out   # 真链照加
+
 def test_append_related_merge_conflict_when_wiki_edited(tmp_path):
     """review I1：staging 占用时 wiki 基底被外部改（磁盘 ≠ manifest）→
     不并入，报 skipped_conflict + journal skipped:conflict 行（对齐正常分支/AGENTS §3）。"""

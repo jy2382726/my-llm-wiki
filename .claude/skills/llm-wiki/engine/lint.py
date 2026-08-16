@@ -51,6 +51,7 @@ from compile import (build_link_index, load_manifest, parse_card, _iter_wiki_car
                      _regen_topics_two_zones, _write_manifest, compute_file_hash,
                      compute_adapter_version,
                      _config_path, _parse_config_text, _collect_alias_owners,
+                     _strip_fenced_blocks,
                      PROTOCOL_DIR, TEMPLATES_DIR, compute_protocol_version)
 
 
@@ -86,9 +87,8 @@ _TAGS_SLUG = "__tags__"
 # [[wikilink]] 提取正则：[[ 后跟非 ] 内容，再 ]]。捕获组内可能含 `|display` / `#heading`。
 _WIKILINK_RE = re.compile(r"\[\[([^\]]+?)\]\]")
 
-# 围栏代码块正则（SCHEMA §10.2）：```dataview ... ``` 等块内的 [[link]] 不计入静态入链。
-# DOTALL 使 . 跨行；非贪婪匹配首个闭合 ```。未闭合围栏不匹配（保留原文，保守）。
-_FENCED_RE = re.compile(r"```.*?```", re.DOTALL)
+# 围栏代码块剥离（_strip_fenced_blocks）自 compile 移入并 import（BL-52 链口径
+# 单一真相源；原 _FENCED_RE 本地正则随之删除，compile._FENCED_RE 为唯一实现）。
 
 # topic_structure 规则用（F1 §6.4 三区）：Dataview 围栏块 / 嵌入 / 非围栏静态链接。
 # Dataview 块首行 ```dataview（不区分大小写，容忍 ```dataviewjs 等）。
@@ -152,13 +152,6 @@ def _extract_links(body):
     """yield 卡 body 中每个 [[...]] 的原始捕获内容（未 resolve）。"""
     for m in _WIKILINK_RE.finditer(body):
         yield m.group(1)
-
-
-def _strip_fenced_blocks(text):
-    """移除围栏代码块（``` ... ```，含 ```dataview）内的内容（SCHEMA §10.2）。
-    Dataview 查询块内的 [[link]] 不计为静态入链。未闭合围栏不匹配（保留原文，保守）。
-    行内反引码 `[[x]]` 不移除（SCHEMA 只要求 Dataview 块；行内双链极少，YAGNI）。"""
-    return _FENCED_RE.sub("", text)
 
 
 def _count_inbound(cards, slugs, alias_to_slug):
