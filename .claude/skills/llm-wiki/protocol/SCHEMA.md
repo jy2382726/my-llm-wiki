@@ -553,7 +553,7 @@ committed 文件：`vault/.compile-manifest.json`（vault 根）。以 **card sl
 | `origin` | `<raw_path>`（编译卡）或 `"manual"`（手写卡） |
 | `raw_hashes` | 本卡依赖的 raw → sha256 映射；**manual 卡为 `{}`** |
 | `content_hash` | 卡文件内容的 sha256（**行尾归一 CRLF→LF**，同 protocol_version 口径）；乐观锁 / 并发检测 |
-| `adapter_version` | `adapters/<type>.md` 内容的 sha256；**仅 `origin=raw` 时记**，复现性追溯 |
+| `adapter_version` | `adapters/<type>.md` 内容的 sha256；**仅 `origin=raw` 时记**，复现性追溯；落后于当前 `adapters/<type>.md` 指纹 → lint `adapter_stale`（§8.5）列入「待重编清单」 |
 | `protocol_version` | 编译时的协议指纹（`sha256(AGENTS.md+SCHEMA.md)` 内容字节，行尾归一 CRLF→LF）；落后于当前协议 → lint `protocol_stale`（§8.5）列入「待重编清单」 |
 | `last_session` | 最近提交的 session id |
 | `updated` | `YYYY-MM-DD` |
@@ -591,6 +591,7 @@ committed 文件：`vault/.compile-manifest.json`（vault 根）。以 **card sl
 - 引用归档卡的活跃卡（`[[archived-slug]]`）由 lint `references_archived` 报告（非 `broken_link`）：`broken_link` 先查 manifest，target 是 `archived=true` 的 slug → 报 `references_archived`。
 - lint raw 失联检查（`raw_lost`）：卡 `raw_hashes` 键指向的 raw 文件不存在 → warning（全源失联 = 可归档候选、部分失联 = 仅警告）。
 - lint raw 内容漂移检查（`raw_hashes_stale`）：raw 文件存在但 sha256 ≠ manifest 记录 → warning（raw 已改、source 卡待重编）。
+- lint adapter 陈旧检查（`adapter_stale`）：卡锚定 raw 的 type 对应 `adapters/<type>.md` 当前指纹 ≠ manifest `adapter_version` → warning（adapter 文档改动后存量卡待重编；与 `--plan` 双比对同判据，多源卡逐 type 比对任一失配即报；manual 卡不涉及、archived 跳过）。
 - lint raw 孤立检查（`raw_unanchored`）：raw 文件存在但无任何卡锚定（`raw_hashes`/`origin` 均未引用）→ warning（orphan raw；防派生卡漏记 `sources` 致 raw 无主）。raw 视角，与 `raw_lost`（卡→raw 不存在）/ `raw_hashes_stale`（卡→raw 内容变）互补。
 - lint source 孤立检查（`isolated_source`）：source 卡同时满足 ① **全卡 `[[slug]]` 出链数 == 0**（经 `_strip_fenced_blocks` 去围栏后全卡正文扫描，与 orphan 入链口径对称；不限于 `## 相关` 段——source 正文引 concept 同样算主动关联）、② **入链数 == 0**（slug=本卡 slug，无其它活跃卡引用）、③ 未声明 `standalone: "true"` 豁免 → warning，提示分层建模（§6.0 concept 触发）/ 网络融入 / 或标 `standalone: "true"` 声明独立主题。**与 orphan（§10.2）互补，维度不同不重复**：orphan 豁免 source（靠被 concept/entity 反链衡量，§10.2 表），本 rule 专查 source 的连接度（出链 + 入链双零）；concept/entity 的孤立仍归 orphan。链接口径：入链复用 lint `_count_inbound`（只扫 `wiki/` 活跃卡、不计归档 / INDEX 纯文本 / Dataview 块，§10.2），出链用 `_extract_links` + `_strip_fenced_blocks`（去围栏防代码块 `[[ ]]` 误计）；两者对称。
 
