@@ -24,7 +24,7 @@
 - **阶段 / 功能**：Phase IX · BL-39…46 批次 · T12 主 vault entity 存量回填（`--append-related` 生产首跑）。
 - **现象**：多实体批量回填时，一张提及卡同时进多个 entity 的候选清单 → 该卡 append 第二个实体的反链时 `--append-related` 报 `skipped_staging` 跳过不写行（staging 已被本批前序 append 占用，防覆盖 by design）。生产实测处置路径 = **Edit staging 卡手工并入本批反链 + `--journal-append updated` 刷 hash + commit last-wins**——该路径 AGENTS/refs 均无文档，agent 须现场重新摸索。
 - **根因**：`--append-related` 文档化时只覆盖单实体 happy path（命令 → staging → journal → commit）；「staging 占用」在单实体场景是边角，在**多实体共享提及卡**场景是必经路径（触发概率随批内实体数上升）——分支的主副地位随编排场景翻转，文档没跟上。L25 同族（agent 编排路径缺文档），但本条的缺口在命令侧：engine 命令的 by-design 分支出口没有配套编排文档。
-- **对策**：登记 BL-48（文档层小修）：AGENTS §1②d 或 refs/ingest.md 补「staging 占用 → 手工并入」处置段（Edit staging + `--journal-append updated` + commit last-wins 三步）。不触 engine——skipped_staging 防覆盖语义正确。
+- **对策**：登记 BL-48（文档层小修）：AGENTS §1②d 或 refs/ingest.md 补「staging 占用 → 手工并入」处置段（Edit staging + `--journal-append updated` + commit last-wins 三步）。不触 engine——skipped_staging 防覆盖语义正确。**（2026-08-16 补注：已被取代——BL-51 改 engine 自动并入，`skipped_staging` key 已不存在（现 `merged_staging` + merge 前乐观锁复查，产品 `5486983`+`5d64bdc`）；本条对策中「不触 engine」的判断作废，教训本身（命令分支须随编排文档化）仍成立。）**
 - **证据**：T12 主 vault entity 回填实测（2026-08-15，11 追加卡中共享提及卡触发 skipped_staging 分支）；BL-48 登记。
 - **普适教训**：**新机械命令文档化时须问「哪个设计内分支在生产编排里会成为主路径」**——分支的主副不是命令本身的属性，是编排场景的属性（单实体 vs 多实体、单批 vs 并发批）。happy path 文档 + 边角分支沉默 = agent 下次遇到必经路径时无文档可循、现场重新摸索。命令文档须覆盖其所有「编排中可达」的出口，不只 happy path。延续 L25（跨层参数契约文档化）——从「参数语义」扩到「分支出口的编排语义」。
 

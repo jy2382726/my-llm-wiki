@@ -28,7 +28,7 @@
 - 语义与 agent 手工处置**完全等价**（BL-48 文档化路径的 engine 化）：staging 是本批安全半成品（前一命令写入时已过乐观锁）；追加行不碰 wiki 卡；journal updated（baseline=manifest 现值、new=staging 追加后 hash、tokens=0/model=engine）；commit last-wins + 提交校验双重兜底不变。
 - **幂等**：并入前查 staging 文本已含 `[[link_slug]]` → 归 `skipped_idempotent`（不重复加行、无 journal 行）。
 - result key：`skipped_staging` → **`merged_staging`**（语义改名，CLI 汇总行「staging 占用 N」→「staging 并入 N」；无外部消费者除协议文档）。
-- 历史残留 staging 同样并入（与手工处置等价；流程层防护不变——plan `journal_residue`/staging 残留检测开工前报）。
+- 历史残留 staging 同样并入（与手工处置等价；流程层防护不变——plan `journal_residue`/staging 残留检测开工前报）。**（2026-08-16 review 订正：本括注论证有误——「plan staging 残留检测」当时并不存在（journal 为空的 .staging/*.md 对 plan/lint 双不可见），reviewer 实验证伪；当日已补：merge 前乐观锁复查 + plan `staging_residue` 字段，见产品 `5d64bdc`。）**
 
 **修法②（多 link-slug CLI）不做**——YAGNI：①落地后逐条调用即全自动，②失去必要性。
 
