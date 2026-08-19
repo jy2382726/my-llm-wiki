@@ -62,7 +62,7 @@ the agent 在 `vault/` 内接到"编译"指令后，按下列四段顺序执行�
 
   - `action` 标注本次操作（`created` / `updated` / `skipped:conflict` 等，非穷举）。
   - `raw` 仅派生自 raw 的卡填（source / 派生 concept）；**纯派生卡**（topic 枢纽、无 raw 锚定的统领 concept、entity 聚合卡）留空 `""`——engine 对 topic / entity 强制 `origin=manual`（SCHEMA §8.2），填了亦忽略。
-  - `tokens` / `model` 由 the agent 填本次编译实际用量与模型名（`--commit` 从 journal 取值落 log，本文 §5）。
+  - `tokens` / `model` 由 the agent 填入（`--commit` 从 journal 取值落 log，本文 §5）；`tokens` 为**数量级估算**（the agent 即编译器，会话内无程序化用量接口可读，填报非精确值）——跨批次确定性成本对比用 `raw_bytes`（engine 按 session raw 清单统计，SCHEMA §12）。
   - `baseline_content_hash` / `new_content_hash` 计算口径见 §3（基于**归一化行尾后字节**（`read_bytes()` 后 `replace(b"\r\n", b"\n")`），非 `.encode()`；免疫 Windows CRLF↔LF 漂移，对齐 protocol_version 口径）。
 - session journal 是变更集**唯一来源**（`--commit` 不读 git diff）。
 
@@ -158,7 +158,7 @@ the agent 在 ② 编译主卡时按证据判据赋 `confidence`（SCHEMA §7.2�
 ## 5. journal → log 承载
 
 - the agent 编译时**写 session journal**，**不直接写 `log.md`**。
-- journal 字段 `tokens` / `model` 由 the agent 填入；`compile.py --commit` 从 journal 取值，按 SCHEMA §12 格式追加 `log.md`（`{date, sid, raw_path, sha256, card_ids[], tokens, model}`）。
+- journal 字段 `tokens` / `model` 由 the agent 填入（`tokens` 为数量级估算，口径见 SCHEMA §12）；`compile.py --commit` 从 journal 取值，按 SCHEMA §12 格式追加 `log.md`（`{date, sid, raw_path, sha256, card_ids[], tokens, raw_bytes, model}`——`raw_bytes` 由 engine 按 session raw 清单确定性统计，不经 journal、不由 the agent 填报）。
 - `log.md` 超 1000 行由 `compile.py` 自动轮转为 `log-YYYY-MM.md`（SCHEMA §12）。
 
 ## 6. 周期性语义 lint（§7 第二层）
