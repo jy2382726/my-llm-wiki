@@ -1443,8 +1443,12 @@ def commit_session(sid, vault_root) -> dict:
         old_index = index_path.read_text(encoding="utf-8") if index_path.exists() else ""
         index_path.write_text(regen_index(str(root), old_index), encoding="utf-8")
 
+        # BL-53 raw_bytes：session raw 清单（log_raw_to_sha，去重后）内各文件 stat 求和；
+        # missing raw 跳过不计（与 log_raw_to_sha 对 missing 记 None 的既有防御同型）。
+        log_raw_bytes = sum((root / r).stat().st_size for r in log_raw_to_sha
+                            if (root / r).exists())
         _append_session_log(root / "wiki" / "log.md", sid, log_raw_to_sha,
-                            committed, total_tokens, log_models)
+                            committed, total_tokens, log_models, log_raw_bytes)
 
         # F4 topic 前两区机械重生（compile 期入口 · spec §F4）：扫全库 topic 卡，
         # 重生 zone①静态列表 + zone②Dataview（成员按 tag-of 反查，定位句派生 summary），
@@ -1486,7 +1490,7 @@ def _rotate_log_if_needed(log_path):
     log_path.write_text("# log\n", encoding="utf-8")
 
 
-def _append_session_log(log_path, sid, raw_to_sha, card_ids, tokens, models):
+def _append_session_log(log_path, sid, raw_to_sha, card_ids, tokens, models, raw_bytes):
     """append 一条 session 记录到 log.md（SCHEMA §12 / 现有 log.md 风格）。
     append-only（不重写历史）；append 前先 _rotate_log_if_needed：log.md >1000 行则归档
     （F5，SCHEMA §12）。date 用 datetime.date.today().isoformat()
@@ -1509,6 +1513,7 @@ def _append_session_log(log_path, sid, raw_to_sha, card_ids, tokens, models):
         f"- sha256: {sha_line}\n"
         f"- card_ids: [{', '.join(card_ids)}]\n"
         f"- tokens: {tokens}\n"
+        f"- raw_bytes: {raw_bytes}\n"
         f"- model: {model_line}\n"
     )
     with open(log_path, "a", encoding="utf-8") as f:

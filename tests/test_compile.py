@@ -486,8 +486,25 @@ def test_commit_happy_path_atomic(tmp_path):
     # log append（含 sid + tokens）
     log = (v / "wiki" / "log.md").read_text(encoding="utf-8")
     assert "s1" in log and "1234" in log
+    assert "- raw_bytes: 0" in log   # BL-53：无 raw session → 0
     # journal 清空
     assert _journal_line_count(v, "s1") == 0
+
+
+def test_commit_log_raw_bytes(tmp_path):
+    """BL-53：log 行记 raw_bytes（session raw 清单 stat 求和，确定性统计；锁 tokens→raw_bytes→model 行序）。"""
+    v = tmp_path / "vault"; _setup_minimal_vault(v)
+    raw_rel = "raw/web/x.md"
+    p = v / raw_rel; p.parent.mkdir(parents=True, exist_ok=True)
+    payload = "hello 世界"                      # UTF-8 恰 12 字节（6 ASCII + 2 CJK×3）
+    p.write_bytes(payload.encode("utf-8"))
+    _write_staging_card(v, "foo")
+    h_foo = _staging_hash(v, "foo")
+    _write_journal(v, sid="s9", card="foo", new_content_hash=h_foo, raw=raw_rel)
+    commit_session("s9", str(v))
+    log = (v / "wiki" / "log.md").read_text(encoding="utf-8")
+    # 三行序列断言：锁行序 + 锁值（_write_journal 默认 tokens=100 / model="m"）
+    assert f"- tokens: 100\n- raw_bytes: {len(payload.encode('utf-8'))}\n- model: m" in log
 
 
 def test_commit_empty_journal_noop(tmp_path):
