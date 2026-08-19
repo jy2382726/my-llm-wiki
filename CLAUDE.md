@@ -23,7 +23,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 **阶段**：Phase I–V 全部完成，当前处于运维优化期——按登记册滚动批次收口（最近批次见登记册维护日志）。
 
 - engine 已完整实施（产品 repo `.claude/skills/llm-wiki/engine/`）：`compile.py`（plan/commit/sync + archive/restore/rename/recover + journal-append/append-related/find-related）+ `lint.py`（**23 rule**）+ `ingest_front.py`（归一化前端 + normalize-md）+ `protocol/`（SCHEMA + AGENTS + adapters/）。
-- 测试基线：pytest **281 passed + 5 skipped**（L2 integration；用 `.venv/Scripts/python.exe -m pytest` 跑，dev 依赖见 `tests/requirements-dev.txt`）。
+- 测试基线：pytest **282 passed + 5 skipped**（L2 integration；用 `.venv/Scripts/python.exe -m pytest` 跑，dev 依赖见 `tests/requirements-dev.txt`）。
 - `src/` 仍空（Path A，预留 Path B）；`tests/` 含 test_compile/lint/ingest_front* + fixtures + conftest + requirements-dev.txt。
 - **动手前先读**：[设计 spec](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)（版本号由文档内管理）；任何实施前读 [LEARNINGS.md](docs/LEARNINGS.md)（踩坑预警）。
 - 向前看的未完成事项真相源：[登记册](docs/backlog/future-work-and-tech-debt.md)。
