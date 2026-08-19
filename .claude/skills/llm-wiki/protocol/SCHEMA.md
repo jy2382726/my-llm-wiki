@@ -699,8 +699,9 @@ conflicts:
 | `raw_path` | 原始 raw 路径 |
 | `sha256` | raw 的 sha256 |
 | `card_ids[]` | 本次产出的卡 slug 列表 |
-| `tokens` | LLM token 用量（由 session journal 承载，`compile.py --commit` 从 journal 取值落 log，自身不调 LLM） |
-| `model` | 编译模型名（同上，来自 journal） |
+| `tokens` | LLM token 用量的 **the agent 估算值**（编译器即 the agent，无程序化用量接口，填报为数量级估算非精确值；由 session journal 承载，`compile.py --commit` 从 journal 取值落 log，自身不调 LLM）。跨批次确定性对比用 `raw_bytes` |
+| `raw_bytes` | 本 session 处理的 raw 字节总量（`compile.py --commit` 对 log 行 `raw:` 清单内各 raw 文件 stat 求和——清单为去重后文件路径；确定性统计、不依赖 the agent 填报）。历史 session 行无此字段**不回填**（append-only 原则），自本字段引入后的 session 起记录 |
+| `model` | 编译模型名（由 session journal 承载，`compile.py --commit` 取值落 log） |
 
 **轮转（v1.3）**：`log.md` 超 **1000 行**自动归档为 `log-YYYY-MM.md`（由 `compile.py` 在 `--commit` 追加 session 前检查）。归档文件**已存在则 append**（同月多次轮转不覆盖），否则新建；归档后 `log.md` 重置为 header（`# log`），再追加新 session。Agent 查询走 `INDEX.md` 不读 log，token 成本可控。
 
@@ -794,7 +795,7 @@ venue: "..."
 | 约束 | SCHEMA.md 落点（section / 字段） | 机器判别要素 |
 |------|----------------------------------|--------------|
 | **C1-a** INDEX.md 格式 | §11 | 按 type 分组；条目 = `slug+title+status+summary`（summary 必填、纯文本不用 `[[ ]]`）；`<!-- human-notes:start -->…<!-- human-notes:end -->` 标记对 |
-| **C1-b** log.md 格式 | §12 | append-only；字段集 `{date, sid, raw_path, sha256, card_ids[], tokens, model}`；>1000 行轮转为 `log-YYYY-MM.md` |
+| **C1-b** log.md 格式 | §12 | append-only；字段集 `{date, sid, raw_path, sha256, card_ids[], tokens, raw_bytes, model}`；>1000 行轮转为 `log-YYYY-MM.md` |
 | **C1-c** 完整模板落盘 | §1–§10（全文）+ §6（8 型完整模板） | — |
 | **C3-a** status 语义 + 状态机 | §7.1 | 枚举 `draft\|stable\|stale`；转换表 |
 | **C3-b** stale 阈值来源 | §7.3 | `stale_days_default=90`；`domain_overrides` 映射；命中规则 |
