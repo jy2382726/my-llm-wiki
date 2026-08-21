@@ -17,7 +17,7 @@ token 从 mineru.net → 头像 → API 管理 → 创建（精准解析，免�
      - **`images_count == 0`**：Write `<vault>/raw/<type>/<id>.md`（扁平），**不调** helper。
      - **orphan 图（MinerU 提取但 md 未引用）是预期**：MinerU 对 PDF 表格做双轨——原图存 `images/`、内容转 HTML `<table>` 文本入 md，故 md 不回引这类表格原图（文本表格利于 RAG 全文检索 + LLM 摘要，优于图片表格）。`--place-raw-images` 全量落盘含 orphan（保留作人类查阅源证据）。agent 不必把表格型 orphan 当漏引用排查；仅当 orphan 明显是含独立信息的图（纯截图/流程图，md 无等价文本）才需关注。
    - **URL**：agent 调 `mcp__web-reader__webReader(url)` → 按 `adapters/web.md` 清洗 → Write `raw/web/<id>.md`。
-   - **飞书型批量带图 md**（源已是 md + 配套 `images/`，如飞书文档库/博客合集）：绕主管道，走 `python .claude/skills/llm-wiki/engine/ingest_front.py --normalize-md <src_dir> <dest_dir>`（行级删 chrome 键 + images 全量拷 + 缺 h1 报告；`--strip-keys` 默认 `html_blocks,images`）。
+   - **飞书型批量带图 md**（源已是 md + 配套 `images/`，如飞书文档库/博客合集）：绕主管道，走 `python .claude/skills/llm-wiki/engine/ingest_front.py --normalize-md <src_dir> <dest_dir>`（行级删 chrome 键 + images 全量拷 + 缺 h1 报告；`--strip-keys` 默认 `html_blocks,images`）。批量循环拼路径**一律正斜杠** `"$DEST/$name"`，**禁用反斜杠** `"$DEST\\$name"`——命令经工具调用 JSON 编码层（`\\` 解码成 `\`）再经 bash 双引号转义（`\$` = 转义的 `$`，变量不展开、反斜杠被消耗）两层解释后，N 次循环会**静默**写进同一个字面量 `$name` 目录（index.md 相互覆盖、images 混堆，零报错；正斜杠 Git Bash 与 Python pathlib 均原生支持）。
    - **编排成本**：type 识别每份约 1 次 LLM 调用（N 份 ≈ N 次，是本方案主要 token 开销）；超 `compile_batch_limit`（默认 10）分批 commit。归一化（ingest_front）本身是确定性管道，不烧 LLM token。
    - **`.ingest-in/_index.json` 是瞬态 agent 决策清单，不进 manifest**（与 manifest 的 raw_hashes / adapter_version 严格分层；manifest 只记编卡产物，归一化行尾后字节口径）。
    - compile 读 raw rglob → 卡 sources/origin/raw_hashes 自动跟实际路径（B2 目录式记 `raw/<type>/<id>/index.md`，扁平记 `raw/<type>/<id>.md`，新旧条目 compile 自动同步）。
