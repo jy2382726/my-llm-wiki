@@ -80,12 +80,12 @@ _RAW_IMG_RE = re.compile(r'!\[([^\]]*)\]\((?:(?!]\().)*?images/([^)\s]+)(?:\s+"[
 
 def place_raw_images(vault, stem, raw_type, raw_id) -> int:
     """BL-24 扩展（Task 11）：agent 建 raw md 后调，把 `.ingest-in/<stem>.images/` 的图落到
-    `raw/<raw_type>/<raw_id>/images/`（B2 目录式），并把 `raw/<raw_type>/<raw_id>/index.md`
+    `raw/<raw_type>/<raw_id>/images/`（B2 目录式），并把 `raw/<raw_type>/<raw_id>/` 内唯一 md
     里的图链（任意 `<prefix>images/<file>` 前缀——.ingest-in 带过来的 `<stem>.images/` 或遗留裸
-    `images/`）规整成裸 `images/<file>`（index.md + 同目录 images/，相对引用天然成立，零 stem 前缀）。
+    `images/`）规整成裸 `images/<file>`（md + 同目录 images/，相对引用天然成立，零 stem 前缀）。
 
-    前提：agent 已按 `images_count` 决定布局——有图则写 `raw/<raw_type>/<raw_id>/index.md`
-    （B2 目录式）；无图则写 `raw/<raw_type>/<raw_id>.md`（扁平）。本 helper 只在有图时激活。
+    前提：agent 已按 `images_count` 决定布局——有图则写 `raw/<raw_type>/<raw_id>/<标题>.md`
+    （B2 目录式，文件名=标题）；无图则写 `raw/<raw_type>/<raw_id>.md`（扁平）。本 helper 只在有图时激活。
 
     无图（`.ingest-in/<stem>.images/` 不存在或无文件）→ no-op，返回 0（agent 已写扁平 md）。
     返回落盘图数。"""
@@ -99,15 +99,17 @@ def place_raw_images(vault, stem, raw_type, raw_id) -> int:
     dst.mkdir(parents=True, exist_ok=True)
     for f in files:
         (dst / f.name).write_bytes(f.read_bytes())
-    # 改写 raw/<raw_type>/<raw_id>/index.md 图链（任意前缀 → 裸 images/）
-    # byte-preserving（read_bytes/write_bytes）：只改图链子串，不翻转行尾（Windows
-    # read_text/write_text 会 LF→CRLF 污染，虽被 BL-26 归一 + .gitattributes 兜底，但 helper
-    # 该自身干净，不依赖 BL-26——Task 12 review concern#2）。
-    index_md = dst.parent / "index.md"
-    if index_md.is_file():
-        md = index_md.read_bytes().decode("utf-8")
-        md = _RAW_IMG_RE.sub(r'![\1](images/\2)', md)
-        index_md.write_bytes(md.encode("utf-8"))
+    # 定位目录内唯一 md（与文件名解耦——文件名已标题化，不再硬编码 index.md）规整图链
+    # （任意前缀 → 裸 images/）。byte-preserving（read_bytes/write_bytes）：只改图链子串，
+    # 不翻转行尾（BL-26 归一 + .gitattributes 兜底之外，helper 自身干净）。
+    mds = [p for p in dst.parent.glob("*.md") if p.is_file()]
+    if not mds:
+        raise ValueError(f"raw 目录缺 md（agent 应先写 md 再调 helper）: {dst.parent}")
+    if len(mds) > 1:
+        raise ValueError(f"raw 目录多 md（须唯一）: {[p.name for p in mds]}")
+    md_text = mds[0].read_bytes().decode("utf-8")
+    md_text = _RAW_IMG_RE.sub(r'![\1](images/\2)', md_text)
+    mds[0].write_bytes(md_text.encode("utf-8"))
     return len(files)
 
 

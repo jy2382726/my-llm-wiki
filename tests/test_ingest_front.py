@@ -1008,3 +1008,26 @@ def test_normalize_md_copy_failure_leaves_no_half_md(tmp_path, monkeypatch):
     except OSError:
         pass
     assert not (dest / "index.md").exists()   # 旧序先写 md → 此断言在旧代码下挂（判别性）
+
+def test_place_raw_images_titled_md_and_fail_loud(tmp_path):
+    """BL-57：helper 与文件名解耦——目录内唯一 md（任意名）规整图链；0/多 md fail loud。"""
+    from ingest_front import place_raw_images
+    v = tmp_path / "v1"
+    (v / ".ingest-in/stem.images").mkdir(parents=True)
+    (v / ".ingest-in/stem.images/a.jpg").write_bytes(b"x")
+    raw_dir = v / "raw/doc/my-id"; raw_dir.mkdir(parents=True)
+    (raw_dir / "我的标题.md").write_text("# t\n![](stem.images/a.jpg)", encoding="utf-8")
+    assert place_raw_images(v, "stem", "doc", "my-id") == 1
+    assert "![](images/a.jpg)" in (raw_dir / "我的标题.md").read_text(encoding="utf-8")
+    # 0 md（有图却未写 md）→ fail loud
+    v2 = tmp_path / "v2"
+    (v2 / ".ingest-in/s2.images").mkdir(parents=True)
+    (v2 / ".ingest-in/s2.images/b.jpg").write_bytes(b"x")
+    (v2 / "raw/doc/x2").mkdir(parents=True)
+    with pytest.raises(ValueError):
+        place_raw_images(v2, "s2", "doc", "x2")
+    # 多 md（目录须唯一）→ fail loud
+    (v2 / "raw/doc/x2/m1.md").write_text("# a", encoding="utf-8")
+    (v2 / "raw/doc/x2/m2.md").write_text("# b", encoding="utf-8")
+    with pytest.raises(ValueError):
+        place_raw_images(v2, "s2", "doc", "x2")
