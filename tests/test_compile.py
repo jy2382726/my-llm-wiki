@@ -37,12 +37,12 @@ def _staging_hash(root, slug):
 def test_parse_card_round_trip(tmp_path):
     p = tmp_path / "card.md"
     p.write_text("---\nid: foo\ntype: concept\ntitle: Foo\naliases: [F]\n"
-                 "tags: [domain/x]\nstatus: draft\nconfidence: medium\n"
+                 "tags: [wiki/x]\nstatus: draft\nconfidence: medium\n"
                  "created: 2026-07-12\nupdated: 2026-07-12\nhash: abc\n---\n# Foo\nbody\n",
                  encoding="utf-8")
     fm, body = parse_card(str(p))
     assert fm["id"] == "foo" and fm["type"] == "concept"
-    assert fm["tags"] == ["domain/x"] and fm["aliases"] == ["F"]
+    assert fm["tags"] == ["wiki/x"] and fm["aliases"] == ["F"]
     assert body.startswith("# Foo")
 
 
@@ -68,7 +68,7 @@ def test_parse_card_conflicts_array(tmp_path):   # 触发 R1 的结构（对象�
 def test_parse_card_chinese_title_aliases(tmp_path):
     p = tmp_path / "card.md"
     p.write_text("---\nid: ctrag\ntype: concept\ntitle: 编译时RAG\naliases: [编译期RAG, 编译时检索]\n"
-                 "tags: [domain/ai/rag]\nstatus: stable\nconfidence: high\n"
+                 "tags: [wiki/ai/rag]\nstatus: stable\nconfidence: high\n"
                  "created: 2026-07-12\nupdated: 2026-07-12\nhash: abc\n---\n# 编译时RAG\n正文\n",
                  encoding="utf-8")
     fm, body = parse_card(str(p))
@@ -127,13 +127,13 @@ def test_parse_card_inline_list_with_colon_in_element(tmp_path):
 def test_parse_card_inline_list_with_quoted_elements(tmp_path):
     """B1：inline list 带引号元素 + A8 含逗号引号元素（quote-aware split）。"""
     p = tmp_path / "card.md"
-    p.write_text('---\nid: q\ntype: concept\ntitle: Q\naliases: ["[[x]]", domain/y]\n'
-                 'tags: [domain/ai/rag, "literal, comma"]\nstatus: stable\nconfidence: high\n'
+    p.write_text('---\nid: q\ntype: concept\ntitle: Q\naliases: ["[[x]]", wiki/y]\n'
+                 'tags: [wiki/ai/rag, "literal, comma"]\nstatus: stable\nconfidence: high\n'
                  'created: 2026-07-13\nupdated: 2026-07-13\nhash: ""\n---\n# Q\n',
                  encoding="utf-8")
     fm, _ = parse_card(str(p))
-    assert fm["aliases"] == ["[[x]]", "domain/y"]
-    assert fm["tags"] == ["domain/ai/rag", "literal, comma"]  # A8：含逗号引号元素不被 split 破坏
+    assert fm["aliases"] == ["[[x]]", "wiki/y"]
+    assert fm["tags"] == ["wiki/ai/rag", "literal, comma"]  # A8：含逗号引号元素不被 split 破坏
 
 
 # ============================================================================
@@ -895,7 +895,7 @@ def test_serialize_round_trip_scalars(tmp_path):
 
 def test_serialize_round_trip_inline_list(tmp_path):
     fm = {"id": "foo", "aliases": ["Compile-Time RAG", "编译期RAG", "ctrag"],
-          "tags": ["domain/ai/rag", "domain/architecture"]}
+          "tags": ["wiki/ai/rag", "wiki/architecture"]}
     out = _round_trip(fm)
     assert out["aliases"] == fm["aliases"]
     assert out["tags"] == fm["tags"]
@@ -927,11 +927,11 @@ def test_serialize_quotes_colon_space_value(tmp_path):
 
 def test_serialize_quotes_wikilink_element(tmp_path):
     """[[wikilink]] 以 [ 开头 → 引号（避免被当 inline list）。"""
-    fm = {"id": "foo", "aliases": ["[[x]]", "domain/y"]}
+    fm = {"id": "foo", "aliases": ["[[x]]", "wiki/y"]}
     text = _serialize_frontmatter(fm)
     assert '"[[x]]"' in text
     out = _round_trip(fm)
-    assert out["aliases"] == ["[[x]]", "domain/y"]
+    assert out["aliases"] == ["[[x]]", "wiki/y"]
 
 
 def test_serialize_canonical_field_order(tmp_path):
@@ -1000,12 +1000,12 @@ def test_build_topic_static_list_member_without_summary(tmp_path):
 
 def test_build_topic_dataview_canonical_format(tmp_path):
     """F4：zone② = canonical header + TABLE title,status,confidence FROM #tag WHERE!=slug SORT。"""
-    out = _build_topic_dataview("domain-ai-rag", "domain/ai/rag")
+    out = _build_topic_dataview("wiki-ai-rag", "wiki/ai/rag")
     assert out.startswith("## 成员卡（Dataview 表 · 人类扫全貌，实时刷新）")
     assert "```dataview" in out and "```" in out
     assert "TABLE title, status, confidence" in out
-    assert "FROM #domain/ai/rag" in out
-    assert 'WHERE file.name != "domain-ai-rag"' in out
+    assert "FROM #wiki/ai/rag" in out
+    assert 'WHERE file.name != "wiki-ai-rag"' in out
     assert "SORT file.name ASC" in out
 
 
@@ -1029,36 +1029,36 @@ def _topic_body_with(dv_block, static_section="", embed_section="## 核心导读
 
 def test_regen_topic_body_replaces_zone1_and_preserves_zone3(tmp_path):
     """F4：重生替换 zone①（含旧成员）+ zone②，zone③嵌入原样保留。"""
-    dv = '```dataview\nTABLE title\nFROM #domain/x\nWHERE file.name != "t1"\n```'
+    dv = '```dataview\nTABLE title\nFROM #wiki/x\nWHERE file.name != "t1"\n```'
     old_static = "## 静态成员卡\n\n- [[old]] — stale text\n- [[gone]] — removed\n"
     body = _topic_body_with(dv, static_section=old_static)
     members = [("alpha", "A 摘要"), ("beta", "B 摘要")]
-    new_body = _regen_topic_body("t1", "domain/x", members, body)
+    new_body = _regen_topic_body("t1", "wiki/x", members, body)
     assert "- [[alpha]] — A 摘要" in new_body
     assert "- [[beta]] — B 摘要" in new_body
     assert "stale text" not in new_body
     assert "[[gone]]" not in new_body
     assert "TABLE title, status, confidence" in new_body
-    assert "FROM #domain/x" in new_body
+    assert "FROM #wiki/x" in new_body
     assert "## 核心导读" in new_body
     assert "![[keep-a]]" in new_body
 
 
 def test_regen_topic_body_canonical_zone_headers(tmp_path):
     """F4：重生后 zone①② header 归一到 SCHEMA §6.4 canonical（即便旧 header 不同名）。"""
-    dv = "```dataview\nTABLE title FROM #domain/x\n```"
+    dv = "```dataview\nTABLE title FROM #wiki/x\n```"
     old_static = "## 静态成员卡（编译期双写，Agent 可读）\n\n- [[a]] — x\n"
     body = _topic_body_with(dv, static_section=old_static)
-    new_body = _regen_topic_body("t1", "domain/x", [("a", "x")], body)
+    new_body = _regen_topic_body("t1", "wiki/x", [("a", "x")], body)
     assert "## 成员卡（静态列表 · Agent 可读，编译期双写 · 全量）" in new_body
     assert "## 成员卡（Dataview 表 · 人类扫全貌，实时刷新）" in new_body
 
 
 def test_regen_topic_body_inserts_zone1_when_missing(tmp_path):
     """F4：缺 zone①（intro 直接接 DV）→ 重生补 zone①。"""
-    dv = "```dataview\nTABLE title FROM #domain/x\n```"
+    dv = "```dataview\nTABLE title FROM #wiki/x\n```"
     body = _topic_body_with(dv, static_section="")
-    new_body = _regen_topic_body("t1", "domain/x", [("a", "A 摘要")], body)
+    new_body = _regen_topic_body("t1", "wiki/x", [("a", "A 摘要")], body)
     assert "- [[a]] — A 摘要" in new_body
     assert "## 核心导读" in new_body
 
@@ -1066,16 +1066,16 @@ def test_regen_topic_body_inserts_zone1_when_missing(tmp_path):
 def test_regen_topic_body_no_dataview_returns_unchanged(tmp_path):
     """F4：无 Dataview 锚点 → body 原样返回（不重生；lint topic_structure 另报缺区）。"""
     body = "# T\n\nintro\n\n## 静态\n- [[a]]\n\n## 导读\n![[a]]\n"
-    new_body = _regen_topic_body("t1", "domain/x", [("a", "A")], body)
+    new_body = _regen_topic_body("t1", "wiki/x", [("a", "A")], body)
     assert new_body == body
 
 
 def test_regen_topic_body_preserves_intro_paragraphs(tmp_path):
     """F4：intro（# title + 段落，无 ## ）原样保留。"""
-    dv = "```dataview\nTABLE title FROM #domain/x\n```"
+    dv = "```dataview\nTABLE title FROM #wiki/x\n```"
     body = ("# T\n\n这是 intro 第一段。\n\n这是 intro 第二段。\n\n"
             "## 静态\n- [[a]] — x\n\n## 成员卡（Dataview 表）\n\n" + dv + "\n\n## 导读\n![[a]]\n")
-    new_body = _regen_topic_body("t1", "domain/x", [("a", "x")], body)
+    new_body = _regen_topic_body("t1", "wiki/x", [("a", "x")], body)
     assert "这是 intro 第一段。" in new_body
     assert "这是 intro 第二段。" in new_body
 
@@ -1102,7 +1102,7 @@ _FM_TEMPLATE = (
 )
 
 
-def _fm(slug, type="concept", tags="domain/x", status="stable",
+def _fm(slug, type="concept", tags="wiki/x", status="stable",
         confidence="high", updated="2026-07-13", title=None, summary="测试摘要"):
     """生成完整通用 frontmatter 文本（含 summary 共 10 必填字段齐）。
     与 test_lint.py._fm 同模板；不生成 type=topic / tag-of 等专属字段（brief §57）。"""
@@ -1116,10 +1116,10 @@ def _fm(slug, type="concept", tags="domain/x", status="stable",
 def test_find_topic_members_exact_and_subtag(tmp_path):
     """F4：成员 = tags 含 tag-of 或其子 tag（tag-of/...）；排除 topic 自身。"""
     v = tmp_path / "vault"; _setup_minimal_vault(v)
-    _write_card(v, "concepts", "exact", _fm("exact", tags="domain/x"), "# e\n")
-    _write_card(v, "concepts", "sub", _fm("sub", tags="domain/x/sub"), "# s\n")
-    _write_card(v, "concepts", "unrelated", _fm("unrelated", tags="domain/y"), "# u\n")
-    members = _find_topic_members(str(v), "domain/x", exclude_slug="t1")
+    _write_card(v, "concepts", "exact", _fm("exact", tags="wiki/x"), "# e\n")
+    _write_card(v, "concepts", "sub", _fm("sub", tags="wiki/x/sub"), "# s\n")
+    _write_card(v, "concepts", "unrelated", _fm("unrelated", tags="wiki/y"), "# u\n")
+    members = _find_topic_members(str(v), "wiki/x", exclude_slug="t1")
     slugs = [s for s, _ in members]
     assert "exact" in slugs and "sub" in slugs
     assert "unrelated" not in slugs
@@ -1129,9 +1129,9 @@ def test_find_topic_members_exact_and_subtag(tmp_path):
 def test_find_topic_members_sorted_by_slug(tmp_path):
     """F4：成员按 slug 字典序（确定性，与 Dataview SORT 一致）。"""
     v = tmp_path / "vault"; _setup_minimal_vault(v)
-    _write_card(v, "concepts", "zeta", _fm("zeta", tags="domain/x"), "# z\n")
-    _write_card(v, "concepts", "alpha", _fm("alpha", tags="domain/x"), "# a\n")
-    members = _find_topic_members(str(v), "domain/x", exclude_slug="t1")
+    _write_card(v, "concepts", "zeta", _fm("zeta", tags="wiki/x"), "# z\n")
+    _write_card(v, "concepts", "alpha", _fm("alpha", tags="wiki/x"), "# a\n")
+    members = _find_topic_members(str(v), "wiki/x", exclude_slug="t1")
     assert [s for s, _ in members] == ["alpha", "zeta"]
 
 
@@ -1139,8 +1139,8 @@ def test_find_topic_members_carries_summary(tmp_path):
     """F4：成员 tuple 含 summary（供 zone① 派生定位句）。"""
     v = tmp_path / "vault"; _setup_minimal_vault(v)
     _write_card(v, "concepts", "m1",
-                _fm("m1", tags="domain/x", summary="成员摘要文本"), "# m\n")
-    members = _find_topic_members(str(v), "domain/x", exclude_slug="t1")
+                _fm("m1", tags="wiki/x", summary="成员摘要文本"), "# m\n")
+    members = _find_topic_members(str(v), "wiki/x", exclude_slug="t1")
     assert members[0][1] == "成员摘要文本"
 
 
@@ -1148,12 +1148,12 @@ def test_regen_topics_two_zones_writes_and_returns_hashes(tmp_path):
     """F4：扫 topic 卡，重生 zone①②，写回磁盘，返回 {slug: new_hash}。"""
     v = tmp_path / "vault"; _setup_minimal_vault(v)
     _write_card(v, "concepts", "mem1",
-                _fm("mem1", tags="domain/x", summary="M1 摘要"), "# m1\n")
+                _fm("mem1", tags="wiki/x", summary="M1 摘要"), "# m1\n")
     topic_fm = ('id: t1\ntype: topic\ntitle: T1\nsummary: hub\naliases: []\n'
-                'tags: [domain/x]\ntag-of: domain/x\nstatus: stable\n'
+                'tags: [wiki/x]\ntag-of: wiki/x\nstatus: stable\n'
                 'confidence: high\ncreated: 2026-07-13\nupdated: 2026-07-13\nhash: ""')
     topic_body = ('# T1\n\nintro.\n\n## 静态\n- [[stale]] — old\n\n'
-                  '```dataview\nTABLE title FROM #domain/x\nWHERE file.name != "t1"\n```\n\n'
+                  '```dataview\nTABLE title FROM #wiki/x\nWHERE file.name != "t1"\n```\n\n'
                   '## 核心导读\n![[mem1]]\n')
     _write_card(v, "topics", "t1", topic_fm, topic_body)
     old_text = (v / "wiki" / "topics" / "t1.md").read_text(encoding="utf-8")
@@ -1170,13 +1170,13 @@ def test_regen_topics_two_zones_writes_and_returns_hashes(tmp_path):
 def test_regen_topics_two_zones_idempotent(tmp_path):
     """F4：二次重生无改动（已 canonical）→ 返回空 dict。"""
     v = tmp_path / "vault"; _setup_minimal_vault(v)
-    _write_card(v, "concepts", "mem1", _fm("mem1", tags="domain/x", summary="M1"), "# m\n")
+    _write_card(v, "concepts", "mem1", _fm("mem1", tags="wiki/x", summary="M1"), "# m\n")
     topic_fm = ('id: t1\ntype: topic\ntitle: T1\nsummary: hub\naliases: []\n'
-                'tags: [domain/x]\ntag-of: domain/x\nstatus: stable\n'
+                'tags: [wiki/x]\ntag-of: wiki/x\nstatus: stable\n'
                 'confidence: high\ncreated: 2026-07-13\nupdated: 2026-07-13\nhash: ""')
     topic_body = ('# T1\n\nintro.\n\n## 成员卡（静态列表 · Agent 可读，编译期双写 · 全量）\n\n'
                   '- [[mem1]] — M1\n\n'
-                  '```dataview\nTABLE title, status, confidence\nFROM #domain/x\n'
+                  '```dataview\nTABLE title, status, confidence\nFROM #wiki/x\n'
                   'WHERE file.name != "t1"\nSORT file.name ASC\n```\n\n'
                   '## 核心导读\n![[mem1]]\n')
     _write_card(v, "topics", "t1", topic_fm, topic_body)
@@ -1189,17 +1189,17 @@ def test_regen_topics_two_zones_skips_no_tagof(tmp_path):
     """F4：topic 无 tag-of → 跳过（不重生、不报错）。"""
     v = tmp_path / "vault"; _setup_minimal_vault(v)
     topic_fm = ('id: t1\ntype: topic\ntitle: T1\nsummary: hub\naliases: []\n'
-                'tags: [domain/x]\nstatus: stable\nconfidence: high\n'
+                'tags: [wiki/x]\nstatus: stable\nconfidence: high\n'
                 'created: 2026-07-13\nupdated: 2026-07-13\nhash: ""')
     _write_card(v, "topics", "t1", topic_fm,
-                '# T1\n\n```dataview\nTABLE title FROM #domain/x\n```\n')
+                '# T1\n\n```dataview\nTABLE title FROM #wiki/x\n```\n')
     assert _regen_topics_two_zones(str(v)) == {}
 
 
 def test_regen_topics_two_zones_skips_non_topic_and_no_dir(tmp_path):
     """F4：非 topic 卡不扫；wiki/topics/ 不存在 → 空（不崩）。"""
     v = tmp_path / "vault"; _setup_minimal_vault(v)
-    _write_card(v, "concepts", "c1", _fm("c1", tags="domain/x"), "# c\n")
+    _write_card(v, "concepts", "c1", _fm("c1", tags="wiki/x"), "# c\n")
     assert _regen_topics_two_zones(str(v)) == {}   # 无 topic 卡
     import shutil
     shutil.rmtree(v / "wiki" / "topics")
@@ -1209,7 +1209,7 @@ def test_regen_topics_two_zones_skips_non_topic_and_no_dir(tmp_path):
 def test_regen_topics_two_zones_skips_non_topic_card_in_topics_dir(tmp_path):
     """#8：topics/ 下混入非 topic 卡（type != topic）→ continue 跳过，不出现在 changed、不崩。"""
     v = tmp_path / "vault"; _setup_minimal_vault(v)
-    _write_card(v, "topics", "stray", _fm("stray", type="concept", tags="domain/x"), "# stray\n")
+    _write_card(v, "topics", "stray", _fm("stray", type="concept", tags="wiki/x"), "# stray\n")
     assert _regen_topics_two_zones(str(v)) == {}
 
 
@@ -1222,12 +1222,12 @@ def test_commit_regens_topic_after_member_committed(tmp_path):
     topic 卡 content_hash 同步进 manifest；updated 不 bump。"""
     v = tmp_path / "vault"; _setup_minimal_vault(v)
     _write_card(v, "concepts", "old-mem",
-                _fm("old-mem", tags="domain/x", summary="老成员摘要"), "# old\n")
+                _fm("old-mem", tags="wiki/x", summary="老成员摘要"), "# old\n")
     topic_fm = ('id: t1\ntype: topic\ntitle: T1\nsummary: hub\naliases: []\n'
-                'tags: [domain/x]\ntag-of: domain/x\nstatus: stable\n'
+                'tags: [wiki/x]\ntag-of: wiki/x\nstatus: stable\n'
                 'confidence: high\ncreated: 2026-07-13\nupdated: 2026-07-13\nhash: ""')
     topic_body = ('# T1\n\nintro.\n\n## 静态\n- [[old-mem]] — stale text\n\n'
-                  '```dataview\nTABLE title FROM #domain/x\nWHERE file.name != "t1"\n```\n\n'
+                  '```dataview\nTABLE title FROM #wiki/x\nWHERE file.name != "t1"\n```\n\n'
                   '## 核心导读\n![[old-mem]]\n')
     _write_card(v, "topics", "t1", topic_fm, topic_body)
     _write_manifest(v, {
@@ -1239,7 +1239,7 @@ def test_commit_regens_topic_after_member_committed(tmp_path):
                "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
     })
     new_fm = ('id: member-a\ntype: concept\ntitle: Member A\nsummary: 新成员摘要\n'
-              'aliases: []\ntags: [domain/x]\nstatus: stable\n'
+              'aliases: []\ntags: [wiki/x]\nstatus: stable\n'
               'created: 2026-07-13\nupdated: 2026-07-13\nhash: ""')
     _write_staging_full(v, "member-a", new_fm, body="# Member A\n")
     _write_journal(v, sid="cm1", card="member-a",
@@ -1266,13 +1266,13 @@ def test_commit_no_topics_noop(tmp_path):
 
 
 def test_commit_topic_member_change_reflected(tmp_path):
-    """F4：commit 新增一张 domain/x 成员卡 → topic 静态列表随之含新成员。"""
+    """F4：commit 新增一张 wiki/x 成员卡 → topic 静态列表随之含新成员。"""
     v = tmp_path / "vault"; _setup_minimal_vault(v)
     topic_fm = ('id: t1\ntype: topic\ntitle: T1\nsummary: hub\naliases: []\n'
-                'tags: [domain/x]\ntag-of: domain/x\nstatus: stable\n'
+                'tags: [wiki/x]\ntag-of: wiki/x\nstatus: stable\n'
                 'confidence: high\ncreated: 2026-07-13\nupdated: 2026-07-13\nhash: ""')
     topic_body = ('# T1\n\nintro.\n\n## 静态\n（暂无）\n\n'
-                  '```dataview\nTABLE title FROM #domain/x\nWHERE file.name != "t1"\n```\n\n'
+                  '```dataview\nTABLE title FROM #wiki/x\nWHERE file.name != "t1"\n```\n\n'
                   '## 核心导读\n![[switcher]]\n')
     _write_card(v, "topics", "t1", topic_fm, topic_body)
     _write_manifest(v, {
@@ -1281,7 +1281,7 @@ def test_commit_topic_member_change_reflected(tmp_path):
                "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
     })
     new_fm = ('id: switcher\ntype: concept\ntitle: Switcher\nsummary: 切换者\n'
-              'aliases: []\ntags: [domain/x]\nstatus: stable\n'
+              'aliases: []\ntags: [wiki/x]\nstatus: stable\n'
               'created: 2026-07-13\nupdated: 2026-07-13\nhash: ""')
     _write_staging_full(v, "switcher", new_fm, body="# S\n")
     _write_journal(v, sid="cs1", card="switcher",
@@ -1705,13 +1705,13 @@ def test_rename_replaces_links_and_skips_old(tmp_path):
     # old 卡：body 含 [[old]] 自引用
     old = v / "wiki" / "concepts" / "old.md"
     old.write_text("---\nid: old\ntype: concept\ntitle: Old\naliases: []\n"
-                   "tags: [domain/x]\nstatus: stable\nconfidence: high\n"
+                   "tags: [wiki/x]\nstatus: stable\nconfidence: high\n"
                    "created: 2026-07-18\nupdated: 2026-07-18\nhash: \"\"\n---\n"
                    "# Old\n自引用 [[old]]\n", encoding="utf-8")
     # 他卡引用 [[old]]
     other = v / "wiki" / "concepts" / "other.md"
     other.write_text("---\nid: other\ntype: concept\ntitle: Other\naliases: []\n"
-                     "tags: [domain/x]\nstatus: stable\nconfidence: high\n"
+                     "tags: [wiki/x]\nstatus: stable\nconfidence: high\n"
                      "created: 2026-07-18\nupdated: 2026-07-18\nhash: \"\"\n---\n"
                      "# Other\n引用 [[old]] 和 [[old|显示]]\n", encoding="utf-8")
     (v / "wiki" / "INDEX.md").write_text("# INDEX\n", encoding="utf-8")
@@ -1830,7 +1830,7 @@ def test_commit_writes_protocol_version(tmp_path, monkeypatch):
     (root / "raw" / "web").mkdir(parents=True)
     (root / "raw" / "web" / "a.md").write_text("src", encoding="utf-8")
     card = "---\nid: a\ntype: concept\ntitle: A\nsummary: sum\naliases: []\n" \
-           "tags: [domain/x]\nstatus: draft\nconfidence: medium\n" \
+           "tags: [wiki/x]\nstatus: draft\nconfidence: medium\n" \
            "created: 2026-07-18\nupdated: 2026-07-18\nhash: h\n---\n# A\nbody [[b]]\n"
     staging = root / ".staging" / "a.md"
     staging.write_text(card, encoding="utf-8")
@@ -1852,7 +1852,7 @@ def test_sync_writes_protocol_version(tmp_path):
     (root / "wiki" / "concepts").mkdir(parents=True)
     (root / "wiki" / "concepts" / "m.md").write_text(
         "---\nid: m\ntype: concept\ntitle: M\nsummary: s\naliases: []\n"
-        "tags: [domain/x]\nstatus: draft\nconfidence: medium\n"
+        "tags: [wiki/x]\nstatus: draft\nconfidence: medium\n"
         "created: 2026-07-18\nupdated: 2026-07-18\nhash: h\n---\n# M\nbody\n",
         encoding="utf-8")
     new = compile.sync_manifest(str(root))
@@ -1913,7 +1913,7 @@ def test_migrate_protocol_version_backfills(tmp_path):
     (root / "wiki" / "concepts").mkdir(parents=True)
     (root / "wiki" / "concepts" / "a.md").write_text(
         "---\nid: a\ntype: concept\ntitle: A\nsummary: s\naliases: []\n"
-        "tags: [domain/x]\nstatus: stable\nconfidence: high\n"
+        "tags: [wiki/x]\nstatus: stable\nconfidence: high\n"
         "created: 2026-07-18\nupdated: 2026-07-18\nhash: h\n---\n# A\nbody\n",
         encoding="utf-8")
     compile._write_manifest(root, {"a": {"type": "concept", "content_hash": "x"}})  # 无 protocol_version
@@ -1932,7 +1932,7 @@ def test_migrate_protocol_version_force_refreshes_stale(tmp_path):
     (root / "wiki" / "concepts").mkdir(parents=True)
     (root / "wiki" / "concepts" / "a.md").write_text(
         "---\nid: a\ntype: concept\ntitle: A\nsummary: s\naliases: []\n"
-        "tags: [domain/x]\nstatus: stable\nconfidence: high\n"
+        "tags: [wiki/x]\nstatus: stable\nconfidence: high\n"
         "created: 2026-07-18\nupdated: 2026-07-18\nhash: h\n---\n# A\nbody\n",
         encoding="utf-8")
     current = compile.compute_protocol_version()
@@ -2172,12 +2172,12 @@ def test_load_config_parses_domain_overrides_block(tmp_path):
     root = tmp_path
     (root / "config").write_text(
         "compile_batch_limit: 5\nstale_days_default: 30\n"
-        'domain_overrides:\n  "domain/ai/*": 60\n  "domain/math/*": 365\n',
+        'domain_overrides:\n  "wiki/ai/*": 60\n  "wiki/math/*": 365\n',
         encoding="utf-8")
     cfg = compile._load_config(str(root))
     assert cfg["compile_batch_limit"] == 5
     assert cfg["stale_days_default"] == 30
-    assert cfg["domain_overrides"] == {"domain/ai/*": 60, "domain/math/*": 365}  # dict，非 ""
+    assert cfg["domain_overrides"] == {"wiki/ai/*": 60, "wiki/math/*": 365}  # dict，非 ""
 
 
 def test_doc_adapter_version_nonblank():
@@ -2688,10 +2688,10 @@ def test_find_related_tag_exact_and_prefix(tmp_path):
     _write_staging_card(root, "base", type="concept", title="Base")
     # 直接改 staging frontmatter 不便——用整文件写
     (root / ".staging" / "base.md").write_text(
-        "---\nid: base\ntype: concept\ntitle: Base\ntags: [domain/ai/eval]\n---\n# Base\n", encoding="utf-8")
-    _write_card(root, "concepts", "exact", "id: exact\ntype: concept\ntitle: E\ntags: [domain/ai/eval]", "# E\n")
-    _write_card(root, "concepts", "parent", "id: parent\ntype: concept\ntitle: P\ntags: [domain/ai]", "# P\n")
-    _write_card(root, "concepts", "other", "id: other\ntype: concept\ntitle: O\ntags: [domain/tooling]", "# O\n")
+        "---\nid: base\ntype: concept\ntitle: Base\ntags: [wiki/ai/eval]\n---\n# Base\n", encoding="utf-8")
+    _write_card(root, "concepts", "exact", "id: exact\ntype: concept\ntitle: E\ntags: [wiki/ai/eval]", "# E\n")
+    _write_card(root, "concepts", "parent", "id: parent\ntype: concept\ntitle: P\ntags: [wiki/ai]", "# P\n")
+    _write_card(root, "concepts", "other", "id: other\ntype: concept\ntitle: O\ntags: [wiki/tooling]", "# O\n")
     res = find_related(str(root), "base")
     slugs = {r["slug"]: r["signals"] for r in res}
     assert "tag" in slugs["exact"] and "tag" in slugs["parent"]   # 精确 + 前缀
@@ -2737,9 +2737,9 @@ def test_find_related_sorted_by_signal_count(tmp_path):
     root = _setup_minimal_vault(tmp_path)
     (root / ".staging").mkdir()   # _setup_minimal_vault 不建 .staging，直写前须建（对齐既有先例）
     (root / ".staging" / "base.md").write_text(
-        "---\nid: base\ntype: concept\ntitle: Quantization\ntags: [domain/ai/deploy]\naliases: [Quant]\n---\n# Q\n", encoding="utf-8")
-    _write_card(root, "concepts", "two", "id: two\ntype: concept\ntitle: Quantization Methods\ntags: [domain/ai/deploy]\naliases: []", "# 2\n")
-    _write_card(root, "concepts", "one", "id: one\ntype: concept\ntitle: Other\ntags: [domain/ai/deploy]\naliases: []", "# 1\n")
+        "---\nid: base\ntype: concept\ntitle: Quantization\ntags: [wiki/ai/deploy]\naliases: [Quant]\n---\n# Q\n", encoding="utf-8")
+    _write_card(root, "concepts", "two", "id: two\ntype: concept\ntitle: Quantization Methods\ntags: [wiki/ai/deploy]\naliases: []", "# 2\n")
+    _write_card(root, "concepts", "one", "id: one\ntype: concept\ntitle: Other\ntags: [wiki/ai/deploy]\naliases: []", "# 1\n")
     res = find_related(str(root), "base")
     assert res[0]["slug"] == "two"          # 2 信号（tag+title）排前
     assert [r["slug"] for r in res[1:]] == ["one"]  # 同数按字典序
@@ -2752,8 +2752,8 @@ def test_find_related_no_card_returns_empty(tmp_path):
 def test_find_related_cli_routes(tmp_path):
     from compile import main
     root = _setup_minimal_vault(tmp_path)
-    _write_card(root, "concepts", "c", "id: c\ntype: concept\ntitle: T\ntags: [domain/ai]", "# T\n")
-    _write_card(root, "concepts", "peer", "id: peer\ntype: concept\ntitle: P\ntags: [domain/ai]", "# P\n")
+    _write_card(root, "concepts", "c", "id: c\ntype: concept\ntitle: T\ntags: [wiki/ai]", "# T\n")
+    _write_card(root, "concepts", "peer", "id: peer\ntype: concept\ntitle: P\ntags: [wiki/ai]", "# P\n")
     assert main(["--find-related", "c", str(root)]) == 0
     assert main(["--find-related"]) == 1                # 真正缺参（positionals 空 → rc=1；审查 C2 修订）
     import os, io, contextlib
@@ -2836,26 +2836,26 @@ def test_topic_placeholder_zone_regen_e2e(tmp_path):
     """B5 端到端：新 topic 按合法占位形态（zone① 标题+占位行 / zone② 完整 Dataview / zone③ 导读）
     → commit → F4 重生三区完整、占位行消失、成员填充。"""
     root = _setup_minimal_vault(tmp_path)
-    # 成员卡：tag domain/ai/rag
+    # 成员卡：tag wiki/ai/rag
     _write_card(root, "concepts", "member-a",
-                "id: member-a\ntype: concept\ntitle: A\nsummary: 成员A定位\ntags: [domain/ai/rag]\nupdated: 2026-08-01",
+                "id: member-a\ntype: concept\ntitle: A\nsummary: 成员A定位\ntags: [wiki/ai/rag]\nupdated: 2026-08-01",
                 "# A\n")
     # topic staging：合法占位形态
-    body = ("# 主题：domain/ai/rag\n\n（本页是 domain/ai/rag 枢纽页。）\n\n"
+    body = ("# 主题：wiki/ai/rag\n\n（本页是 wiki/ai/rag 枢纽页。）\n\n"
             "## 成员卡（静态列表 · Agent 可读，编译期双写 · 全量）\n\n"
             "（成员列表由 commit F4 机械重生填充）\n\n"
             "## 成员卡（Dataview 表 · 人类扫全貌，实时刷新）\n\n"
-            "```dataview\nTABLE title, status, confidence\nFROM #domain/ai/rag\n"
-            "WHERE file.name != \"domain-ai-rag\"\nSORT file.name ASC\n```\n\n"
+            "```dataview\nTABLE title, status, confidence\nFROM #wiki/ai/rag\n"
+            "WHERE file.name != \"wiki-ai-rag\"\nSORT file.name ASC\n```\n\n"
             "## 核心导读（正文嵌入 · 人类精读，agent 自选若干）\n\n![[member-a]]\n")
-    _write_staging_full(root, "domain-ai-rag",
-                        "id: domain-ai-rag\ntype: topic\ntitle: 主题：domain/ai/rag\n"
-                        "summary: domain/ai/rag 枢纽页\ntags: [domain/ai/rag]\n"
-                        "tag-of: domain/ai/rag\nupdated: 2026-08-01", body)
+    _write_staging_full(root, "wiki-ai-rag",
+                        "id: wiki-ai-rag\ntype: topic\ntitle: 主题：wiki/ai/rag\n"
+                        "summary: wiki/ai/rag 枢纽页\ntags: [wiki/ai/rag]\n"
+                        "tag-of: wiki/ai/rag\nupdated: 2026-08-01", body)
     from compile import commit_session, journal_append
-    journal_append(str(root), "s1", "domain-ai-rag", "created")
+    journal_append(str(root), "s1", "wiki-ai-rag", "created")
     commit_session("s1", str(root))
-    out = (root / "wiki" / "topics" / "domain-ai-rag.md").read_text(encoding="utf-8")
+    out = (root / "wiki" / "topics" / "wiki-ai-rag.md").read_text(encoding="utf-8")
     assert "（成员列表由 commit F4 机械重生填充）" not in out   # 占位被替换
     assert "[[member-a]] — 成员A定位" in out                   # 成员 + 定位句（派生 summary）
     assert "![[member-a]]" in out                              # zone ③ 保留
@@ -2864,17 +2864,17 @@ def test_topic_bare_placeholder_not_stripped(tmp_path):
     """B5 对照：裸文本占位（无 ## 头错误形态）不被剥除——钉住剥除行为，防未来误改协议措辞。"""
     root = _setup_minimal_vault(tmp_path)
     _write_card(root, "concepts", "member-a",
-                "id: member-a\ntype: concept\ntitle: A\nsummary: 定位\ntags: [domain/ai/rag]\nupdated: 2026-08-01", "# A\n")
-    body = ("# 主题：domain/ai/rag\n\n（简介。）\n\n（成员列表由 commit F4 机械重生填充）\n\n"
+                "id: member-a\ntype: concept\ntitle: A\nsummary: 定位\ntags: [wiki/ai/rag]\nupdated: 2026-08-01", "# A\n")
+    body = ("# 主题：wiki/ai/rag\n\n（简介。）\n\n（成员列表由 commit F4 机械重生填充）\n\n"
             "## 成员卡（Dataview 表 · 人类扫全貌，实时刷新）\n\n"
-            "```dataview\nTABLE title, status, confidence\nFROM #domain/ai/rag\n"
-            "WHERE file.name != \"domain-ai-rag\"\nSORT file.name ASC\n```\n\n"
+            "```dataview\nTABLE title, status, confidence\nFROM #wiki/ai/rag\n"
+            "WHERE file.name != \"wiki-ai-rag\"\nSORT file.name ASC\n```\n\n"
             "## 核心导读（正文嵌入 · 人类精读，agent 自选若干）\n\n![[member-a]]\n")
-    _write_staging_full(root, "domain-ai-rag",
-                        "id: domain-ai-rag\ntype: topic\ntitle: T\nsummary: s\n"
-                        "tags: [domain/ai/rag]\ntag-of: domain/ai/rag\nupdated: 2026-08-01", body)
+    _write_staging_full(root, "wiki-ai-rag",
+                        "id: wiki-ai-rag\ntype: topic\ntitle: T\nsummary: s\n"
+                        "tags: [wiki/ai/rag]\ntag-of: wiki/ai/rag\nupdated: 2026-08-01", body)
     from compile import commit_session, journal_append
-    journal_append(str(root), "s1", "domain-ai-rag", "created")
+    journal_append(str(root), "s1", "wiki-ai-rag", "created")
     commit_session("s1", str(root))
-    out = (root / "wiki" / "topics" / "domain-ai-rag.md").read_text(encoding="utf-8")
+    out = (root / "wiki" / "topics" / "wiki-ai-rag.md").read_text(encoding="utf-8")
     assert "（成员列表由 commit F4 机械重生填充）" in out      # 裸占位残留（错误形态的既定行为）

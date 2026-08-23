@@ -66,7 +66,7 @@ _FM_TEMPLATE = (
 )
 
 
-def _fm(slug, type="concept", tags="domain/x", status="stable",
+def _fm(slug, type="concept", tags="wiki/x", status="stable",
         confidence="high", updated="2026-07-13", title=None, summary="测试摘要"):
     """生成完整通用 frontmatter 文本（含 summary 共 10 必填字段齐）。"""
     return _FM_TEMPLATE.format(
@@ -82,15 +82,15 @@ def _fm(slug, type="concept", tags="domain/x", status="stable",
 
 def test_lint_orphan_brokenlink_missingmeta_tagdup(tmp_path):
     # 建卡：1 张 concept 孤儿卡（0 入链，非 topic/source）+ 1 张含 [[nonexistent]] 断链 +
-    #       1 张无 frontmatter + 1 张 tags 含 domain/AI 与另一张 domain/ai 近重复
+    #       1 张无 frontmatter + 1 张 tags 含 wiki/AI 与另一张 wiki/ai 近重复
     v = _setup_lint_vault(tmp_path / "vault")
     _write_card(v, "concepts", "orphan1", _fm("orphan1"), "# orphan1\n正文无出链\n")
     _write_card(v, "concepts", "withbroken", _fm("withbroken"),
                 "# wb\n链到 [[nonexistent]]\n")
     _write_card(v, "concepts", "nofm", None, "# 无 frontmatter\n正文\n")  # None → 无 ---
     # 注意：Windows FS 大小写不敏感，两张 tag-dup 卡须用不同 slug（否则文件名碰撞）。
-    _write_card(v, "concepts", "tagalpha", _fm("tagalpha", tags="domain/AI"), "# a\n")
-    _write_card(v, "concepts", "tagbeta", _fm("tagbeta", tags="domain/ai"), "# b\n")
+    _write_card(v, "concepts", "tagalpha", _fm("tagalpha", tags="wiki/AI"), "# a\n")
+    _write_card(v, "concepts", "tagbeta", _fm("tagbeta", tags="wiki/ai"), "# b\n")
     rules = {f["rule"] for f in run_lint(str(tmp_path / "vault"))}
     assert {"orphan", "broken_link", "missing_frontmatter", "tag_near_dup"} <= rules
 
@@ -131,9 +131,9 @@ def test_lint_topic_source_exempt_from_orphan(tmp_path):
     # 建 topic 卡 + source 卡（均 0 入链）→ 不报 orphan
     v = _setup_lint_vault(tmp_path / "vault")
     _write_card(v, "topics", "topic1",
-                _fm("topic1", type="topic", tags="domain/x"), "# topic1\n无出链\n")
+                _fm("topic1", type="topic", tags="wiki/x"), "# topic1\n无出链\n")
     _write_card(v, "sources", "source1",
-                _fm("source1", type="source", tags="domain/x"), "# source1\n无出链\n")
+                _fm("source1", type="source", tags="wiki/x"), "# source1\n无出链\n")
     findings = run_lint(str(tmp_path / "vault"))
     assert all(f["rule"] != "orphan" for f in findings)
 
@@ -154,7 +154,7 @@ def test_lint_dataview_block_not_counted_as_inbound(tmp_path):
     v = _setup_lint_vault(tmp_path / "vault")
     _write_card(v, "concepts", "A", _fm("A"), "# A\n无入链\n")
     _write_card(v, "concepts", "C", _fm("C"),
-                "# C\n```dataview\nlist from #domain/x\n[[A]]\n```\n正文不含双链\n")
+                "# C\n```dataview\nlist from #wiki/x\n[[A]]\n```\n正文不含双链\n")
     findings = run_lint(str(tmp_path / "vault"))
     # A 唯一"入链"来自 C 的 dataview 块，不计 → A 仍孤儿
     assert any(f["rule"] == "orphan" and f["slug"] == "A" for f in findings)
@@ -166,7 +166,7 @@ def test_lint_broken_link_dataview_block_exempt(tmp_path):
     # （与 test_lint_dataview_block_not_counted_as_inbound 的入链豁免对称。）
     v = _setup_lint_vault(tmp_path / "vault")
     _write_card(v, "concepts", "withdv", _fm("withdv"),
-                "# wb\n```dataview\nlist from #domain/x\n[[nonexistent]]\n```\n正文无双链\n")
+                "# wb\n```dataview\nlist from #wiki/x\n[[nonexistent]]\n```\n正文无双链\n")
     findings = run_lint(str(tmp_path / "vault"))
     assert all(not (f["rule"] == "broken_link" and f["slug"] == "withdv")
                for f in findings)
@@ -244,7 +244,7 @@ def test_lint_summary_non_string_no_crash(tmp_path):
 def _topic_fm(slug="t1", title="T"):
     """topic 卡完整 frontmatter（含 summary）。"""
     return (f"id: {slug}\ntype: topic\ntitle: {title}\nsummary: 主题枢纽\n"
-            f"aliases: []\ntags: [domain/ai/rag]\ntag-of: domain/ai/rag\n"
+            f"aliases: []\ntags: [wiki/ai/rag]\ntag-of: wiki/ai/rag\n"
             f"status: stable\nconfidence: high\ncreated: 2026-07-13\n"
             f'updated: 2026-07-13\nhash: ""')
 
@@ -268,7 +268,7 @@ def test_topic_structure_missing_dataview(tmp_path):
 def test_topic_structure_missing_embed(tmp_path):
     """缺 ![[ ]] 嵌入 → 报 topic_structure。"""
     v = _setup_topic_vault(tmp_path)
-    body = "# T\n## 静态\n- [[a]]\n```dataview\nTABLE title FROM #domain/ai/rag\n```\n"  # 缺嵌入
+    body = "# T\n## 静态\n- [[a]]\n```dataview\nTABLE title FROM #wiki/ai/rag\n```\n"  # 缺嵌入
     _write_card(v, "topics", "t2", _topic_fm("t2"), body)
     findings = run_lint(str(tmp_path / "vault"))
     assert any(f["rule"] == "topic_structure" and f["slug"] == "t2" for f in findings)
@@ -277,7 +277,7 @@ def test_topic_structure_missing_embed(tmp_path):
 def test_topic_structure_missing_static_link(tmp_path):
     """缺非围栏区静态 [[ ]] → 报 topic_structure（![[ 不算静态列表链接）。"""
     v = _setup_topic_vault(tmp_path)
-    body = "# T\n```dataview\nTABLE title FROM #domain/ai/rag\n```\n## 导读\n![[a]]\n"  # 缺静态 [[]]
+    body = "# T\n```dataview\nTABLE title FROM #wiki/ai/rag\n```\n## 导读\n![[a]]\n"  # 缺静态 [[]]
     _write_card(v, "topics", "t3", _topic_fm("t3"), body)
     findings = run_lint(str(tmp_path / "vault"))
     assert any(f["rule"] == "topic_structure" and f["slug"] == "t3" for f in findings)
@@ -287,7 +287,7 @@ def test_topic_structure_compliant_not_reported(tmp_path):
     """三区齐全 → 不报 topic_structure。"""
     v = _setup_topic_vault(tmp_path)
     body = ("# T\n## 静态\n- [[a]]\n"
-            "```dataview\nTABLE title FROM #domain/ai/rag\n```\n"
+            "```dataview\nTABLE title FROM #wiki/ai/rag\n```\n"
             "## 导读\n![[a]]\n")
     _write_card(v, "topics", "t4", _topic_fm("t4"), body)
     findings = run_lint(str(tmp_path / "vault"))
@@ -299,7 +299,7 @@ def test_topic_structure_compliant_not_reported(tmp_path):
 # ============================================================================
 
 
-def _topic_card_fm(slug="t1", tag_of="domain/x"):
+def _topic_card_fm(slug="t1", tag_of="wiki/x"):
     """topic 卡完整 frontmatter（含 summary / tag-of）。"""
     return (f"id: {slug}\ntype: topic\ntitle: {slug.upper()}\nsummary: hub\n"
             f"aliases: []\ntags: [{tag_of}]\ntag-of: {tag_of}\nstatus: stable\n"
@@ -310,9 +310,9 @@ def test_refresh_topics_regens_zone1(tmp_path, monkeypatch):
     """F4：--refresh-topics 重生 topic 卡 zone①（成员派生 summary）；rc=0。"""
     v = _setup_lint_vault(tmp_path / "vault")
     _write_card(v, "concepts", "mem1",
-                _fm("mem1", tags="domain/x", summary="M1 摘要"), "# m1\n")
+                _fm("mem1", tags="wiki/x", summary="M1 摘要"), "# m1\n")
     topic_body = ('# T1\n\nintro.\n\n## 静态\n- [[stale]] — old\n\n'
-                  '```dataview\nTABLE title FROM #domain/x\nWHERE file.name != "t1"\n```\n\n'
+                  '```dataview\nTABLE title FROM #wiki/x\nWHERE file.name != "t1"\n```\n\n'
                   '## 核心导读\n![[mem1]]\n')
     _write_card(v, "topics", "t1", _topic_card_fm(), topic_body)
     rc = lint.main(["--refresh-topics", str(v)])
@@ -326,9 +326,9 @@ def test_refresh_topics_regens_zone1(tmp_path, monkeypatch):
 def test_refresh_topics_syncs_manifest(tmp_path, monkeypatch):
     """F4：--refresh-topics 改动 topic 卡 → manifest content_hash 同步到新磁盘字节。"""
     v = _setup_lint_vault(tmp_path / "vault")
-    _write_card(v, "concepts", "mem1", _fm("mem1", tags="domain/x", summary="M1"), "# m\n")
+    _write_card(v, "concepts", "mem1", _fm("mem1", tags="wiki/x", summary="M1"), "# m\n")
     topic_body = ('# T1\n\n## 静态\n- [[stale]] — old\n\n'
-                  '```dataview\nTABLE title FROM #domain/x\nWHERE file.name != "t1"\n```\n\n'
+                  '```dataview\nTABLE title FROM #wiki/x\nWHERE file.name != "t1"\n```\n\n'
                   '## 核心导读\n![[mem1]]\n')
     _write_card(v, "topics", "t1", _topic_card_fm(), topic_body)
     _write_manifest(v, {
@@ -354,9 +354,9 @@ def test_refresh_topics_no_topics_rc0(tmp_path, monkeypatch):
 def test_refresh_topics_idempotent_manifest_unchanged(tmp_path, monkeypatch):
     """F4：二次 --refresh-topics（已 canonical）→ manifest 内容不变。"""
     v = _setup_lint_vault(tmp_path / "vault")
-    _write_card(v, "concepts", "mem1", _fm("mem1", tags="domain/x", summary="M1"), "# m\n")
+    _write_card(v, "concepts", "mem1", _fm("mem1", tags="wiki/x", summary="M1"), "# m\n")
     topic_body = ('# T1\n\n## 静态\n- [[mem1]] — M1\n\n'
-                  '```dataview\nTABLE title FROM #domain/x\nWHERE file.name != "t1"\n```\n\n'
+                  '```dataview\nTABLE title FROM #wiki/x\nWHERE file.name != "t1"\n```\n\n'
                   '## 核心导读\n![[mem1]]\n')
     _write_card(v, "topics", "t1", _topic_card_fm(), topic_body)
     lint.main(["--refresh-topics", str(v)])
@@ -506,12 +506,12 @@ def test_protocol_stale_flags_outdated(tmp_path, monkeypatch):
     root = _setup_lint_vault(tmp_path)
     (root / "wiki" / "concepts" / "a.md").write_text(
         "---\nid: a\ntype: concept\ntitle: A\nsummary: s\naliases: []\n"
-        "tags: [domain/x]\nstatus: stable\nconfidence: high\n"
+        "tags: [wiki/x]\nstatus: stable\nconfidence: high\n"
         "created: 2026-07-18\nupdated: 2026-07-18\nhash: h\n---\n# A\nbody [[b]]\n",
         encoding="utf-8")
     (root / "wiki" / "concepts" / "b.md").write_text(
         "---\nid: b\ntype: concept\ntitle: B\nsummary: s\naliases: []\n"
-        "tags: [domain/x]\nstatus: stable\nconfidence: high\n"
+        "tags: [wiki/x]\nstatus: stable\nconfidence: high\n"
         "created: 2026-07-18\nupdated: 2026-07-18\nhash: h\n---\n# B\nbody\n",
         encoding="utf-8")
     current = compile.compute_protocol_version()
@@ -530,7 +530,7 @@ def test_protocol_stale_clean_when_current(tmp_path):
     root = _setup_lint_vault(tmp_path)
     (root / "wiki" / "concepts" / "a.md").write_text(
         "---\nid: a\ntype: concept\ntitle: A\nsummary: s\naliases: []\n"
-        "tags: [domain/x]\nstatus: stable\nconfidence: high\n"
+        "tags: [wiki/x]\nstatus: stable\nconfidence: high\n"
         "created: 2026-07-18\nupdated: 2026-07-18\nhash: h\n---\n# A\nbody\n",
         encoding="utf-8")
     current = compile.compute_protocol_version()
@@ -546,7 +546,7 @@ def test_protocol_stale_flags_missing_version(tmp_path):
     root = _setup_lint_vault(tmp_path)
     (root / "wiki" / "concepts" / "a.md").write_text(
         "---\nid: a\ntype: concept\ntitle: A\nsummary: s\naliases: []\n"
-        "tags: [domain/x]\nstatus: stable\nconfidence: high\n"
+        "tags: [wiki/x]\nstatus: stable\nconfidence: high\n"
         "created: 2026-07-18\nupdated: 2026-07-18\nhash: h\n---\n# A\nbody\n",
         encoding="utf-8")
     # 无 protocol_version 键（老格式历史条目）
@@ -570,11 +570,11 @@ def test_protocol_stale_e2e_protocol_change(tmp_path, monkeypatch):
     # protocol_stale 测模板——缺字段会被 missing_frontmatter 分支跳过，验不到 stale）
     (root / "wiki/concepts/a.md").write_text(
         "---\nid: a\ntype: concept\ntitle: A\nsummary: s\naliases: []\n"
-        "tags: [domain/x]\nstatus: stable\nconfidence: high\n"
+        "tags: [wiki/x]\nstatus: stable\nconfidence: high\n"
         "created: 2026-07-18\nupdated: 2026-07-18\nhash: h\n---\n# A\nbody\n", encoding="utf-8")
     (root / "wiki/concepts/b.md").write_text(
         "---\nid: b\ntype: concept\ntitle: B\nsummary: s\naliases: []\n"
-        "tags: [domain/x]\nstatus: stable\nconfidence: high\n"
+        "tags: [wiki/x]\nstatus: stable\nconfidence: high\n"
         "created: 2026-07-18\nupdated: 2026-07-18\nhash: h\n---\n# B\nbody\n", encoding="utf-8")
     compile._write_manifest(root, {"a": {"type": "concept", "protocol_version": pv0},
                                    "b": {"type": "concept", "protocol_version": pv0}})
@@ -960,11 +960,11 @@ def test_alias_conflict(tmp_path):
     plan 前置门已检测并剔除；本 rule 是 lint 日常兜底——堵「落盘后 lint 看不见」盲区。"""
     root = _setup_lint_vault(tmp_path / "vault")
     fm_a = ('id: a\ntype: concept\ntitle: A\nsummary: 概念a\n'
-            'aliases: [Flash Attention]\ntags: [domain/x]\n'
+            'aliases: [Flash Attention]\ntags: [wiki/x]\n'
             'status: stable\nconfidence: medium\ncreated: 2026-08-09\n'
             'updated: 2026-08-09\nhash: ""')
     fm_b = ('id: b\ntype: concept\ntitle: B\nsummary: 概念b\n'
-            'aliases: [flash attention]\ntags: [domain/x]\n'
+            'aliases: [flash attention]\ntags: [wiki/x]\n'
             'status: stable\nconfidence: medium\ncreated: 2026-08-09\n'
             'updated: 2026-08-09\nhash: ""')
     _write_card(root, "concepts", "a", fm_a)
