@@ -39,7 +39,7 @@ id: <slug>
 type: concept                       # 或 howto（按内容）
 title: <模式 / 指南标题>
 aliases: [...]
-tags: [...]                         # 3–8 个，含 domain/code/<lang> 命名空间
+tags: [...]                         # 3–8 个，含 wiki/code/<lang> 命名空间
 status: stable
 confidence: <high|medium|low>       # 主流实践=high；特定场景=medium
 created: YYYY-MM-DD
@@ -66,12 +66,12 @@ hash: <sha256-of-primary-raw>
 |----|----------|
 | 标题来源 | 首个注释 docstring / `<h1>`；无则模式一句话概括 |
 | 摘要长度 | ≤200 字 |
-| tag 数量 | 3–8 个（建议含 `domain/code/<lang>`） |
+| tag 数量 | 3–8 个（建议含 `wiki/code/<lang>`） |
 | frontmatter 必填 | SCHEMA §5 通用 10 字段（concept / howto 均无专属字段） |
 | slug 来源 | 模式英文名 → kebab-case |
 
 ## TODO(T4-充实)
 
 - [ ] 代码块保留规则（保留关键片段 vs 仅引用路径）
-- [ ] 语言标签命名空间约定（`domain/code/python` 等）
+- [ ] 语言标签命名空间约定（`wiki/code/python` 等）
 - [ ] concept vs howto 触发判据细化

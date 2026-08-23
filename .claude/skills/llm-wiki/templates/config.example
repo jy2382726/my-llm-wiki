@@ -21,4 +21,4 @@ stale_days_default: 90
 # 否则 fallback stale_days_default。
 # 首轮初值（T4 · RAG 主题）：AI 领域变化快，缩短 stale 阈值；其余 fallback stale_days_default(90)。
 domain_overrides:
-  "domain/ai/*": 60
+  "wiki/ai/*": 60

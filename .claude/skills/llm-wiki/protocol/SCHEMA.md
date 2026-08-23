@@ -90,22 +90,22 @@
 
 **命名规范（锁定）**：
 
-1. **只允许嵌套命名空间**（`domain/ai/rag`），**禁止裸 tag**（`rag`）——避免大小写 / 同义词爆炸。
-2. tag 由 `lint.py` 巡检**近重复**（`domain/AI` vs `domain/ai`）。
+1. **只允许嵌套命名空间**（`wiki/ai/rag`），**禁止裸 tag**（`rag`）——避免大小写 / 同义词爆炸。
+2. tag 由 `lint.py` 巡检**近重复**（`wiki/AI` vs `wiki/ai`）。
 3. **aliases 与 tags 分工**：别名 = 卡的其他名字；tag = 卡的归属语境。**不混用**。
 4. 新增 tag 无需审批；lint 定期报告复查合并 / 拆分。
 
-**种子示例（参考，非预设词表；随用随长）**：`domain/ai` `domain/knowledge-base` `domain/tooling` `status/draft` `status/stable` `status/stale`。
+**种子示例（参考，非预设词表；随用随长）**：`wiki/ai` `wiki/knowledge-base` `wiki/tooling` `status/draft` `status/stable` `status/stale`。
 
-> 预设 domain 词表属实施期决策（首轮 ingest 后定），本文档**不预设**。
+> 预设 wiki 词表属实施期决策（首轮 ingest 后定），本文档**不预设**。
 
-**首轮 ingest 实际产生的 domain 词表种子**（T4 · RAG 主题 · 2026-07-13；随用随长，非锁死）：
+**首轮 ingest 实际产生的 wiki 词表种子**（T4 · RAG 主题 · 2026-07-13；随用随长，非锁死）：
 
-- `domain/ai/{embedding,llm,nlp,rag,reranking,retrieval,search}` — AI/ML 领域
-- `domain/source/{blog,code,forum,paper}` — 来源类型（对应 web/paper/code/chat 四类 raw）
-- `domain/code/python` — 编程语言
-- `domain/tooling/sentence-transformers` — 工具 / 库
-- `domain/anthropic` `domain/method` `domain/debate` — 组织 / 内容性质
+- `wiki/ai/{embedding,llm,nlp,rag,reranking,retrieval,search}` — AI/ML 领域
+- `wiki/source/{blog,code,forum,paper}` — 来源类型（对应 web/paper/code/chat 四类 raw）
+- `wiki/code/python` — 编程语言
+- `wiki/tooling/sentence-transformers` — 工具 / 库
+- `wiki/anthropic` `wiki/method` `wiki/debate` — 组织 / 内容性质
 
 ---
 
@@ -150,7 +150,7 @@ type: concept                           # concept|entity|source|topic|comparison
 title: 编译时 RAG
 summary: 用 LLM 当编译器，把原始文档一次性编译成结构化双链知识卡，查询时只读 wiki
 aliases: [Compile-Time RAG, 编译期RAG, ctrag]
-tags: [domain/ai/rag, domain/architecture]
+tags: [wiki/ai/rag, wiki/architecture]
 # sources: [raw/papers/<id>.md]         # 仅 source 类型必填、反向链到 raw；本卡为 concept，不带
 status: stable                          # draft|stable|stale（生命周期）
 confidence: high                        # high|medium|low（认知可靠度，与 status 正交）
@@ -235,7 +235,7 @@ type: concept
 title: 编译时 RAG
 summary: 用 LLM 当编译器，把文档一次性编译成双链知识卡，查询只读 wiki
 aliases: [Compile-Time RAG, 编译期RAG, ctrag]
-tags: [domain/ai/rag, domain/architecture]
+tags: [wiki/ai/rag, wiki/architecture]
 status: stable
 confidence: high
 created: 2026-07-12
@@ -260,7 +260,7 @@ type: entity
 title: Andrej Karpathy
 summary: Andrej Karpathy：深度学习工程师，编译时 RAG 概念的提出者
 aliases: [Andrej Karpathy, 卡帕西]
-tags: [domain/ai, domain/people]
+tags: [wiki/ai, wiki/people]
 entity-type: person                      # 枚举：person|org|product|tool|benchmark|paper|project|other
 status: stable
 confidence: high
@@ -288,7 +288,7 @@ type: source
 title: Karpathy "Compile-Time RAG" gist
 summary: Karpathy 编译时 RAG gist 原文的摘要卡（反向链到 raw）
 aliases: [Karpathy CTRAG gist]
-tags: [domain/ai/rag, domain/source]
+tags: [wiki/ai/rag, wiki/source]
 sources: [raw/web/karpathy-ctrag.md]     # 必填，指向 raw；可多源
 standalone: false                       # 可选；"true" 声明独立主题豁免 isolated_source（§8.5），缺省不豁免
 status: stable
@@ -314,13 +314,13 @@ hash: <sha256-of-primary-raw>
 
 ```markdown
 ---
-id: domain-ai-rag
+id: wiki-ai-rag
 type: topic
-title: 主题：domain/ai/rag
-summary: domain/ai/rag 枢纽页，聚合该 tag 下全部成员卡
+title: 主题：wiki/ai/rag
+summary: wiki/ai/rag 枢纽页，聚合该 tag 下全部成员卡
 aliases: [topic:rag]
-tags: [domain/ai/rag]
-tag-of: domain/ai/rag                    # 物化的 tag（本卡是该 tag 的物理化身）
+tags: [wiki/ai/rag]
+tag-of: wiki/ai/rag                    # 物化的 tag（本卡是该 tag 的物理化身）
 status: stable
 confidence: high
 created: 2026-07-12
@@ -328,9 +328,9 @@ updated: 2026-07-12
 hash: ""                                 # topic 为派生卡，origin=manual、raw_hashes={}
 ---
 
-# 主题：domain/ai/rag
+# 主题：wiki/ai/rag
 
-（一句话简介：本页是 `domain/ai/rag` tag 的枢纽页，聚合……）
+（一句话简介：本页是 `wiki/ai/rag` tag 的枢纽页，聚合……）
 
 ## 成员卡（静态列表 · Agent 可读，编译期双写 · 全量）
 
@@ -340,8 +340,8 @@ hash: ""                                 # topic 为派生卡，origin=manual、
 
 ```dataview
 TABLE title, status, confidence
-FROM #domain/ai/rag
-WHERE file.name != "domain-ai-rag"
+FROM #wiki/ai/rag
+WHERE file.name != "wiki-ai-rag"
 SORT file.name ASC
 ```
 
@@ -368,7 +368,7 @@ type: comparison
 title: 编译时 RAG vs 运行时 RAG
 summary: 对比编译时 RAG 与运行时向量 RAG 的成本/延迟/适用场景
 aliases: [ctrag-vs-rrag]
-tags: [domain/ai/rag, domain/architecture]
+tags: [wiki/ai/rag, wiki/architecture]
 compares: [compile-time-rag, runtime-rag]   # 被对比的 slug 列表
 status: stable
 confidence: high
@@ -397,7 +397,7 @@ type: howto
 title: 如何把网页 ingest 成知识卡
 summary: 把网页 ingest 成知识卡的操作步骤指南
 aliases: [howto:web-ingest]
-tags: [domain/tooling, domain/workflow]
+tags: [wiki/tooling, wiki/workflow]
 status: stable
 confidence: medium
 created: 2026-07-12
@@ -422,7 +422,7 @@ type: decision
 title: 决策：采用编译时 RAG 而非运行时向量 RAG
 summary: 决策记录：采用编译时 RAG 而非运行时向量 RAG
 aliases: [adr:ctrag]
-tags: [domain/architecture, domain/decision]
+tags: [wiki/architecture, wiki/decision]
 decision-status: accepted                # 枚举：proposed|accepted|rejected|superseded
 status: stable
 confidence: high
@@ -456,7 +456,7 @@ type: query
 title: 什么是编译时 RAG？
 summary: FAQ：什么是编译时 RAG，与运行时 RAG 有何区别
 aliases: [faq:ctrag]
-tags: [domain/ai/rag, domain/faq]
+tags: [wiki/ai/rag, wiki/faq]
 question: "什么是编译时 RAG？它与运行时 RAG 有什么区别？"   # FAQ 问题文本
 status: stable
 confidence: high
@@ -514,7 +514,7 @@ hash: <sha256-of-primary-raw>
 ### 7.3 stale 阈值来源
 
 - **默认**：`config.example` 的 `stale_days_default`（默认 **90**）。
-- **覆盖**：`domain_overrides` 映射，键为 tag 通配、值为天数。例：`{domain/ai/*: 30, domain/math/*: 365}`。
+- **覆盖**：`domain_overrides` 映射，键为 tag 通配、值为天数。例：`{wiki/ai/*: 30, wiki/math/*: 365}`。
 - **选取规则**：卡的 `tags` 命中某 override 用其值；否则 fallback `stale_days_default`。
 - `domain_overrides` 初值属实施期决策（首轮 ingest 后定）。
 
@@ -766,7 +766,7 @@ entity-type: benchmark
 title: MMLU
 summary: MMLU：大规模多任务语言理解基准，57 学科 4 选 1
 aliases: [Massive Multitask Language Understanding]
-tags: [domain/ai/evaluation]
+tags: [wiki/ai/evaluation]
 # 无 sources：纯派生聚合卡（origin=manual、raw_hashes={}，与 topic 同类聚合层）
 ```
 
