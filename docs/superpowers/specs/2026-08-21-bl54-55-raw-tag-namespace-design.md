@@ -30,6 +30,7 @@
 | I9 | topic 改名编排顺序坑（rename 不动 tag-of/标题） | §4 钉死顺序铁律 sed→rename→refresh-topics |
 | M10–M13 | 归档豁免无落点（raw 无归档机制）/ 全角冒号 sanitize / vault-test 触面漏盘 / log.md 历史行 | §7 删豁免句、§5.2 sanitize 补 `：`→`_`、§4 补 vault-test 触面、§4 补「log.md 历史行不动」 |
 | — | 有利确认 | lint raw 全量遍历有既有先例（`raw_unanchored` rglob 跳 images）；manifest 反查 250 卡毫秒级；`tag_near_dup` 不扩池与代码现状一致；type 轴冗余论证实测加固（source 卡 tags 必含 `wiki/source/*` 项） |
+| —（plan 期源码验证，2026-08-23） | journal-append 对 `updated` **硬要求 staging 卡存在**（compile.py:1091）；rename 只重写 wiki 卡内双链（staging 不在其扫描面） | §4 编排落定为：**rename 先行 → cp 全卡入 staging → sed 仅 staging（唯一模式 `domain/`→`wiki/`）→ journal × N → 单 commit**；`updated` bump 由 commit F5 检测实质变更自动执行，无需手工 sed |
 
 ---
 
@@ -81,8 +82,8 @@ raw 零 tag，专题/来源维度浏览只能靠目录树；raw 若直接复用 
 | 触面 | 量级 | 处置 |
 |---|---|---|
 | engine | **零改动** | 唯一字面量是 config 键名 `domain_overrides`（保留键名，语义为「tag 通配→stale 天数」，与根词无关）；lint tag 规则通用、stale override 数据驱动（审查逐字面量核过） |
-| vault wiki 卡 | 248 文件 | tags 行 sed（`domain/`→`wiki/`）+ **`updated` 按 SCHEMA §14 bump 当天**（tags 属实质变更，不 bump 会被 commit suspect 校验拦） |
-| vault topic 卡 | 11 文件 | sed 内容字段（tags/`tag-of`/标题「主题：domain/…」/正文 domain 字面）→ engine `rename`（id/文件名/双链/manifest）→ `refresh-topics` 重生 zone①。**顺序铁律：sed → rename → refresh-topics**——rename 不改 `tag-of`/标题，refresh 按 `tag-of` 反查成员；任何颠倒（如先 rename 后 sed）会使 zone① 反查落空变「（暂无成员卡）」 |
+| vault wiki 卡 | 248 文件 | 全卡 cp 入 `.staging/` 后 sed（唯一模式 `domain/`→`wiki/`，覆盖 tags 行/tag-of/标题 domain 字面；**`domain-*` 是 rename 写入 aliases 的历史名禁碰**）；`updated` 由 commit F5 检测 tags 实质变更自动 bump（§14） |
+| vault topic 卡 | 11 文件 | engine `rename` **先行**（id/文件名/双链/manifest + 旧 slug 入 aliases）→ 内容字段随全卡 staging sed（tags/`tag-of`/标题）→ zone① 由 commit 内 F4 自动重生（无需单独 refresh-topics）。**顺序铁律：rename → cp staging → sed**——rename 只重写 wiki 卡内双链，staging 副本必须在其后制作才携带已重写双链 |
 | 双链 | 30 处 `[[domain-…]]`（29 文件） | sed 随卡改 |
 | INDEX / config 值 | INDEX 重生；`"domain/ai/*": 60`→`"wiki/ai/*": 60` | config 键名不动 |
 | vault-test（v1.1 补） | 27 卡（tags 亦全 `domain/`）+ 3 topic 卡（domain-ai-agent/rag/training） | 同套编排覆盖两 vault |
@@ -95,16 +96,20 @@ raw 零 tag，专题/来源维度浏览只能靠目录树；raw 若直接复用 
 sed 是流水线外字节修改，改后每卡磁盘 hash ≠ manifest `content_hash` → `manifest_hash_stale` 会报满（~275 条两 vault），且现存命令无批量收敛能力（`migrate` 只刷 pv / `rederive` 明确不动 content_hash / `recover` 无 journal 可放 / `sync` 只注册新卡 / `commit` 需 journal 条目驱动）。收敛走**协议原生路径**：
 
 ```
-步 1  sed 两 vault 全部卡（tags 行 + updated bump 当天）
-步 2  topic 卡：sed → rename（11+3 张）→ refresh-topics（顺序铁律见上表）
-步 3  非 topic 卡：bash 循环 --journal-append <sid> <card> updated
-      （engine 按归一口径算 hash——BL-44「agent 只声明」模式；子进程循环分钟级）
-步 4  单次 --commit <sid>：last-wins 取磁盘现值 → suspect 校验 → 新 content_hash
-      写回 manifest → F4 重生 topic → INDEX/log 自然更新 → log.md 记本批账
+步 1  rename 两 vault 全部 topic 卡（11+3 张）——rename 必须最先：它只重写 wiki 卡内
+      [[old]] 双链，后续 staging 副本才能携带已重写双链
+步 2  全卡 cp wiki → .staging/<slug>.md（journal-append 对 updated 硬要求 staging 存在）
+步 3  sed 仅作用于 staging 副本、仅一条模式 `s|domain/|wiki/|g`——`domain-*` 是 rename
+      写入 aliases 的历史名禁碰；updated 不手工 sed（步 5 的 commit F5 检测 tags 实质
+      变更自动 bump，SCHEMA §14）
+步 4  bash 循环 --journal-append <sid> <card> updated（hash 由 engine 算 staging 现值
+      ——BL-44「agent 只声明」模式；子进程循环分钟级）
+步 5  单次 --commit <sid>：F5 staging hash 校验 → updated 自动 bump → os.replace 落盘
+      → content_hash 收敛 → F4 自动重生 topic 两区（refresh-topics 无需单独跑）
+      → INDEX/log 自然更新 → log.md 记本批账
       （本 commit 0 新 raw，不受 compile_batch_limit 约束——plan 期验证）
-步 5  协议文本 sweep → pv bump → 两 vault force migrate（在步 4 之后，避免与 commit 写
-      manifest 交错）
-步 6  tests sweep → pytest
+步 6  协议文本 sweep → pv bump → 两 vault force migrate（在步 5 之后，避免与 commit 写
+      manifest 交错）→ tests sweep → pytest
 ```
 
 **已声明代价**：`updated` 全量 bump 到改名当天 → lint stale 时钟（90 天 / `wiki/ai/*` 60 天）**一次性全部重置**，其后两三个月内无卡报 stale。按 §14 语义这是「正确」而非「不得不」（tags 确实实质变了）。**否决的替代**（新 `--refresh-hashes` 批量刷 hash 命令 + 跳过 updated）：绕开 journal 使 log 账本留暗门（BL-53 刚收完账本口径）+ 卡字节变而 updated 不动违反 §14 + 制造「lint 0 但协议语义已破」盲区（BL-26/50 反复收口的类）+ 为一次性用途新增 engine 面——四失一得，弃。
