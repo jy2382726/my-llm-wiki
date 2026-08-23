@@ -33,3 +33,42 @@ def test_derive_raw_title_chain(tmp_path):
     f3 = d / "c.md"
     f3.write_text("无 fm 无 h1 的正文\n", encoding="utf-8")
     assert derive_raw_title(f3) == "目录甲"                      # ③ 目录名兜底
+
+
+def test_rename_raw_titled_dry_run_and_sync(tmp_path):
+    from compile import rename_raw_titled, load_manifest
+    from test_raw_tags import _mk_raw_vault               # 复用三形态 fixture（tests/ 无 __init__.py，
+    root, _ = _mk_raw_vault(tmp_path)                     # pytest rootdir 模式下同目录裸名 import）
+    r = rename_raw_titled(root, dry_run=True)
+    assert r["renamed"] == 2 and not (root / "raw/doc/some-id/d.md").exists()   # dry-run 不落盘
+    r2 = rename_raw_titled(root)
+    assert r2["renamed"] == 2 and r2["skipped"] == []
+    # fm title=某文 / d → 文件名 某文.md / d.md（title 优先于目录名）
+    assert (root / "raw/web/来源甲/AI_专题/某文/某文.md").exists()
+    assert (root / "raw/doc/some-id/d.md").exists()
+    m = load_manifest(root)
+    assert m["mou-wen"]["raw_hashes"] == {"raw/web/来源甲/AI_专题/某文/某文.md": "deadbeef"}
+    assert m["agent-loop"]["origin"] == "raw/web/来源甲/AI_专题/某文/某文.md"     # concept 条目 origin 同步
+    assert not (root / "raw/web/来源甲/AI_专题/某文/index.md").exists()
+
+
+def test_rename_raw_titled_target_exists_skip(tmp_path):
+    from compile import rename_raw_titled
+    from test_raw_tags import _mk_raw_vault
+    root, _ = _mk_raw_vault(tmp_path)
+    (root / "raw/doc/some-id/d.md").write_text("占位", encoding="utf-8")        # 目标已占
+    r = rename_raw_titled(root)
+    assert r["renamed"] == 1
+    assert r["skipped"] == [("raw/doc/some-id/index.md", "target-exists")]
+    assert (root / "raw/doc/some-id/index.md").exists()                          # 保留待人工
+
+
+def test_rename_raw_titled_no_title_keep(tmp_path, monkeypatch):
+    from compile import rename_raw_titled
+    import compile as C
+    from test_raw_tags import _mk_raw_vault
+    root, _ = _mk_raw_vault(tmp_path)
+    monkeypatch.setattr(C, "derive_raw_title", lambda p: "")                     # 三级全空（安全网）
+    r = rename_raw_titled(root)
+    assert r["renamed"] == 0 and len(r["skipped"]) == 2
+    assert (root / "raw/doc/some-id/index.md").exists()                          # 兜底保留 index.md

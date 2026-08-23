@@ -33,6 +33,8 @@ import os
 import re
 import sys
 
+from ingest_front import sanitize_filename, derive_raw_title   # BL-57：文件名标题化纯函数（ingest_front 保持独立）
+
 
 # ---- Skill 内路径常量（cwd 无关，相对 __file__）------------------------------
 # engine 在 .claude/skills/llm-wiki/engine/；protocol/ 与 templates/ 是其兄弟目录。
@@ -830,6 +832,49 @@ def stamp_raw_tags(vault_root) -> dict:
                     refreshed += 1
         _write_manifest(root, manifest)
     return {"stamped": len(touched), "touched_raws": touched, "hash_refreshed": refreshed}
+
+
+def rename_raw_titled(vault_root, dry_run=False) -> dict:
+    """BL-57 存量迁移：目录式 index.md → <标题>.md（derive_raw_title 三级链）。
+    同步 manifest 全部条目的 raw_hashes 键与 origin（旧→新路径，hash 值不变——含
+    concept 条目）；目标已存在 / 三级取值全空 → skipped 保留原状（lint 点名）。
+    stdout 逐行 `renamed: <old> -> <new>`（映射供卡联动 sed 复用）；dry_run 只报告
+    不落盘。返回 {"renamed": n, "skipped": [(rel, reason), ...]}。"""
+    root = Path(vault_root)
+    manifest = load_manifest(root)
+    renamed, skipped = 0, []
+    raw_dir = root / "raw"
+    if raw_dir.exists():
+        for p in sorted(raw_dir.rglob("index.md")):
+            if "images" in p.parts:
+                continue
+            rel = p.relative_to(root).as_posix()
+            title = derive_raw_title(p)
+            if not title:
+                skipped.append((rel, "no-title"))
+                print(f"skipped: {rel} (no-title)")
+                continue
+            new_rel = p.parent.relative_to(root).as_posix() + "/" + title + ".md"
+            if (root / new_rel).exists():
+                skipped.append((rel, "target-exists"))
+                print(f"skipped: {rel} (target-exists)")
+                continue
+            if not dry_run:
+                os.replace(root / rel, root / new_rel)
+                for entry in manifest.values():
+                    if not isinstance(entry, dict):
+                        continue
+                    if rel in entry.get("raw_hashes", {}):
+                        entry["raw_hashes"][new_rel] = entry["raw_hashes"].pop(rel)
+                    if entry.get("origin") == rel:
+                        entry["origin"] = new_rel
+            renamed += 1
+            print(f"renamed: {rel} -> {new_rel}")
+    if not dry_run and renamed:
+        _write_manifest(root, manifest)
+    print(f"rename-raw-titled: renamed {renamed} / skipped {len(skipped)}"
+          + ("（dry-run）" if dry_run else ""))
+    return {"renamed": renamed, "skipped": skipped}
 
 
 def compute_adapter_version(adapters_dir, type) -> str:
@@ -2168,6 +2213,10 @@ def main(argv) -> int:
         result = migrate_protocol_version(vault_root, force="--force" in flags)
         return 0
 
+    if "--rename-raw-titled" in flags:
+        rename_raw_titled(vault_root, dry_run="--dry-run" in flags)
+        return 0
+
     if "--rederive-raw-hashes" in flags:
         rederive_raw_hashes(vault_root)
         return 0
@@ -2293,6 +2342,7 @@ _USAGE = """\
   --rename <old> <new> [vault]  slug 改名：迁移 manifest + 全库替换双链 + 旧 slug 入 aliases
   --bootstrap <new-vault-path>  新建空 vault（目录骨架 + 空 INDEX/log/manifest + config + .gitignore + git init）
   --migrate-protocol-version [vault] [--force]  补/刷新 manifest 条目 protocol_version（--force 刷新落后到当前）
+  --rename-raw-titled [vault] [--dry-run]  存量迁移：目录式 index.md → <标题>.md + manifest 路径同步（dry-run 只报告）
   --rederive-raw-hashes [vault]   按 wiki 卡 sources 重算 manifest raw_hashes/origin/adapter_version（修复历史漏记；不动 content_hash/pv）
   --sync-raw-tags [vault]    全 raw 统一盖章（路径轴+语义轴）+ manifest hash 刷新（幂等；存量回填/词表治理 resync/恢复三用）
   --journal-append <sid> <card> <action> <vault> [--raw <p>] [--tokens <n>] [--model <m>]  agent 声明语义字段，hash 由 engine 算并 append journal 行（vault 必须显式给，防 .session 落产品 repo）
