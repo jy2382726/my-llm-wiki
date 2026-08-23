@@ -766,6 +766,71 @@ def _semantic_axes_for_raws(vault_root) -> dict:
     return {rel: sorted(tags) for rel, tags in out.items()}
 
 
+def _stamp_raw_tags_text(text: str, tags_line: str):
+    """frontmatter 内 tags 行写入（行级、EOL 保留——对齐 _append_related_line 口径）：
+    已有顶格 tags: 行 → 原位替换；无 → 插在首行 --- 后；无 frontmatter → None（跳过，
+    lint raw_tag_missing 兜底）。tags 行未变 → None（幂等零写盘）。返回新文本或 None。"""
+    eol = "\r\n" if "\r\n" in text else "\n"
+    norm = text.replace("\r\n", "\n")
+    lines = norm.split("\n")
+    if not lines or lines[0].strip() != "---":
+        return None
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
+            break
+        if lines[i].startswith("tags:"):
+            if lines[i] == tags_line:
+                return None
+            lines[i] = tags_line
+            out = "\n".join(lines)
+            return out.replace("\n", "\r\n") if eol == "\r\n" else out
+    lines.insert(1, tags_line)
+    out = "\n".join(lines)
+    return out.replace("\n", "\r\n") if eol == "\r\n" else out
+
+
+def stamp_raw_tags(vault_root) -> dict:
+    """BL-54/55 统一盖章（--commit 开头与 --sync-raw-tags 共用；spec §5.2/§5.3/§8）：
+    全 raw（跳 images）幂等盖「路径轴 + 语义轴」进 frontmatter tags 键（固定序
+    type→src→topic→语义字典序，语义轴来自 _semantic_axes_for_raws 投影，纯镜像——
+    手改会在下次盖章被洗掉）；与磁盘现值不同才写；触碰 raw 同步刷新 manifest **全部**
+    引用条目（含 concept 条目）raw_hashes；有触碰才 _write_manifest。
+    sanitize/形态异常逐文件 stderr 警告 + 跳过（不阻断 commit），lint 兜底。"""
+    root = Path(vault_root)
+    semantic = _semantic_axes_for_raws(root)
+    manifest = load_manifest(root)
+    touched = []
+    raw_dir = root / "raw"
+    if raw_dir.exists():
+        for p in sorted(raw_dir.rglob("*.md")):
+            if "images" in p.parts:
+                continue
+            rel = p.relative_to(root).as_posix()
+            try:
+                axes = _path_axes_for_raw(rel) + semantic.get(rel, [])
+            except ValueError as e:
+                print(f"warning: raw tag 盖章跳过（{e}）", file=sys.stderr)
+                continue
+            # byte-preserving（审查 I3）：read_text/write_text 经 universal newlines 会把
+            # CRLF 翻 LF、Windows 写回再翻 CRLF（LF raw 被整文件行尾翻转）；bytes 往返 +
+            # _stamp_raw_tags_text 内 EOL 检测才真正生效（_inject_source_links 同型先例）。
+            text = p.read_bytes().decode("utf-8")
+            new_text = _stamp_raw_tags_text(text, "tags: [" + ", ".join(axes) + "]")
+            if new_text is not None:
+                p.write_bytes(new_text.encode("utf-8"))
+                touched.append(rel)
+    refreshed = 0
+    if touched:
+        for rel in touched:
+            new_sha = compute_file_hash(root / rel)
+            for entry in manifest.values():
+                if isinstance(entry, dict) and rel in entry.get("raw_hashes", {}):
+                    entry["raw_hashes"][rel] = new_sha
+                    refreshed += 1
+        _write_manifest(root, manifest)
+    return {"stamped": len(touched), "touched_raws": touched, "hash_refreshed": refreshed}
+
+
 def compute_adapter_version(adapters_dir, type) -> str:
     """adapters/<type>.md 文件内容的 sha256（hex）。若无该 adapter 文件，返回 ""。"""
     ap = Path(adapters_dir) / f"{type}.md"

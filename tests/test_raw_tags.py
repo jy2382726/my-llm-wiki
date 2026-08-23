@@ -4,7 +4,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".claude/skills/llm-wiki/engine"))
-from compile import (_sanitize_tag_segment, _path_axes_for_raw, _semantic_axes_for_raws, load_manifest)
+from compile import (_sanitize_tag_segment, _path_axes_for_raw, _semantic_axes_for_raws, load_manifest,
+                     stamp_raw_tags, compute_file_hash)
 
 
 def test_sanitize_basic_and_edges():
@@ -67,3 +68,24 @@ def test_semantic_projection_filters_source_type_and_prefix(tmp_path):
     # 仅 source 卡 tags 参与投影：剔除 wiki/source/blog；wiki/X→raw/X；
     # concept 卡 agent-loop 同锚该 raw 但 type≠source → 不参与（其 wiki/ai/agent 不重复引入）
     assert sem == {"raw/web/来源甲/AI_专题/某文/index.md": ["raw/ai/agent", "raw/tooling/openclaw"]}
+
+
+def test_stamp_writes_axes_idempotent_and_refreshes_hash(tmp_path):
+    root, tree = _mk_raw_vault(tmp_path)
+    manifest_before = load_manifest(root)
+    r1 = stamp_raw_tags(root)
+    assert r1["stamped"] == 3                     # 三形态 raw 全盖章
+    text = tree.read_text(encoding="utf-8")
+    assert "tags: [raw/type/web, raw/src/来源甲, raw/topic/AI_专题, raw/ai/agent, raw/tooling/openclaw]" in text
+    assert "tags: [raw/type/doc]" in (root / "raw/doc/some-id/index.md").read_text(encoding="utf-8")
+    assert "tags: [raw/type/web]" in (root / "raw/web/flat1.md").read_text(encoding="utf-8")
+    # 幂等：二跑零写盘、字节不动
+    before_bytes = tree.read_bytes()
+    r2 = stamp_raw_tags(root)
+    assert r2["stamped"] == 0 and tree.read_bytes() == before_bytes
+    # manifest hash 刷新：两条引用条目（source+concept）都更新为磁盘现值
+    m = load_manifest(root)
+    new_sha = compute_file_hash(tree)
+    assert m["mou-wen"]["raw_hashes"]["raw/web/来源甲/AI_专题/某文/index.md"] == new_sha
+    assert m["agent-loop"]["raw_hashes"]["raw/web/来源甲/AI_专题/某文/index.md"] == new_sha
+    assert manifest_before["mou-wen"]["raw_hashes"]["raw/web/来源甲/AI_专题/某文/index.md"] == "deadbeef"
