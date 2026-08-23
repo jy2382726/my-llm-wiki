@@ -692,6 +692,41 @@ def _derive_sources_fields(root, sources, fallback_raw=None, card_type=None):
     return (primary, raw_hashes, av)
 
 
+# ---------------------------------------------------------------------------
+# BL-54/55：raw tag 统一盖章（路径轴 + 语义轴；--commit 开头与 --sync-raw-tags 共用）。
+# 路径轴按落盘形态分档：语义树 raw/<type>/<src>/<topic>/…/index.md 三轴；
+# id 目录式 raw/<type>/<id>/index.md 与扁平 raw/<type>/<id>.md 仅 type 轴。
+# ---------------------------------------------------------------------------
+
+_TAG_SEG_ILLEGAL = re.compile(r"[^0-9A-Za-z_一-鿿-]")
+
+
+def _sanitize_tag_segment(seg: str) -> str:
+    """raw tag 路径段 sanitize：空格/全角空格/全角冒号 → `_`，其余非法字符删除
+    （白名单 = ASCII 字母数字/_-/ + CJK 基本区——é/①/全角数字等被删，存量段实测零触发）；
+    结果为空 → ValueError（fail loud，该文件不落盘、由 lint 兜底）。"""
+    out = seg.replace(" ", "_").replace("　", "_").replace("：", "_")
+    out = _TAG_SEG_ILLEGAL.sub("", out)
+    if not out:
+        raise ValueError(f"raw tag 路径段 sanitize 后为空: {seg!r}")
+    return out
+
+
+def _path_axes_for_raw(rel_posix: str) -> list:
+    """raw 落盘形态判定 + 路径轴推导（spec §5.2 分档）。rel_posix 形如
+    raw/web/来源甲/AI_专题/某文/index.md。返回固定序 [type, src, topic]（按形态截取）。"""
+    parts = rel_posix.split("/")
+    if len(parts) < 3:
+        raise ValueError(f"raw 路径形态非法（须 raw/<type>/…）: {rel_posix}")
+    axes = [f"raw/type/{_sanitize_tag_segment(parts[1])}"]
+    if parts[-1] == "index.md":
+        dirs = parts[2:-1]                 # type 与 index.md 之间的目录段
+        if len(dirs) >= 2:                 # ≥2 段 = 语义树；1 段 = id 目录式（仅 type）
+            axes.append(f"raw/src/{_sanitize_tag_segment(dirs[0])}")
+            axes.append(f"raw/topic/{_sanitize_tag_segment(dirs[1])}")
+    return axes                             # 文件名非 index.md = 扁平，仅 type
+
+
 def compute_adapter_version(adapters_dir, type) -> str:
     """adapters/<type>.md 文件内容的 sha256（hex）。若无该 adapter 文件，返回 ""。"""
     ap = Path(adapters_dir) / f"{type}.md"
