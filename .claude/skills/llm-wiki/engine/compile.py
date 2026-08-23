@@ -727,6 +727,45 @@ def _path_axes_for_raw(rel_posix: str) -> list:
     return axes                             # 文件名非 index.md = 扁平，仅 type
 
 
+def _fm_tags_list(fm) -> list:
+    """frontmatter tags 字段 → list（str 单值容错）。"""
+    tags = fm.get("tags", [])
+    return [tags] if isinstance(tags, str) else list(tags or [])
+
+
+def _anchored_raws_of_entry(entry) -> set:
+    """manifest 条目锚定的 raw 集合（raw_hashes 键 + 非 manual origin）。"""
+    raws = set(entry.get("raw_hashes", {}).keys())
+    origin = entry.get("origin")
+    if origin and origin != "manual":
+        raws.add(origin)
+    return raws
+
+
+def _semantic_axes_for_raws(vault_root) -> dict:
+    """语义轴投影（spec §5.3）：raw 语义 tag ≡ ∪(锚定该 raw 的 manifest type=source 卡
+    frontmatter tags − wiki/source/* 项)，逐项 wiki/X→raw/X。
+    判据钉死 type=source——concept 卡同样持有 raw_hashes，按「有 sources 即投影」会把
+    概念 tags 全量灌进语义轴并随概念提取膨胀。返回 {raw rel posix: sorted(tags)}。"""
+    root = Path(vault_root)
+    manifest = load_manifest(root)
+    out = {}
+    for slug, entry in manifest.items():
+        if not isinstance(entry, dict) or entry.get("type") != "source" or entry.get("archived"):
+            continue
+        card_p = root / "wiki" / _TYPE_TO_DIR["source"] / f"{slug}.md"
+        if not card_p.exists():
+            continue
+        fm, _ = parse_card(str(card_p))
+        mapped = {"raw/" + t[len("wiki/"):] for t in _fm_tags_list(fm)
+                  if t.startswith("wiki/") and not t.startswith("wiki/source/")}
+        if not mapped:
+            continue
+        for rel in _anchored_raws_of_entry(entry):
+            out.setdefault(rel, set()).update(mapped)
+    return {rel: sorted(tags) for rel, tags in out.items()}
+
+
 def compute_adapter_version(adapters_dir, type) -> str:
     """adapters/<type>.md 文件内容的 sha256（hex）。若无该 adapter 文件，返回 ""。"""
     ap = Path(adapters_dir) / f"{type}.md"

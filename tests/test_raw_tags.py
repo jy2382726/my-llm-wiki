@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".claude/skills/llm-wiki/engine"))
-from compile import (_sanitize_tag_segment, _path_axes_for_raw)
+from compile import (_sanitize_tag_segment, _path_axes_for_raw, _semantic_axes_for_raws, load_manifest)
 
 
 def test_sanitize_basic_and_edges():
@@ -28,3 +28,42 @@ def test_path_axes_three_forms():
         ["raw/type/web", "raw/src/my_src", "raw/topic/T"]              # sanitize 生效
     with pytest.raises(ValueError):
         _path_axes_for_raw("raw/foo.md")                              # 无 type 段
+
+
+def _mk_raw_vault(tmp_path):
+    """最小 vault：语义树/id/扁平三形态 raw + source 卡（锚定语义树）+ concept 卡
+    （同锚一个 raw，验证 type=source 过滤）+ manifest。返回 (root, tree_raw_path)。"""
+    root = tmp_path / "vault"
+    tree_rel = "raw/web/来源甲/AI_专题/某文/index.md"
+    (root / tree_rel).parent.mkdir(parents=True)
+    (root / tree_rel).write_text("---\ntitle: 某文\n---\n\n# 某文\n\n正文\n", encoding="utf-8")
+    (root / "raw/doc/some-id/index.md").parent.mkdir(parents=True)
+    (root / "raw/doc/some-id/index.md").write_text("---\ntitle: d\n---\n# d\n", encoding="utf-8")
+    (root / "raw/web/flat1.md").write_text("---\ntitle: f\n---\n# f\n", encoding="utf-8")
+    for d, slug, ctype, tags, srcs in [
+        ("sources", "mou-wen", "source",
+         "[wiki/ai/agent, wiki/tooling/openclaw, wiki/source/blog]", [tree_rel]),
+        ("concepts", "agent-loop", "concept", "[wiki/ai/agent]", [tree_rel]),
+    ]:
+        (root / "wiki" / d).mkdir(parents=True)
+        (root / "wiki" / d / f"{slug}.md").write_text(
+            f"---\nid: {slug}\ntype: {ctype}\ntitle: t\naliases: []\ntags: {tags}\n"
+            f"status: stable\nconfidence: high\ncreated: 2026-08-23\nupdated: 2026-08-23\n"
+            f"sources: [{', '.join(srcs)}]\n---\n\n## 摘要\nx\n", encoding="utf-8")
+    manifest = {
+        "mou-wen": {"type": "source", "origin": tree_rel,
+                    "raw_hashes": {tree_rel: "deadbeef"}, "content_hash": "x"},
+        "agent-loop": {"type": "concept", "origin": tree_rel,
+                       "raw_hashes": {tree_rel: "deadbeef"}, "content_hash": "x"},
+    }
+    (root / ".compile-manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    return root, root / tree_rel
+
+
+def test_semantic_projection_filters_source_type_and_prefix(tmp_path):
+    root, _ = _mk_raw_vault(tmp_path)
+    sem = _semantic_axes_for_raws(root)
+    # 仅 source 卡 tags 参与投影：剔除 wiki/source/blog；wiki/X→raw/X；
+    # concept 卡 agent-loop 同锚该 raw 但 type≠source → 不参与（其 wiki/ai/agent 不重复引入）
+    assert sem == {"raw/web/来源甲/AI_专题/某文/index.md": ["raw/ai/agent", "raw/tooling/openclaw"]}
