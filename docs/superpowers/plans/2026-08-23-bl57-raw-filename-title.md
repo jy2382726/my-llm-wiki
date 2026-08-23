@@ -19,9 +19,9 @@
 - **vault/ 与 vault-test/ 是独立 git 仓**，各自提交；产品 repo 不含 vault 内容。
 - **`--commit` 恒 rc=0**：提交后必须人工核对 committed/suspect/skipped 计数是否符合预期，不以退出码判成败。
 - **Skill 协议文档自闭环**：SCHEMA.md / refs/ingest.md / refs/lint.md 的改动**禁引**项目 docs（spec/plan 路径、BL-# 编号、LEARNINGS L#）——内容直接内联。
-- **sed -i 会剥 CR**（Git Bash）：staging 卡 sed 后 CRLF→LF——BL-56 已裁定接受同型代价（content_hash 归一化口径 + `.gitattributes eol=lf` 吸收），本批沿用不再请示。
+- **卡联动替换用 python bytes 级 replace，不用 sed**（对抗审查 C1/C2/C3）：① raw 路径实测含半角 `&`（`…/理论：长文本_&_知识库_&_微调的区别/`），sed replacement 的 `&` 展开会毁路径；② 多源卡（实测 17 张）在逐对「cp+sed」循环里会被第二次 cp 用原卡覆盖丢替换；③ `grep -rl vault/wiki/` 必命中 log.md（实测 21 处历史路径，历史留痕不改）。python 一次读原卡 → 累积全部映射对 replace → 写 staging，bytes 往返保 CR（无 sed 剥 CR 代价）。
 - **TDD 纪律**：每 task 先 RED（跑测试见失败）再 GREEN（跑测试见通过）再 commit。
-- **预期数字全为实测口径**：主 vault rename 190/skipped 0、migrate 248；vault-test rename 6、migrate 27；pytest 基线 289 passed + 5 skipped → 预期 +7 上下（295–298 区间，以实测为准）。**不符 = 停批排查，不是估算偏差。**
+- **预期数字全为实测口径**：主 vault rename 190/skipped 0、卡联动 ≈226（190 source + 36 concept，以 grep 实测为准）；vault-test rename 6、卡联动 ≈16；**migrate 预期 = 总条目 − 本批 committed 卡数**（commit 已给 committed 卡写新 pv，migrate 只刷剩余——vault ≈248−226、vault-test ≈27−16，以输出为准）；pytest 基线 289 passed + 5 skipped → 预期 +8 上下（295–298 区间，以实测为准）。**不符 = 停批排查，不是估算偏差。**
 - 本批操作生产 `vault/` 严格限于本 plan 步骤原文；master 直行不建 worktree（用户授权惯例）。
 - **模块依赖方向**：`ingest_front.py` 保持不 import compile（既有独立性约束）；本批新增 `compile.py` 头部 `from ingest_front import sanitize_filename, derive_raw_title`（compile→ingest_front 单向，与 lint→compile 同型先例，无循环）。
 
@@ -263,7 +263,7 @@ git commit -m "feat(engine): BL-57 T3 路径轴分档判据与文件名解耦（
 
 **Files:**
 - Modify: `.claude/skills/llm-wiki/engine/ingest_front.py:102-110`（`place_raw_images` 内 index.md 硬编码段）
-- Test: `tests/test_ingest_front.py`（追加 1 测；既有 3 测 `:669/:700/:719` 建的均为 index.md、在唯一 md 定位下行为不变，不改）
+- Test: `tests/test_ingest_front.py`（追加 1 测；既有 place_raw_images 相关全部测试（直调/CLI/端到端约 10 个，`:669/:700/:719/:741/:769/:786/:805/:845/:871/:918`）建的均为目录内唯一 index.md，在唯一 md 定位下行为不变，不改）
 
 **Interfaces:**
 - Produces: `place_raw_images` 对目录内**任意文件名的唯一 md** 规整图链；0 md / >1 md → `ValueError`（fail loud，替代原静默跳过）。
@@ -364,6 +364,11 @@ def test_normalize_md_titled_output_filename(tmp_path):
     (src3 / "images/01.png").write_bytes(b"x")
     r3 = normalize_md(str(src3), str(tmp_path / "d3"))
     assert (tmp_path / "d3" / "顶层标题.md").exists() and r3["filename"] == "顶层标题.md"
+    # fm 有 strip 键但无 title 键：h1 仍成标题（删键使 fm 缩短，h1 检测须用删键后口径）
+    src4 = tmp_path / "s4"; (src4 / "images").mkdir(parents=True)
+    (src4 / "index.md").write_text("---\nhtml_blocks: <div>x</div>\n---\n\n# 删键后的标题\n", encoding="utf-8")
+    r4 = normalize_md(str(src4), str(tmp_path / "d4"))
+    assert r4["filename"] == "删键后的标题.md"
 ```
 
 改既有（fixture fm 恒 `title: T` → 落盘名 `T.md`）：
@@ -377,21 +382,22 @@ def test_normalize_md_titled_output_filename(tmp_path):
 Run: `.venv/Scripts/python.exe -m pytest tests/test_ingest_front.py -q`
 Expected: 新测 FAIL（落盘仍 index.md）+ 既有 3-4 测 FAIL（断言已改指 T.md）
 
-- [ ] **Step 3: 实现**（:184 `(dest / "index.md").write_bytes(...)` 替换为）
+- [ ] **Step 3: 实现**（:184-190——原写盘行 + 其后的 close/body_first/missing_h1 计算段**整体替换**；h1 检测必须用**删键后**口径（删 strip 键使 fm 缩短，fm_end 已过期——对抗审查 I1），故先算 close/body_first 再推导标题）
 
 ```python
-    # BL-57：目标侧文件名 = 标题（三级链 fm title → h1 → dest 目录名；sanitize 后空降级
-    # 下一级，全空保留 index.md 由 lint raw_index_filename 点名）
+    # missing_h1（原逻辑前移）：用**替换后**的闭合索引（删键使 fm 缩短，原 fm_end 过期）
+    close = start + 1 + len(new_fm) if fm_end is not None else None
+    body_first = next((ln for ln in lines[close + 1:] if ln.strip() != "") if close is not None
+                      else (ln for ln in lines if ln.strip() != ""), "")
+    missing_h1 = not body_first.startswith("# ")
+    # 目标侧文件名 = 标题（三级链 fm title → h1（= body_first 删键后口径）→ dest 目录名；
+    # sanitize 后空降级下一级，全空保留 index.md 由 lint raw_index_filename 点名）
     title = ""
     fm_keys = _flat_fm_keys(text)
     if fm_keys:
         title = str(fm_keys.get("title", "")).strip()
-    if not title:
-        body_lines = lines[fm_end + 1:] if fm_end is not None else lines
-        for ln in body_lines:
-            if ln.strip().startswith("# "):
-                title = ln.strip()[2:].strip()
-                break
+    if not title and body_first.startswith("# "):
+        title = body_first.strip()[2:].strip()
     out_name = "index.md"
     for cand in (title, dest.name):
         if not cand:
@@ -402,9 +408,11 @@ Expected: 新测 FAIL（落盘仍 index.md）+ 既有 3-4 测 FAIL（断言已�
         except ValueError:
             continue
     (dest / out_name).write_bytes(text.encode("utf-8"))
+    return {"stripped": stripped, "images": img_count, "missing_h1": missing_h1,
+            "filename": out_name}
 ```
 
-返回行 `return {"stripped": stripped, "images": img_count, "missing_h1": missing_h1}` → 追加 `, "filename": out_name`。docstring（:136）「飞书型 md 归一化 src/{index.md,images/} → dest/」→「src/{index.md,images/} → dest/<标题>.md（源侧 index.md 是飞书导出格式，不改）」。
+（原 :185-190 的 close/body_first/missing_h1 计算与 return 行删除，由上段整体接管。）docstring（:136）「飞书型 md 归一化 src/{index.md,images/} → dest/」→「src/{index.md,images/} → dest/<标题>.md（源侧 index.md 是飞书导出格式，不改）」。
 
 - [ ] **Step 4: GREEN**
 
@@ -471,7 +479,7 @@ def _check_raw_index_filename(vault_root, findings):
     _check_raw_index_filename(root, findings)      # 文件名未标题化残留（防复发兜底层）
 ```
 
-文件头 docstring：`27 rule` → `28 rule`。`refs/lint.md` :3 同改 28；:5 枚举句「raw 双轴四 rule（raw_tag_missing/raw_semantic_missing/mirror_drift/raw_prefix_collision）」→「raw 双轴四 rule（raw_tag_missing/raw_semantic_missing/mirror_drift/raw_prefix_collision）+ raw_index_filename（文件名未标题化残留）」。
+文件头 docstring **两处**（:8「`run_lint`（**27 类**结构 Finding）已实现」与 :16「检查清单（**27 rule**…）」）均 27→28。`refs/lint.md` :3 同改 28；:5 枚举句「raw 双轴四 rule（raw_tag_missing/raw_semantic_missing/mirror_drift/raw_prefix_collision）」→「raw 相关五 rule（raw_tag_missing/raw_semantic_missing/mirror_drift/raw_prefix_collision/raw_index_filename——末者为文件名未标题化残留）」。
 
 - [ ] **Step 4: GREEN**
 
@@ -604,11 +612,11 @@ def rename_raw_titled(vault_root, dry_run=False) -> dict:
 
 ```python
     if "--rename-raw-titled" in flags:
-        result = rename_raw_titled(vault_root, dry_run="--dry-run" in flags)
-        return 0 if result else 1
+        rename_raw_titled(vault_root, dry_run="--dry-run" in flags)
+        return 0
 ```
 
-（对齐既有分支返回风格——执行者按相邻分支实况取 `return 0`。）`_USAGE` 追加一行：
+（返回值对齐既有分支风格。）`_USAGE` 追加一行：
 
 ```text
   --rename-raw-titled [vault] [--dry-run]  存量迁移：目录式 index.md → <标题>.md + manifest 路径同步（dry-run 只报告）
@@ -663,7 +671,7 @@ new 片段：`指向 raw 路径——扁平 \`raw/<type>/<id>.md\` 或 B2 目录
 new：`**\`images_count > 0\`**：Write \`<vault>/raw/<type>/<id>/<标题>.md\`（B2 目录式，**文件名=文档标题**——取值链 frontmatter \`title\` → 首个 h1 → 目录名，空格→\`_\`、Windows 非法字符→\`_\`、全角冒号保留；三级全空才保留 \`index.md\`（lint \`raw_index_filename\` 点名）；图链暂带 \`<stem>.images/\` 前缀原样拷过）`
 （同句后半「并把 index.md 图链规整成裸」→「并把该 md 图链规整成裸」。）
 
-:21 句尾（`--normalize-md <src_dir> <dest_dir>\`（行级删 chrome 键 + images 全量拷 + 缺 h1 报告…`）在「缺 h1 报告」后插：`；目标侧文件名=标题（同取值链；源侧 \`index.md\` 系飞书导出格式不改）`
+:21（`--normalize-md <src_dir> <dest_dir>\`（行级删 chrome 键 + images 全量拷 + 缺 h1 报告**；**\`--strip-keys\` 默认…`——注意原句此处是**句中分号**）在「缺 h1 报告」与「；`--strip-keys`」之间插：`、目标侧文件名=标题（同取值链；源侧 \`index.md\` 系飞书导出格式不改）`
 
 :24 old 片段：`（B2 目录式记 \`raw/<type>/<id>/index.md\`，扁平记 \`raw/<type>/<id>.md\``
 new 片段：`（B2 目录式记 \`raw/<type>/<id>/<标题>.md\`，扁平记 \`raw/<type>/<id>.md\``
@@ -671,10 +679,10 @@ new 片段：`（B2 目录式记 \`raw/<type>/<id>/<标题>.md\`，扁平记 \`r
 - [ ] **Step 4: 验证 + commit**
 
 ```bash
-python .claude/skills/llm-wiki/engine/compile.py --protocol-version   # 或读既有命令形态取当前 pv
 .venv/Scripts/python.exe -m pytest -q   # 297 passed + 5 skipped（协议文字不触测试面）
 ```
-（pv 计算命令形态以 `_USAGE` 实况为准；无独立命令则跳过打印，T9 migrate 输出即证据。）
+
+（pv 变更不单独打印验证——T9/T10 的 `--migrate-protocol-version` 输出即 pv 变化证据。另注：`compile.py:367` `_inject_source_links` 的 `stem != "index"` label 补丁**有意不动**——标题化后仅剩兜底场景，无行为影响，防执行者顺手清理。）
 
 ```bash
 git add .claude/skills/llm-wiki/protocol/SCHEMA.md .claude/skills/llm-wiki/refs/ingest.md
@@ -706,20 +714,36 @@ python .claude/skills/llm-wiki/engine/compile.py --rename-raw-titled vault | tee
 ```
 Expected: `renamed 190 / skipped 0`（不符=停批）。
 
-- [ ] **Step 3: 卡联动（BL-56 链：cp staging → sed → journal → commit）**
+- [ ] **Step 3: 卡联动（python bytes 级替换——**不用 sed**：路径实测含半角 `&` 会触发 sed replacement 展开；17 张多源卡在逐对 cp+sed 循环里会被原卡覆盖；grep 范围必命中 log.md 历史留痕——对抗审查 C1/C2/C3）**
 
 ```bash
-mkdir -p vault/.staging
-while read -r tag old arrow new; do
-  [ "$tag" = "renamed:" ] || continue
-  for card in $(grep -rl -F "$old" vault/wiki/ --include='*.md'); do
-    cp "$card" "vault/.staging/$(basename "$card")"
-    sed -i "s|$old|$new|g" "vault/.staging/$(basename "$card")"
-  done
-done < /tmp/bl57-vault-map.txt
-ls vault/.staging/*.md | wc -l
+mkdir -p vault/.staging && rm -f vault/.staging/*.md
+python - <<'PY'
+import shutil
+from pathlib import Path
+vault = Path("vault")
+pairs = []
+for ln in Path("/tmp/bl57-vault-map.txt").read_text(encoding="utf-8").splitlines():
+    if ln.startswith("renamed: "):
+        old, new = ln[len("renamed: "):].split(" -> ")
+        pairs.append((old.encode("utf-8"), new.encode("utf-8")))
+hits = 0
+for card in (vault / "wiki").rglob("*.md"):
+    if card.name in ("log.md", "INDEX.md"):
+        continue                                  # 历史账本/自动索引不触碰
+    data = card.read_bytes()
+    if not any(old in data for old, _ in pairs):
+        continue
+    for old, new in pairs:                        # 原卡一次读入，累积全部映射对（多源卡天然正确）
+        data = data.replace(old, new)
+    staging = vault / ".staging" / card.name
+    shutil.copyfile(card, staging)                # 基底先拷（保留 mtime 等无关紧要，内容随后覆写）
+    staging.write_bytes(data)
+    hits += 1
+print(f"卡联动 staged: {hits}")
+PY
 ```
-Expected: staging 计数 = 联动卡数（预期 190 上下，以 grep 实测为准；concept 卡 frontmatter 无 `sources`、正文无 raw 路径串，预期不命中）。抽查 1 张 staging diff：仅 `sources:` 行与 `## 原文` 链接行的路径串变化。
+Expected: `卡联动 staged: ≈226`（190 source + 36 concept——真实 vault concept 卡 frontmatter **实含** `sources:` 指向 raw，与 fixture 一致；以脚本输出实测为准）。抽查 2 张 staging：仅 `sources:` 行与 `## 原文` 链接行的路径串变化；含 `&` 路径的卡（理论：长文本_&_知识库_&_微调的区别 对应卡）替换正确、无 sed 式残串；CRLF 卡保持 CRLF（bytes 往返）。
 
 - [ ] **Step 4: journal ×N + 单次 commit**
 
@@ -729,17 +753,17 @@ for f in vault/.staging/*.md; do
 done
 python .claude/skills/llm-wiki/engine/compile.py --commit bl57-migrate vault
 ```
-Expected: `committed` 数 = staging 数、`suspect 0`、`skipped 0`（**--commit 恒 rc=0，人工核对计数**）。
+Expected: `committed` 数 = Step 3 staged 数、`suspect 0`、`skipped 0`（**--commit 恒 rc=0，人工核对计数**；单次 commit 无 batch 限制——batch limit 仅 plan_compile 有，commit_session 支持全量）。
 
-- [ ] **Step 5: 收敛验证链**
+- [ ] **Step 5: 收敛验证链（顺序：sync → migrate → lint——lint 的 protocol_stale 判 manifest pv ≠ 当前，须先 migrate 回填未 commit 卡，对抗审查 C4/C5）**
 
 ```bash
 python .claude/skills/llm-wiki/engine/compile.py --sync-raw-tags vault      # stamped 0（幂等：内容未变+判据等价）
-python .claude/skills/llm-wiki/engine/lint.py vault                         # 0 finding（含新 rule）
-python .claude/skills/llm-wiki/engine/compile.py --migrate-protocol-version vault --force   # 迁移 248
+python .claude/skills/llm-wiki/engine/compile.py --migrate-protocol-version vault --force
+python .claude/skills/llm-wiki/engine/lint.py vault                         # 0 finding（含新 rule + protocol_stale）
 .venv/Scripts/python.exe -m pytest -q                                       # 297 passed + 5 skipped
 ```
-Expected: stamped **0** / lint **0** / migrate **248**（任一不符=停批排查）。
+Expected: stamped **0**；migrate = **248 − Step 4 committed 数**（commit 已给 committed 卡写新 pv，migrate 只刷剩余——以输出实测为准）；lint **0**（任一不符=停批排查）。
 
 - [ ] **Step 6: raw 字节零变化核验 + git 提交**
 
@@ -766,7 +790,7 @@ git -C vault commit -m "BL-57 raw 文件名标题化：190 篇 index.md → <标
 python .claude/skills/llm-wiki/engine/compile.py --rename-raw-titled vault-test --dry-run | tail -1   # renamed 6 / skipped 0（dry-run）
 python .claude/skills/llm-wiki/engine/compile.py --rename-raw-titled vault-test | tee /tmp/bl57-vt-map.txt | tail -1
 ```
-Expected: `renamed 6 / skipped 0`。卡联动循环同 T9 Step 3（`vault/wiki/`→`vault-test/wiki/`、映射文件换 `/tmp/bl57-vt-map.txt`；vault-test 锚定卡数实测——origin 6 路径中 1 raw 多卡锚定，staging 数以 grep 为准）→ journal ×N + 单次 commit（session id `bl57-migrate`）→ `--sync-raw-tags`（stamped 0）→ `lint.py vault-test`（0）→ `--migrate-protocol-version vault-test --force`（**27**）→ git -C vault-test add -A + commit（message 同 T9 式，计数 6）。
+Expected: `renamed 6 / skipped 0`。卡联动同 T9 Step 3 的 python 脚本（`vault = Path("vault-test")`、映射文件换 `/tmp/bl57-vt-map.txt`；vault-test 含 raw 路径卡实测 ≈16——6 origin 路径中 1 raw 被多卡锚定，以脚本输出为准）→ journal ×N + 单次 commit（session id `bl57-migrate`）→ 验证链**同 T9 Step 5 顺序**：`--sync-raw-tags`（stamped 0）→ `--migrate-protocol-version vault-test --force`（= **27 − committed 数**，以输出为准）→ `lint.py vault-test`（0）→ git -C vault-test add -A + commit（message 同 T9 式，计数 6）。
 
 - [ ] **Step 2: CLAUDE.md 状态行**（阶段事实变化：rule 数/pytest 基线）
 
@@ -787,8 +811,21 @@ git commit -m "docs: BL-57 收口——CLAUDE.md 状态行（28 rule/pytest 基�
 
 ---
 
-## Self-Review 记录（plan 落盘时已核）
+## Self-Review 记录
+
+**落盘自查**（已核）：
 
 1. **Spec coverage**：§2.1 链→T2/T5/T7；§2.2 sanitize→T1；§2.3 碰撞→T7 target-exists；§3.1 判据→T3；§3.2→T4；§3.3→T5；§3.4→T7+T9 Step3-4（BL-56 链复用，manifest 双字段同步入 T7）；§3.5→T6；§4 协议→T8（refs/lint.md 在 T6，不触 pv）；§5 迁移→T9/T10；§6 测试→各 task 内；§7 风险→判据前置 T3、路径长度/保留名→T1、CR→Global Constraints、log.md 历史行不动→T9 commit 仅增量（engine 自动）。
 2. **Placeholder 扫描**：无 TBD/「适当处理」；两处标注「执行者按实况择一」（T7 fixture import 形态、T8 pv 打印命令形态）均为环境探测非设计留白，语义已钉死。
 3. **类型/命名一致**：`sanitize_filename`/`derive_raw_title`（T1/T2 定义 = T5/T7 消费）；`rename_raw_titled(vault_root, dry_run=False)`（T7 定义 = T9/T10 调用）；finding dict 四键与 lint 既有形态一致。
+
+**subagent 对抗审查（2026-08-23，5C/4I/5M 全吸收，承重发现经主会话独立复核确认）**：
+- **C1** raw 路径实测含半角 `&`（`…/理论：长文本_&_知识库_&_微调的区别/`），sed replacement `&` 展开毁路径 → T9 Step 3 弃 sed 改 python bytes replace；
+- **C2** 17 张多源卡逐对 cp+sed 会被原卡覆盖丢替换 → 同上（一次读入累积替换）；
+- **C3** grep 必命中 log.md（21 处历史路径）→ 排除 log.md/INDEX.md + staging 清残留；
+- **C4** lint protocol_stale 在 migrate 前必报（T8 已触 pv）→ Step 5 顺序 sync→migrate→lint；
+- **C5** commit 给 committed 卡写当前 pv（compile.py:1574）→ migrate 预期改「248/27 − committed」口径；
+- **I1** normalize_md 删键后 fm_end 过期、h1 检测须用删键后口径 → T5 实现重排（close/body_first 前移 + 补 src4 断言）；
+- **I2** 真实 vault 36 张 concept 卡 frontmatter 实含 sources（非 fixture 特例）→ 卡联动预期 ≈226；
+- **I3** lint.py 头部 docstring 两处 27（:8/:16）；**I4** place 既有测试实为 ~10 个非 3 个；**M1-M5**（refs/lint.md 五 rule 措辞 / T8 :21 句中分号插入点 / 删不存在的 --protocol-version 命令 / :367 index label 补丁声明有意不动 / main 分支 return 0）。
+- 审查另证无问题项：190/0/6/289+5 实测全符、rename 三级链只读模拟全 vault 190/0/碰撞 0、commit_session 单次 226 卡无 batch 限制、T7 manifest 同步与 stamp/_derive 无打架、跨文件 fixture import 可行、`[[index` 双仓零命中、协议文档 old 文本精确匹配。
