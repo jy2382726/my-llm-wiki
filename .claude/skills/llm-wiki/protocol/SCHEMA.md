@@ -111,7 +111,7 @@
 
 **双根 charter**：vault tag 命名空间分两根、语义隔离——`wiki/…` 知识语境归属（wiki 卡专用，即本节规范管辖）；`raw/…` 归档分类（raw 文件专用）。真 tag 只活在 frontmatter `tags:` 键，正文 inline tag 形态一律非协议。raw 的 tags 由 engine 机械生成（`--commit` 内与 `compile.py --sync-raw-tags <vault>` 统一盖章，幂等），agent 落 raw **不写 tags 键**：
 
-- **路径轴**（按落盘形态分档）：语义树 `raw/<type>/<src>/<topic>/…/index.md` → `raw/type/<type>` + `raw/src/<src>` + `raw/topic/<topic>`；id 目录式 `raw/<type>/<id>/index.md` 与扁平 `raw/<type>/<id>.md` → 仅 `raw/type/<type>`。
+- **路径轴**（按**目录深度**分档，与文件名无关）：语义树 `raw/<type>/<src>/<topic>/…/<标题>.md`（≥2 目录段）→ `raw/type/<type>` + `raw/src/<src>` + `raw/topic/<topic>`；id 目录式 `raw/<type>/<id>/<标题>.md`（1 目录段）与扁平 `raw/<type>/<id>.md`（0 目录段）→ 仅 `raw/type/<type>`。目录式文件名 = 文档标题（取值链 frontmatter `title` → 首个 h1 → 目录名；空格→`_`、Windows 非法字符→`_`、全角冒号保留、>80 截断；三级全空保留 `index.md`，lint `raw_index_filename` 点名）。
 - **语义轴**（纯镜像投影）：= 锚定该 raw 的 **source 型卡** frontmatter tags 投影——剔除 `wiki/source/*` 项，其余 `wiki/X` → `raw/X`，多卡并集。commit/盖章全量重同步：手改 raw 语义 tag 会被洗掉，语义诉求改锚定卡 tags。
 - **sanitize**：tag 段空格/全角空格/全角冒号 → `_`，其余非法字符删除；结果为空该文件不落盘（报错，lint 兜底）。
 
@@ -187,7 +187,7 @@ hash: <sha256-of-raw>                   # 人类可读镜像，compile/lint 不�
 | `summary` | 是 | string | 一句话摘要；纯文本**不含 `[[ ]]`**；≤60 字符；概括本卡核心；topic 枢纽定位句的唯一源（F2） |
 | `aliases` | 是 | list | 其他名字；大小写不敏感全局唯一（§4.4） |
 | `tags` | 是 | list | 嵌套命名空间，禁裸 tag（§3） |
-| `sources` | **仅 `source` 型必填** | list | 指向 raw 路径——扁平 `raw/<type>/<id>.md` 或 B2 目录式 `raw/<type>/<id>/index.md`（带图）；其他型省略。`source` 卡正文 `## 原文` 段由 compile 机械注入（据本字段） |
+| `sources` | **仅 `source` 型必填** | list | 指向 raw 路径——扁平 `raw/<type>/<id>.md` 或 B2 目录式 `raw/<type>/<id>/<标题>.md`（带图，文件名=标题）；其他型省略。`source` 卡正文 `## 原文` 段由 compile 机械注入（据本字段） |
 | `status` | 是 | enum | `draft\|stable\|stale`（§7） |
 | `confidence` | 是 | enum | `high\|medium\|low`（§7） |
 | `created` | 是 | date | `YYYY-MM-DD` |
