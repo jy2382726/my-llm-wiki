@@ -5,7 +5,7 @@
 **以报告为主**（不阻断编译、不改卡 / raw / manifest）。**语义判断**（术语归一 / tag 合并建议 /
 语义近重复 / stale 复查）由 the agent 周期性跑（AGENTS §6）。
 
-**实现进度**：`run_lint`（23 类结构 Finding）已实现（T5e + M1 summary/topic_structure + M4 raw_lost/references_archived + Skill/vault 解耦 protocol_stale + raw_hashes_stale + raw_unanchored + isolated_source + alias_conflict + adapter_stale）；CLI `main`
+**实现进度**：`run_lint`（27 类结构 Finding）已实现（T5e + M1 summary/topic_structure + M4 raw_lost/references_archived + Skill/vault 解耦 protocol_stale + raw_hashes_stale + raw_unanchored + isolated_source + alias_conflict + adapter_stale + BL-54/55 raw 双轴四 rule）；CLI `main`
 已实现（T5f，默认跑 run_lint 报告 + 汇总）。`--refresh-topics`（F4）已实现：重生全库 topic 卡前两区
 （显式写动作，调 compile._regen_topics_two_zones）。配套延期：`--fix`（破坏性自动修，首交付仅报告）。
 语义层（术语归一 / tag 合并 / 语义近重复 / stale 复查）由 the agent 周期性跑（AGENTS §6），不在本脚本。
@@ -13,7 +13,7 @@
 复用 compile（同目录 import）：build_link_index（broken_link 解析）/ parse_card /
 load_manifest / _iter_wiki_cards。stdlib 优先（pathlib/re/datetime/fnmatch），runtime 零依赖。
 
-检查清单（22 rule，SCHEMA §7 / §10.2 / §9 / §8 / §4.4 / §5.3 / 附录 C3/C6）：
+检查清单（27 rule，SCHEMA §7 / §10.2 / §9 / §8 / §4.4 / §5.3 / 附录 C3/C6）：
     - orphan（0 入链 = 缺陷；topic/source 豁免；只计静态 [[wikilink]]）
     - isolated_source（source 卡无出链无入链 = 孤立；提示分层建模/融入或标 standalone；warning；BL-37；与 orphan 互补——orphan 豁免 source，本 rule 专查 source）
     - broken_link（[[x]] 经 slug 精确或 alias 大小写不敏感未命中）
@@ -37,6 +37,10 @@ load_manifest / _iter_wiki_cards。stdlib 优先（pathlib/re/datetime/fnmatch�
     - raw_type_unknown（raw 路径首段 ∉ 6 类封闭集；warning；BL-3）
     - references_archived（活跃卡 [[slug]] 指向归档卡；broken_link 改查 manifest 分流）
     - protocol_stale（卡 protocol_version ≠ 当前协议指纹；候选重编清单；warning；§9.4）
+    - raw_tag_missing（raw frontmatter 缺其落盘形态应产出的路径轴（语义树三轴/id 目录式与扁平仅 type）；warning；BL-55；compile --sync-raw-tags 盖章）
+    - raw_semantic_missing（被 source 型卡锚定的 raw 缺语义投影 tag；warning；BL-55）
+    - mirror_drift（raw 语义 tag ≠ 锚定 source 卡 tags 投影现值（纯镜像不变式）；语义轴全缺时让位 raw_semantic_missing 不双报；warning；BL-55）
+    - raw_prefix_collision（raw 正文出现 raw/ 或 wiki/ 前缀 inline tag——CSS 白名单压制前提被撞车；warning；BL-54）
 
 真相源：protocol/SCHEMA.md（各 lint 规则落点）+ spec §7 + 附录 C6。
 """
