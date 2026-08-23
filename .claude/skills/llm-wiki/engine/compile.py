@@ -1474,6 +1474,11 @@ def commit_session(sid, vault_root) -> dict:
     if not raw_lines:
         return {"committed": [], "skipped": [], "suspect": []}
 
+    # BL-54/55：统一盖章先于一切 sha 计算（log_raw_to_sha / raw_hashes / content_hash
+    # 同读投影后字节——log 账本与 manifest 对同一 raw 记同一 sha）；盖章自管 manifest
+    # hash 刷新与落盘，本函数后续 load_manifest 读到已收敛态。
+    stamp_raw_tags(root)
+
     # 按 card 去重，取最后一条（I5：同卡多次改取最新 new_content_hash）
     by_card = {}
     for ln in raw_lines:

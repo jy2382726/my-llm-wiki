@@ -5,7 +5,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".claude/skills/llm-wiki/engine"))
 from compile import (_sanitize_tag_segment, _path_axes_for_raw, _semantic_axes_for_raws, load_manifest,
-                     stamp_raw_tags, compute_file_hash)
+                     stamp_raw_tags, compute_file_hash, commit_session)
 
 
 def test_sanitize_basic_and_edges():
@@ -89,3 +89,19 @@ def test_stamp_writes_axes_idempotent_and_refreshes_hash(tmp_path):
     assert m["mou-wen"]["raw_hashes"]["raw/web/来源甲/AI_专题/某文/index.md"] == new_sha
     assert m["agent-loop"]["raw_hashes"]["raw/web/来源甲/AI_专题/某文/index.md"] == new_sha
     assert manifest_before["mou-wen"]["raw_hashes"]["raw/web/来源甲/AI_专题/某文/index.md"] == "deadbeef"
+
+
+def test_commit_stamps_raw_before_hashing(tmp_path):
+    root, tree = _mk_raw_vault(tmp_path)
+    # journal 一条 updated（staging=wiki 现值副本）驱动 commit 走完整流程
+    (root / ".staging").mkdir()
+    import shutil
+    shutil.copy(root / "wiki/sources/mou-wen.md", root / ".staging/mou-wen.md")
+    from compile import journal_append
+    journal_append(root, "s1", "mou-wen", "updated")
+    r = commit_session("s1", root)
+    assert r["committed"] == ["mou-wen"] and not r["suspect"]
+    # 盖章在 commit 内发生（raw 获得全轴 tags）且 manifest hash = 投影后字节
+    assert "raw/topic/AI_专题" in tree.read_text(encoding="utf-8")
+    m = load_manifest(root)
+    assert m["mou-wen"]["raw_hashes"]["raw/web/来源甲/AI_专题/某文/index.md"] == compute_file_hash(tree)
