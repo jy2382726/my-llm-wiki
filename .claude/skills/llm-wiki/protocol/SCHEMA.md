@@ -84,6 +84,8 @@
 
 **护栏（lint `raw_type_unknown`，Task 2 实现）**：raw 路径首段 ∉ 上表 6 类 → lint warning。兜底自动归一化（ingest_front）误造第 7 个 type 时兜住。
 
+`raw/type/<type>` tag 轴定义见 §3 双根 charter
+
 ---
 
 ## 3. tags 命名规范
@@ -106,6 +108,14 @@
 - `wiki/code/python` — 编程语言
 - `wiki/tooling/sentence-transformers` — 工具 / 库
 - `wiki/anthropic` `wiki/method` `wiki/debate` — 组织 / 内容性质
+
+**双根 charter**：vault tag 命名空间分两根、语义隔离——`wiki/…` 知识语境归属（wiki 卡专用，即本节规范管辖）；`raw/…` 归档分类（raw 文件专用）。真 tag 只活在 frontmatter `tags:` 键，正文 inline tag 形态一律非协议。raw 的 tags 由 engine 机械生成（`--commit` 内与 `compile.py --sync-raw-tags <vault>` 统一盖章，幂等），agent 落 raw **不写 tags 键**：
+
+- **路径轴**（按落盘形态分档）：语义树 `raw/<type>/<src>/<topic>/…/index.md` → `raw/type/<type>` + `raw/src/<src>` + `raw/topic/<topic>`；id 目录式 `raw/<type>/<id>/index.md` 与扁平 `raw/<type>/<id>.md` → 仅 `raw/type/<type>`。
+- **语义轴**（纯镜像投影）：= 锚定该 raw 的 **source 型卡** frontmatter tags 投影——剔除 `wiki/source/*` 项，其余 `wiki/X` → `raw/X`，多卡并集。commit/盖章全量重同步：手改 raw 语义 tag 会被洗掉，语义诉求改锚定卡 tags。
+- **sanitize**：tag 段空格/全角空格/全角冒号 → `_`，其余非法字符删除；结果为空该文件不落盘（报错，lint 兜底）。
+
+**词表治理**：真相源 = wiki 卡 tags 集合（随用随长、近重复 lint 巡检）；tag 改名/合并/拆分在 wiki 侧完成后跑 `compile.py --sync-raw-tags <vault>` 全量重同步（lint `mirror_drift` 归零即验证）。
 
 ---
 
