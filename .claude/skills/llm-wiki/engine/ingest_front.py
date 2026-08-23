@@ -155,6 +155,41 @@ def sanitize_filename(name: str) -> str:
     return out
 
 
+def derive_raw_title(md_path) -> str:
+    """三级取值链（存量迁移与未来入库同一条链）：fm `title` → 正文首个 h1 → 所在目录名。
+    每级先 sanitize_filename，空/失败降级下一级；全空返回 ""（调用方兜底保留 index.md，
+    由 lint raw_index_filename 点名）。fm 用 _flat_fm_keys（复杂形态 None → 安全降级 h1）。"""
+    p = Path(md_path)
+    text = p.read_bytes().decode("utf-8")
+    lines = text.split("\n")
+    cand = ""
+    fm_keys = _flat_fm_keys(text)
+    if fm_keys:
+        cand = str(fm_keys.get("title", "")).strip()
+    if not cand:                                   # h1：跳过 frontmatter 区后的首个 "# " 行
+        start = 0
+        while start < len(lines) and lines[start].strip() == "":
+            start += 1
+        body = lines
+        if start < len(lines) and lines[start].strip() == "---":
+            for i in range(start + 1, len(lines)):
+                if lines[i].strip() == "---":
+                    body = lines[i + 1:]
+                    break
+        for ln in body:
+            if ln.strip().startswith("# "):
+                cand = ln.strip()[2:].strip()
+                break
+    if not cand:
+        cand = p.parent.name
+    if not cand:
+        return ""
+    try:
+        return sanitize_filename(cand)
+    except ValueError:
+        return ""
+
+
 def normalize_md(src_dir, dest_dir, strip_keys=("html_blocks", "images")) -> dict:
     """--normalize-md 核心（BL-44①）：飞书型 md 归一化 src/{index.md,images/} → dest/。
     - 行级删 frontmatter 噪音键（不重序列化，raw 保真）；
