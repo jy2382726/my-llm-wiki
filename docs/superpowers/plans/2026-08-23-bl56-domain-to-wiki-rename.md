@@ -22,6 +22,7 @@
 - 本批**不做** SCHEMA §3 双根 charter（那是 BL-54/55 批）；本批协议改动仅限 domain→wiki 字面替换。
 - `updated` bump **不需要手工 sed**：commit 的 F5 逻辑（`_has_substantive_change` 含 tags 字段比对）检测到实质变更自动 bump（spec §4 步 1 的「sed 同时 bump」据此修正）。
 - log.md 历史行不动；INDEX 由 rename/commit 自动重生，不手工编辑。
+- **Git Bash `sed -i` 剥 CR（2026-08-23 执行期发现，用户裁定接受并记录）**：CRLF 正本经 staging sed 后落盘变 LF——hash 归一口径（BL-26/L24：CRLF 与 LF 同 hash）+ vault `.gitattributes eol=lf` 吸收（git diff 零行尾噪声），验收零影响，实质向仓声明标准收敛；主 vault 46/248 张，vault-test Task 4 同型照跑。
 
 ## 关键机制事实（已读 engine 源码验证，执行者不必重读）
 
@@ -152,7 +153,7 @@ grep -l "domain" vault/.staging/*.md
 grep -n "domain" vault/.staging/code-secret-garden-openclaw-feishu-integration.md
 ```
 
-预期：③第一命令仅列 11 张 wiki-ai-* staging 卡（aliases 里 `domain-ai-X` 历史名，保护对象）；③第二命令仅命中 :22 的 `enabled/domain/dmPolicy` 行（**保护成功**）+ :7 tags 行已无 domain。逐份抽查：`grep -n "domain" vault/.staging/wiki-ai-rag.md` 只命中 aliases 行。
+预期（**2026-08-23 执行期勘误，用户两轮裁定**——原「仅列 11 张」先改 12 后实测定稿 18：漏数 6 个与改名无关的既有裸 domain 串文件）：③第一命令列 **18 个文件** = 11 张 wiki-ai-* staging 卡（aliases 里 `domain-ai-X` 历史名）+ C1 保护卡 + 6 个既有裸串文件（easy-agent-18/31 的 `WebFetch(domain:…)` 权限语法 + vertical-domain-eval 等 4 卡的 slug/双链子串——sed 设计内不触碰）；**判定口径 = `grep -l "domain/" vault/.staging/*.md` 仅剩保护卡 1 个文件**（斜杠形态零残留即 sed 完整覆盖）。③第二命令仅命中 :22 的 `enabled/domain/dmPolicy` 行（**保护成功**）+ :7 tags 行已无 domain。逐份抽查：`grep -n "domain" vault/.staging/wiki-ai-rag.md` 只命中 aliases 行。
 
 - [ ] **Step 4: journal × 248**
 
@@ -215,7 +216,7 @@ done
 python $ENG --commit $SID vault-test
 ```
 
-预期：cp 计数 27；vault-test 无 C1 类保护对象（3 处 `— domain/ai/rag 主题枢纽` prose 是 tag 引用、替换为预期）；commit committed 27 / suspect 0（人工核对）；lint vault-test 0 finding。
+预期：cp 计数 27；vault-test 无 C1 类保护对象（3 处 `— domain/ai/rag 主题枢纽` prose 是 tag 引用、替换为预期）；**残留核验口径（2026-08-23 勘误，同 Task 3 ③）**：`grep -l "domain/"` 应**零文件**（无保护卡）；裸串 `grep -l "domain"` 预期 ≥3 张 wiki-ai-* staging 卡（aliases 历史名）+ 既有裸串文件（若有，逐行核对与 tag 无关即放行），出现斜杠形态残留即停；commit committed 27 / suspect 0（人工核对）；lint vault-test 0 finding。
 
 - [ ] **Step 6: vault-test git 提交**
 
