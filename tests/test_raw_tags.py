@@ -145,3 +145,15 @@ def test_lint_four_raw_tag_rules(tmp_path):
         "\n```\n#raw/type/doc 字面量不计\n```\n", encoding="utf-8")
     stamp_raw_tags(root)                                     # 盖章幂等不洗正文
     assert "raw_prefix_collision" in _rules(root, only)
+
+
+def test_lint_raw_index_filename(tmp_path):
+    root, _ = _mk_raw_vault(tmp_path)
+    slugs = {f["slug"] for f in run_lint(str(root)) if f["rule"] == "raw_index_filename"}
+    assert slugs == {"raw/web/来源甲/AI_专题/某文/index.md", "raw/doc/some-id/index.md"}
+    import os
+    os.replace(root / "raw/web/来源甲/AI_专题/某文/index.md",
+               root / "raw/web/来源甲/AI_专题/某文/某文.md")
+    os.replace(root / "raw/doc/some-id/index.md", root / "raw/doc/some-id/some-id.md")
+    slugs2 = {f["slug"] for f in run_lint(str(root)) if f["rule"] == "raw_index_filename"}
+    assert slugs2 == set()            # 标题化后消失；rename 不引其他 raw rule（T3 判据等价）

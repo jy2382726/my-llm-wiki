@@ -5,7 +5,7 @@
 **以报告为主**（不阻断编译、不改卡 / raw / manifest）。**语义判断**（术语归一 / tag 合并建议 /
 语义近重复 / stale 复查）由 the agent 周期性跑（AGENTS §6）。
 
-**实现进度**：`run_lint`（27 类结构 Finding）已实现（T5e + M1 summary/topic_structure + M4 raw_lost/references_archived + Skill/vault 解耦 protocol_stale + raw_hashes_stale + raw_unanchored + isolated_source + alias_conflict + adapter_stale + BL-54/55 raw 双轴四 rule）；CLI `main`
+**实现进度**：`run_lint`（28 类结构 Finding）已实现（T5e + M1 summary/topic_structure + M4 raw_lost/references_archived + Skill/vault 解耦 protocol_stale + raw_hashes_stale + raw_unanchored + isolated_source + alias_conflict + adapter_stale + BL-54/55 raw 双轴四 rule）；CLI `main`
 已实现（T5f，默认跑 run_lint 报告 + 汇总）。`--refresh-topics`（F4）已实现：重生全库 topic 卡前两区
 （显式写动作，调 compile._regen_topics_two_zones）。配套延期：`--fix`（破坏性自动修，首交付仅报告）。
 语义层（术语归一 / tag 合并 / 语义近重复 / stale 复查）由 the agent 周期性跑（AGENTS §6），不在本脚本。
@@ -13,7 +13,7 @@
 复用 compile（同目录 import）：build_link_index（broken_link 解析）/ parse_card /
 load_manifest / _iter_wiki_cards。stdlib 优先（pathlib/re/datetime/fnmatch），runtime 零依赖。
 
-检查清单（27 rule，SCHEMA §7 / §10.2 / §9 / §8 / §4.4 / §5.3 / 附录 C3/C6）：
+检查清单（28 rule，SCHEMA §7 / §10.2 / §9 / §8 / §4.4 / §5.3 / 附录 C3/C6）：
     - orphan（0 入链 = 缺陷；topic/source 豁免；只计静态 [[wikilink]]）
     - isolated_source（source 卡无出链无入链 = 孤立；提示分层建模/融入或标 standalone；warning；BL-37；与 orphan 互补——orphan 豁免 source，本 rule 专查 source）
     - broken_link（[[x]] 经 slug 精确或 alias 大小写不敏感未命中）
@@ -679,6 +679,7 @@ def run_lint(vault_root) -> list:
     _check_raw_semantic_missing(root, findings)   # BL-55：anchored 语义轴缺失
     _check_mirror_drift(root, findings)           # BL-55：语义轴 ≢ 投影（纯镜像不变式）
     _check_raw_prefix_collision(root, findings)   # BL-54：白名单前缀撞车兜底
+    _check_raw_index_filename(root, findings)      # 文件名未标题化残留（防复发兜底层）
 
     return findings
 
@@ -856,6 +857,16 @@ def _check_raw_prefix_collision(vault_root, findings):
         for m in _RAW_INLINE_PREFIX_RE.finditer(_strip_fenced_blocks(body)):
             findings.append({"rule": "raw_prefix_collision", "slug": rel, "severity": "warning",
                              "msg": f"raw 正文 inline tag 撞白名单前缀 #{m.group(1)}"})
+
+
+def _check_raw_index_filename(vault_root, findings):
+    """raw_index_filename：raw 文件名仍为 index.md → 未走标题命名（目录式约定文件名=标题；
+    三级取值全空的兜底文件由此点名，人工命名后消失）。扁平合法名是 <id>.md，故凡
+    index.md 一律报。"""
+    for p, rel in _iter_raw_md(vault_root):
+        if p.name == "index.md":
+            findings.append({"rule": "raw_index_filename", "slug": rel, "severity": "warning",
+                             "msg": "文件名未标题化（取值链 title→h1→目录名；兜底文件待人工命名）"})
 
 
 if __name__ == "__main__":
