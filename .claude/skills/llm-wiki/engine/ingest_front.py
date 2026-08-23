@@ -132,6 +132,29 @@ def _flat_fm_keys(text: str):
     return None                            # 无闭合 --- → 异常
 
 
+_FILENAME_ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_WIN_RESERVED = {"con", "prn", "aux", "nul",
+                 "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+                 "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"}
+
+
+def sanitize_filename(name: str) -> str:
+    """raw 文件名 sanitize：空格/全角空格→`_`；Windows 非法字符→`_`（替换保长度，全角冒号
+    合法保留——与 tag 段 sanitize 同族不同则，文件名只受文件系统约束）；去首尾空格与结尾
+    `.`；>80 截断（截后复剥结尾 `.`/空格）；保留设备名追加 `_`；结果空 → ValueError
+    （调用方降级下一取值级）。"""
+    out = name.replace(" ", "_").replace("　", "_")
+    out = _FILENAME_ILLEGAL.sub("_", out)
+    out = out.strip().rstrip(". ")
+    if len(out) > 80:
+        out = out[:80].rstrip(". ")
+    if not out:
+        raise ValueError(f"文件名 sanitize 后为空: {name!r}")
+    if out.lower() in _WIN_RESERVED:
+        out += "_"
+    return out
+
+
 def normalize_md(src_dir, dest_dir, strip_keys=("html_blocks", "images")) -> dict:
     """--normalize-md 核心（BL-44①）：飞书型 md 归一化 src/{index.md,images/} → dest/。
     - 行级删 frontmatter 噪音键（不重序列化，raw 保真）；
