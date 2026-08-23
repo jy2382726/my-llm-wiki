@@ -55,7 +55,7 @@ grep -rn "domain/" vault-test/wiki --include="*.md" \
   | grep -v "tags: \[" | grep -v "tag-of:" | grep -v "title: 主题：" | grep -v "主题：domain/"
 ```
 
-预期（2026-08-23 实测基线）：主 vault **恰 1 行**——`code-secret-garden-openclaw-feishu-integration.md:22` 的 `enabled/domain/dmPolicy`（OpenClaw channels 配置键，**保护对象**，Task 3 Step 3 单独处理）；vault-test **3 行** `— domain/ai/rag 主题枢纽` 类 prose（tag 体系引用，替换是**预期行为**，非误伤）。出现此基线之外的任何行 → 停，逐行裁定后更新本 plan 再继续。
+预期（2026-08-23 实测基线；**同日执行期勘误**——原「主 vault 恰 1 行 / vault-test 3 行」系作者枚举语境类不全、漏 topics 枢纽页自引用三类，实测 T1 已停批呈裁、用户拍板按本勘误基线放行）：主 vault **35 行** = 1 行保护对象 `code-secret-garden-openclaw-feishu-integration.md:22` 的 `enabled/domain/dmPolicy`（OpenClaw channels 配置键，**保护对象**，Task 3 Step 3 单独处理）+ **34 行 topics 枢纽页 tag 自引用**（11 `summary:` + 11 dataview `FROM #domain/…` + 11 一句话简介 + 1 related 描述——tag 体系引用，替换是**预期行为**非误伤；`FROM #domain/…` 不随改名替换则改名后查询的是死 tag）；vault-test **12 行** = 3 行 `— domain/ai/rag 主题枢纽` 类 prose + 9 行 topics 同类自引用。topics 目录与保护对象之外的任何行 → 停，逐行裁定后更新本 plan 再继续。
 
 - [ ] **Step 3: 确认 vault 内容干净 + 无残留（porcelain 幻影 M 是常态——以内容 diff 为准）**
 
