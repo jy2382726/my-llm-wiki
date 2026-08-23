@@ -113,3 +113,31 @@ def test_cli_sync_raw_tags(tmp_path, capsys):
     assert "盖章 3" in capsys.readouterr().out
     assert main(["--sync-raw-tags", str(root)]) == 0      # 幂等重跑
     assert "盖章 0" in capsys.readouterr().out
+
+
+from lint import run_lint
+
+
+def _rules(root, only=None):
+    fs = run_lint(str(root))
+    return {f["rule"] for f in fs if only is None or f["rule"] in only}
+
+
+def test_lint_four_raw_tag_rules(tmp_path):
+    only = {"raw_tag_missing", "raw_semantic_missing", "mirror_drift", "raw_prefix_collision"}
+    root, tree = _mk_raw_vault(tmp_path)
+    # 初始（未盖章）：三 raw 缺路径轴 + 语义树 raw 缺语义轴
+    assert _rules(root, only) == {"raw_tag_missing", "raw_semantic_missing"}
+    stamp_raw_tags(root)                                     # 盖章后：四 rule 全清
+    assert _rules(root, only) == set()
+    # 手改语义轴（加一个投影外 tag）→ mirror_drift；语义轴全缺由 raw_semantic_missing 单报（drift 让位不双报）
+    text = tree.read_text(encoding="utf-8").replace(
+        "tags: [raw/type/web", "tags: [raw/evil/x, raw/type/web")
+    tree.write_text(text, encoding="utf-8")
+    assert _rules(root, only) == {"mirror_drift"}
+    # 正文撞前缀 inline tag → raw_prefix_collision（fenced 内不算）
+    (root / "raw/web/flat1.md").write_text(
+        "---\ntags: [raw/type/web]\n---\n\n# f\n\n看 #raw/type/web 与 `#wiki/ai/x`\n"
+        "\n```\n#raw/type/doc 字面量不计\n```\n", encoding="utf-8")
+    stamp_raw_tags(root)                                     # 盖章幂等不洗正文
+    assert "raw_prefix_collision" in _rules(root, only)

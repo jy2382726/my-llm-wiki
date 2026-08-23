@@ -51,7 +51,7 @@ from compile import (build_link_index, load_manifest, parse_card, _iter_wiki_car
                      _regen_topics_two_zones, _write_manifest, compute_file_hash,
                      compute_adapter_version,
                      _config_path, _parse_config_text, _collect_alias_owners,
-                     _strip_fenced_blocks,
+                     _strip_fenced_blocks, _path_axes_for_raw, _semantic_axes_for_raws,
                      PROTOCOL_DIR, TEMPLATES_DIR, compute_protocol_version)
 
 
@@ -671,6 +671,10 @@ def run_lint(vault_root) -> list:
     _check_tier1_index(root, findings)
     _check_protocol_stale(cards, manifest, findings)
     _check_raw_type_unknown(root, findings)   # BL-3：raw type 封闭护栏
+    _check_raw_tag_missing(root, findings)        # BL-55：raw 路径轴分档缺失
+    _check_raw_semantic_missing(root, findings)   # BL-55：anchored 语义轴缺失
+    _check_mirror_drift(root, findings)           # BL-55：语义轴 ≢ 投影（纯镜像不变式）
+    _check_raw_prefix_collision(root, findings)   # BL-54：白名单前缀撞车兜底
 
     return findings
 
@@ -760,6 +764,94 @@ def _print_findings(findings):
         counts[f["severity"]] = counts.get(f["severity"], 0) + 1
     parts = [f"{sev}: {n}" for sev, n in sorted(counts.items())]
     print("汇总: " + (", ".join(parts) if parts else "无 finding"))
+
+
+def _fm_tags_set(fm) -> set:
+    tags = fm.get("tags", [])
+    return set([tags] if isinstance(tags, str) else (tags or []))
+
+
+def _iter_raw_md(vault_root):
+    """raw md 迭代（跳 images；raw_tag_missing 等共用；raw_unanchored 同型）。"""
+    raw_dir = Path(vault_root) / "raw"
+    if not raw_dir.exists():
+        return
+    for p in raw_dir.rglob("*.md"):
+        if "images" in p.parts:
+            continue
+        yield p, p.relative_to(vault_root).as_posix()
+
+
+def _check_raw_tag_missing(vault_root, findings):
+    """raw_tag_missing：raw frontmatter 缺其形态应产出的路径轴（BL-55；spec §5.2 分档——
+    语义树需三轴，id 目录式/扁平仅需 type）。新落盘未 commit 的 raw 窗口期会报
+    （已知良性——SOP lint 验收在 commit 后）。"""
+    for p, rel in _iter_raw_md(vault_root):
+        try:
+            expected = _path_axes_for_raw(rel)
+        except ValueError:
+            continue
+        try:
+            fm, _ = parse_card(str(p))
+        except Exception:
+            continue
+        missing = [t for t in expected if t not in _fm_tags_set(fm)]
+        if missing:
+            findings.append({"rule": "raw_tag_missing", "slug": rel, "severity": "warning",
+                             "msg": f"raw 缺路径轴 {', '.join(missing)}（compile --sync-raw-tags 盖章）"})
+
+
+def _check_raw_semantic_missing(vault_root, findings):
+    """raw_semantic_missing：被 source 型卡锚定的 raw 缺语义投影（BL-55；spec §5.3）。
+    判据 = _semantic_axes_for_raws 键集（type=source 反查）——未编译 raw 零噪声。"""
+    root = Path(vault_root)
+    for rel, expected in sorted(_semantic_axes_for_raws(vault_root).items()):
+        if not expected or not (root / rel).exists():
+            continue
+        try:
+            fm, _ = parse_card(str(root / rel))
+        except Exception:
+            continue
+        if not (set(expected) & _fm_tags_set(fm)):
+            findings.append({"rule": "raw_semantic_missing", "slug": rel, "severity": "warning",
+                             "msg": f"已锚定 raw 缺语义轴 {', '.join(expected)}（commit/盖章恢复）"})
+
+
+def _check_mirror_drift(vault_root, findings):
+    """mirror_drift：raw 语义 tag ≠ 锚定 source 卡 tags 投影现值（BL-55 纯镜像不变式）。
+    部分漂移/多出才报——抓手改 raw / 管线 bug / 卡 tags 演进后未盖章；语义轴**全缺**
+    （got 空）让位 raw_semantic_missing，不双报（审查 C1 裁决）。"""
+    root = Path(vault_root)
+    for rel, expected in sorted(_semantic_axes_for_raws(vault_root).items()):
+        if not (root / rel).exists():
+            continue
+        try:
+            fm, _ = parse_card(str(root / rel))
+            axes = _path_axes_for_raw(rel)
+        except Exception:
+            continue
+        got = _fm_tags_set(fm) - set(axes)
+        if got and got != set(expected):
+            extra, lack = sorted(got - set(expected)), sorted(set(expected) - got)
+            findings.append({"rule": "mirror_drift", "slug": rel, "severity": "warning",
+                             "msg": f"语义轴漂移（多: {','.join(extra) or '—'} / 少: {','.join(lack) or '—'}）"
+                                    "——--sync-raw-tags 重同步；语义诉求改锚定卡 tags"})
+
+
+_RAW_INLINE_PREFIX_RE = re.compile(r"#((?:raw|wiki)/[0-9A-Za-z_一-鿿/-]+)")
+
+
+def _check_raw_prefix_collision(vault_root, findings):
+    """raw_prefix_collision：raw 正文出现 raw/ 或 wiki/ 前缀 inline tag（BL-54 CSS 白名单
+    漏网兜底——真 tag 只活在 frontmatter）。fenced 块内字面量不计（_strip_fenced_blocks）。"""
+    for p, rel in _iter_raw_md(vault_root):
+        try:
+            _, body = parse_card(str(p))
+        except Exception:
+            continue
+        for m in _RAW_INLINE_PREFIX_RE.finditer(_strip_fenced_blocks(body)):
+            findings.append({"rule": "raw_prefix_collision", "slug": rel, "severity": "warning",
+                             "msg": f"raw 正文 inline tag 撞白名单前缀 #{m.group(1)}"})
 
 
 if __name__ == "__main__":
