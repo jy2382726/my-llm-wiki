@@ -27,6 +27,10 @@ def test_path_axes_three_forms():
     assert _path_axes_for_raw("raw/web/flat1.md") == ["raw/type/web"]  # 扁平
     assert _path_axes_for_raw("raw/web/my src/T/index.md") == \
         ["raw/type/web", "raw/src/my_src", "raw/topic/T"]              # sanitize 生效
+    # BL-57：判据与文件名解耦——标题化文件名同形态同轴（rename 前后不变式）
+    assert _path_axes_for_raw("raw/web/来源甲/AI_专题/某文/某文.md") == \
+        ["raw/type/web", "raw/src/来源甲", "raw/topic/AI_专题"]
+    assert _path_axes_for_raw("raw/doc/some-id/some-id.md") == ["raw/type/doc"]
     with pytest.raises(ValueError):
         _path_axes_for_raw("raw/foo.md")                              # 无 type 段
 

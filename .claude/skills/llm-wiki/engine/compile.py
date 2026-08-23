@@ -694,8 +694,8 @@ def _derive_sources_fields(root, sources, fallback_raw=None, card_type=None):
 
 # ---------------------------------------------------------------------------
 # BL-54/55：raw tag 统一盖章（路径轴 + 语义轴；--commit 开头与 --sync-raw-tags 共用）。
-# 路径轴按落盘形态分档：语义树 raw/<type>/<src>/<topic>/…/index.md 三轴；
-# id 目录式 raw/<type>/<id>/index.md 与扁平 raw/<type>/<id>.md 仅 type 轴。
+# 路径轴按落盘形态分档（判据 = 目录深度，与文件名无关）：语义树 raw/<type>/<src>/<topic>/…/<标题>.md
+# 三轴；id 目录式 raw/<type>/<id>/<标题>.md 与扁平 raw/<type>/<id>.md 仅 type 轴。
 # ---------------------------------------------------------------------------
 
 _TAG_SEG_ILLEGAL = re.compile(r"[^0-9A-Za-z_一-鿿-]")
@@ -713,18 +713,19 @@ def _sanitize_tag_segment(seg: str) -> str:
 
 
 def _path_axes_for_raw(rel_posix: str) -> list:
-    """raw 落盘形态判定 + 路径轴推导（spec §5.2 分档）。rel_posix 形如
-    raw/web/来源甲/AI_专题/某文/index.md。返回固定序 [type, src, topic]（按形态截取）。"""
+    """raw 落盘形态判定 + 路径轴推导。rel_posix 形如
+    raw/web/来源甲/AI_专题/某文/标题.md。返回固定序 [type, src, topic]（按形态截取）。
+    判据 = 纯目录深度（与文件名解耦）：目录段（raw/<type>/ 与文件之间）≥2 = 语义树
+    三轴；1 = id 目录式、0 = 扁平（均仅 type）。"""
     parts = rel_posix.split("/")
     if len(parts) < 3:
         raise ValueError(f"raw 路径形态非法（须 raw/<type>/…）: {rel_posix}")
     axes = [f"raw/type/{_sanitize_tag_segment(parts[1])}"]
-    if parts[-1] == "index.md":
-        dirs = parts[2:-1]                 # type 与 index.md 之间的目录段
-        if len(dirs) >= 2:                 # ≥2 段 = 语义树；1 段 = id 目录式（仅 type）
-            axes.append(f"raw/src/{_sanitize_tag_segment(dirs[0])}")
-            axes.append(f"raw/topic/{_sanitize_tag_segment(dirs[1])}")
-    return axes                             # 文件名非 index.md = 扁平，仅 type
+    dirs = parts[2:-1]                     # type 与文件之间的目录段（不看文件名）
+    if len(dirs) >= 2:                     # ≥2 段 = 语义树；<2 段 = id 目录式/扁平（仅 type）
+        axes.append(f"raw/src/{_sanitize_tag_segment(dirs[0])}")
+        axes.append(f"raw/topic/{_sanitize_tag_segment(dirs[1])}")
+    return axes
 
 
 def _fm_tags_list(fm) -> list:
