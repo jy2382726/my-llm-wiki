@@ -184,7 +184,7 @@ git -C vault diff | grep "^[+-]" | grep -v "^[+-][+-]" \
   | grep -v "domain/\|wiki/\|^[-+]updated:\|aliases\|content_hash\|protocol_version\|last_session" | head
 ```
 
-预期：lint **0 finding**（含 manifest_hash_stale——commit 已收敛）；plan to_compile 0 / alias_conflicts 0；末条 diff 核验仅剩 rename 的文件路径对（`domain-ai-X.md` 删除 + `wiki-ai-X.md` 新增的 `+++`/`---` 头）——**任何正文行残留即停**（对照 Step 3 保护对象：feishu-integration 卡 :22 应原样保留 `enabled/domain/dmPolicy`）。
+预期：lint **0 finding**（含 manifest_hash_stale——commit 已收敛）；plan to_compile 0 / alias_conflicts 0；末条 diff 核验（**2026-08-23 执行期勘误**：工作区 diff 下 11 对 rename 呈「tracked 删侧全文 + untracked 增侧」，删侧正文行是 rename 固有形态**非残留**——git commit 期自动识别 rename 对（实测相似度 80–91%）；过滤正则另需放行 manifest JSON 的 `updated` 等值对行）——**非 rename 删侧的正文行残留即停**（对照 Step 3 保护对象：feishu-integration 卡 :22 应原样保留 `enabled/domain/dmPolicy`；236 张非 rename 卡应零正文变更）。
 
 - [ ] **Step 7: vault git 提交**
 
