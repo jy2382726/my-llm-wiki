@@ -981,7 +981,7 @@ def test_normalize_md_multiline_value_rejected(tmp_path):
         assert False, "应抛 ValueError"
     except ValueError:
         pass
-    assert not (tmp_path / "d4" / "index.md").exists()
+    assert not (tmp_path / "d4" / "T.md").exists()   # 报错不落盘（fm title: T → 新代码目标名 T.md）
 
 def test_normalize_md_cli_routes(tmp_path):
     from ingest_front import main
