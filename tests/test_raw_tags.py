@@ -5,7 +5,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".claude/skills/llm-wiki/engine"))
 from compile import (_sanitize_tag_segment, _path_axes_for_raw, _semantic_axes_for_raws, load_manifest,
-                     stamp_raw_tags, compute_file_hash, commit_session)
+                     stamp_raw_tags, compute_file_hash, commit_session, main)
 
 
 def test_sanitize_basic_and_edges():
@@ -105,3 +105,11 @@ def test_commit_stamps_raw_before_hashing(tmp_path):
     assert "raw/topic/AI_专题" in tree.read_text(encoding="utf-8")
     m = load_manifest(root)
     assert m["mou-wen"]["raw_hashes"]["raw/web/来源甲/AI_专题/某文/index.md"] == compute_file_hash(tree)
+
+
+def test_cli_sync_raw_tags(tmp_path, capsys):
+    root, _ = _mk_raw_vault(tmp_path)
+    assert main(["--sync-raw-tags", str(root)]) == 0
+    assert "盖章 3" in capsys.readouterr().out
+    assert main(["--sync-raw-tags", str(root)]) == 0      # 幂等重跑
+    assert "盖章 0" in capsys.readouterr().out

@@ -2186,6 +2186,12 @@ def main(argv) -> int:
         recover(vault_root)
         return 0
 
+    if "--sync-raw-tags" in flags:
+        result = stamp_raw_tags(vault_root)
+        print(f"sync-raw-tags: 盖章 {result['stamped']} 篇 / manifest hash 刷新 "
+              f"{result['hash_refreshed']} 条")
+        return 0
+
     if "--rename" in flags:
         if not rename_old or not rename_new:
             print("--rename 需要 <old> <new> 两个参数。")
@@ -2286,6 +2292,7 @@ _USAGE = """\
   --bootstrap <new-vault-path>  新建空 vault（目录骨架 + 空 INDEX/log/manifest + config + .gitignore + git init）
   --migrate-protocol-version [vault] [--force]  补/刷新 manifest 条目 protocol_version（--force 刷新落后到当前）
   --rederive-raw-hashes [vault]   按 wiki 卡 sources 重算 manifest raw_hashes/origin/adapter_version（修复历史漏记；不动 content_hash/pv）
+  --sync-raw-tags [vault]    全 raw 统一盖章（路径轴+语义轴）+ manifest hash 刷新（幂等；存量回填/词表治理 resync/恢复三用）
   --journal-append <sid> <card> <action> <vault> [--raw <p>] [--tokens <n>] [--model <m>]  agent 声明语义字段，hash 由 engine 算并 append journal 行（vault 必须显式给，防 .session 落产品 repo）
   --append-related <sid> <link-slug> <to-slug>... <vault>  把 [[link-slug]] 追加到 N 张既有卡 ## 相关（乐观锁+journal 一条龙；vault 必须显式尾置）
   --find-related <slug> [vault]   按四启发式（tag 精确/前缀、alias 大小写不敏感、反链互指、标题 token）输出既有卡候选清单
