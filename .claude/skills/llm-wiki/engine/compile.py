@@ -1861,7 +1861,8 @@ def bootstrap_vault(new_vault_path) -> dict:
         (root / "config").write_text(cfg_src.read_text(encoding="utf-8"), encoding="utf-8")
     # .gitignore：瞬态（vault 根 dot-dirs）+ .search/
     (root / ".gitignore").write_text(
-        ".session/\n.staging/\n.ingest-in/\n.cache/\n.search/\n", encoding="utf-8")
+        ".session/\n.staging/\n.ingest-in/\n.cache/\n.search/\n"
+        ".obsidian/*\n!.obsidian/graph.json\n!.obsidian/snippets/\n", encoding="utf-8")
     # git init（独立 repo，对齐 v1.6 §4.4）
     import subprocess
     try:
