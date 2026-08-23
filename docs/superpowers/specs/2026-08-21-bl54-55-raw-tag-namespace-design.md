@@ -139,8 +139,8 @@ vault 的 tag 命名空间分两根，语义隔离：
 
 | 落盘形态 | 判定 | 产出路径轴 |
 |---|---|---|
-| 语义树 | 文件名 `index.md` 且父目录深度 ≥2：`raw/<type>/<src>/<topic>/…/index.md` | `raw/type/<type>` + `raw/src/<seg2>` + `raw/topic/<seg3>`（seg3 不存在则省 topic 轴——浅树形态） |
-| id 目录式 | 文件名 `index.md` 且父目录深度 =1：`raw/<type>/<id>/index.md`（id 是 agent slug，非语义） | `raw/type/<type>` |
+| 语义树 | 文件名 `index.md` 且父目录深度 ≥2：`raw/<type>/<src>/<topic>/…/index.md` | `raw/type/<type>` + `raw/src/<seg2>` + `raw/topic/<seg3>`（深度 ≥2 时 src/topic 恒同时存在） |
+| id 目录式 | 文件名 `index.md` 且父目录深度 =1：`raw/<type>/<id>/index.md`（id 是 agent slug，非语义；**形态裁决**：深度 1 一律按 id 目录式——「浅树」与 id 式同形不可辨，该子判据作废） | `raw/type/<type>` |
 | 扁平 | 文件名非 index.md：`raw/<type>/<id>.md` | `raw/type/<type>` |
 
 ```
@@ -210,9 +210,9 @@ CSS 只治 tag 面板：编辑卡时 tag **自动补全**仍会建议假 tag；`
 
 | rule | 判据 | severity | 边界 |
 |---|---|---|---|
-| `raw_tag_missing` | raw 缺**其形态应产出的**路径轴（语义树需三轴/浅树两轴；id 式与扁平仅需 type 轴——v1.1 分档，解审查 C2） | warning | raw 无归档机制、豁免不适用（v1.1：删 v1.0「归档区豁免」句，未来引入 raw 归档再补）；新落盘未 commit 的 raw 会报（已知良性窗口——SOP lint 验收在 commit 后） |
+| `raw_tag_missing` | raw 缺**其形态应产出的**路径轴（语义树需三轴；id 式与扁平仅需 type 轴——v1.1 分档，解审查 C2） | warning | raw 无归档机制、豁免不适用（v1.1：删 v1.0「归档区豁免」句，未来引入 raw 归档再补）；新落盘未 commit 的 raw 会报（已知良性窗口——SOP lint 验收在 commit 后） |
 | `raw_semantic_missing` | **被 manifest `type=source` 条目锚定的** raw 缺语义投影 | warning | 只查 source 型锚定（concept 锚定不触发语义轴义务）；未编译 raw 零噪声 |
-| `mirror_drift` | raw 语义 tag ≠ 锚定 source 卡 tags 现值投影 | warning | 不变式巡检——抓手改 raw / 管线 bug / 卡 tags 演进后未盖章 |
+| `mirror_drift` | raw 语义 tag ≠ 锚定 source 卡 tags 现值投影 | warning | 不变式巡检——抓手改 raw / 管线 bug / 卡 tags 演进后未盖章；语义轴全缺让位 `raw_semantic_missing`（不双报） |
 | `raw_prefix_collision` | raw 正文出现 `raw/` 或 `wiki/` 前缀的 inline tag | warning | BL-54 CSS 白名单漏网兜底（真 tag 只活在 frontmatter） |
 
 `mirror_drift` 处置路径：resync 恢复（先 diff 看漂移方向判断是谁动的；纯镜像下 raw 侧手改一律恢复投影，语义诉求走改卡侧）。lint raw 全量遍历有既有先例（`raw_unanchored` rglob 跳 images），非新成本。
@@ -250,7 +250,7 @@ CSS 只治 tag 面板：编辑卡时 tag **自动补全**仍会建议假 tag；`
 
 ## 10. 测试与验收
 
-**pytest（表驱动，预计 282→~290）**：形态判定与路径轴推导（三形态 + 浅树 + CJK/空格/全角冒号 sanitize 边界 + 空段 fail loud）；投影函数（`type=source` 过滤/剔除集/多卡并集/纯镜像重同步）；盖章幂等（重跑零 diff）；commit 时序（盖章先于 sha 计算、log 与 manifest 同 sha）；lint 四 rule 判别性用例（形态分档/source-only 噪声面/mirror_drift/前缀撞车）。
+**pytest（表驱动，预计 282→289，7 新测）**：形态判定与路径轴推导（三形态 + 浅树 + CJK/空格/全角冒号 sanitize 边界 + 空段 fail loud）；投影函数（`type=source` 过滤/剔除集/多卡并集/纯镜像重同步）；盖章幂等（重跑零 diff）；commit 时序（盖章先于 sha 计算、log 与 manifest 同 sha）；lint 四 rule 判别性用例（形态分档/source-only 噪声面/mirror_drift/前缀撞车）。
 
 **验收清单**：
 - 批 1：§4 验收行。
@@ -265,7 +265,7 @@ CSS 只治 tag 面板：编辑卡时 tag **自动补全**仍会建议假 tag；`
 |---|---|
 | sanitize 后 tag 段为空（目录名全非法字符） | 盖章报错不落盘（fail loud） |
 | normalize-md 重跑覆盖 dest（v1.1 增） | 下次 commit / `--sync-raw-tags` 自动恢复两轴 + 刷新 hash；重跑后 lint 报 `raw_hashes_stale`+`raw_tag_missing` 是**正确信号**（指引跑 resync），非误报 |
-| 盖章写盘中途失败 | commit abort（staging/journal 既有回滚面）；`--sync-raw-tags` 单文件粒度幂等重跑 |
+| 盖章写盘中途失败 | commit abort（staging/journal 既有回滚面）；崩窗（raw 已写、manifest 未刷——幂等重跑不收敛）恢复 = `--rederive-raw-hashes`，lint `raw_hashes_stale` 报满即该窗口信号 |
 | `mirror_drift` 报警 | resync 恢复 + diff 定责；语义诉求走改卡侧 |
 | 新落盘 raw 未 commit 窗口期（v1.1 增） | 无 tag（外观：面板暂不收）——已知良性；lint 在窗口内跑会报 `raw_tag_missing`，SOP lint 验收在 commit 后 |
 | Obsidian 升级改 DOM 致 snippet 失效 | 假 tag 重新可见（可见即察觉），实证流程重跑一次；lint 保障不受影响 |

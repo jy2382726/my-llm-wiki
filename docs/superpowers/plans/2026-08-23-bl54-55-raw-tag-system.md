@@ -6,7 +6,7 @@
 
 **Architecture:** engine 单一盖章函数 `stamp_raw_tags`（commit 开头与独立 CLI 共用，先盖章后算 sha）；投影判据 manifest `type=source`；lint 从 compile import 同一推导/投影函数（单一真相源，BL-52 先例方向）；协议文本内联双根 charter。
 
-**Tech Stack:** Python stdlib（engine 零第三方依赖铁律不变）；pytest（基线 282 passed + 5 skipped → 预计 ~294）；bash 路径正斜杠。
+**Tech Stack:** Python stdlib（engine 零第三方依赖铁律不变）；pytest（基线 282 passed + 5 skipped → **289**，本 plan 新增 7 测）；bash 路径正斜杠。
 
 **Spec:** [2026-08-21-bl54-55-raw-tag-namespace-design.md](../specs/2026-08-21-bl54-55-raw-tag-namespace-design.md) v1.1（§5 机制 / §6 CSS / §7 lint / §8 回填 / §9 触点）。
 
@@ -20,6 +20,8 @@
 - 协议文本变更触 pv → Task 9 统一 force migrate 两 vault。
 - vault/vault-test 独立 git 仓库，Task 9 各自提交；产品 repo 每 task commit。
 - lint rule 总数 23→27（refs/lint.md 与 CLAUDE.md「23 rule」表述同步为 27；pytest 基线行收口时更新）。
+- **形态判据裁决（审查 I6）**：`raw/<type>/<X>/index.md`（深度 1）**一律按 id 目录式仅 type 轴**——「浅树两轴」与 id 目录式同形不可辨，判据作废（spec §5.2/§7 已随本 plan 勘误）；两 vault 现实数据无浅树实例。
+- **Task 8 与 Task 9 相互独立**（审查 M11）：DOM 实证降级（snippet 不上）不阻塞 Task 9 回填——只是少一个 snippet 文件与 .gitignore 行。
 
 ---
 
@@ -86,7 +88,8 @@ _TAG_SEG_ILLEGAL = re.compile(r"[^0-9A-Za-z_一-鿿-]")
 
 
 def _sanitize_tag_segment(seg: str) -> str:
-    """raw tag 路径段 sanitize：空格/全角空格/全角冒号 → `_`，其余非法字符删除；
+    """raw tag 路径段 sanitize：空格/全角空格/全角冒号 → `_`，其余非法字符删除
+    （白名单 = ASCII 字母数字/_-/ + CJK 基本区——é/①/全角数字等被删，存量段实测零触发）；
     结果为空 → ValueError（fail loud，该文件不落盘、由 lint 兜底）。"""
     out = seg.replace(" ", "_").replace("　", "_").replace("：", "_")
     out = _TAG_SEG_ILLEGAL.sub("", out)
@@ -315,12 +318,15 @@ def stamp_raw_tags(vault_root) -> dict:
             try:
                 axes = _path_axes_for_raw(rel) + semantic.get(rel, [])
             except ValueError as e:
-                print(f"warning: raw tag 盖章跳过（{e}）")
+                print(f"warning: raw tag 盖章跳过（{e}）", file=sys.stderr)
                 continue
-            text = p.read_text(encoding="utf-8")
+            # byte-preserving（审查 I3）：read_text/write_text 经 universal newlines 会把
+            # CRLF 翻 LF、Windows 写回再翻 CRLF（LF raw 被整文件行尾翻转）；bytes 往返 +
+            # _stamp_raw_tags_text 内 EOL 检测才真正生效（_inject_source_links 同型先例）。
+            text = p.read_bytes().decode("utf-8")
             new_text = _stamp_raw_tags_text(text, "tags: [" + ", ".join(axes) + "]")
             if new_text is not None:
-                p.write_text(new_text, encoding="utf-8")
+                p.write_bytes(new_text.encode("utf-8"))
                 touched.append(rel)
     refreshed = 0
     if touched:
@@ -335,6 +341,8 @@ def stamp_raw_tags(vault_root) -> dict:
 ```
 
 - [ ] **Step 4: GREEN** → passed。
+
+  **崩窗口径（审查 I4）**：若盖章写盘后、manifest 刷新前中断，重跑 `--sync-raw-tags` 因幂等跳过（touched 空）**不收敛**——恢复 = `--rederive-raw-hashes`（按卡 sources 重算 manifest raw_hashes，既有命令）；lint `raw_hashes_stale` 报满即该窗口的信号。spec §11 已同步此口径。
 
 - [ ] **Step 5: Commit** `git commit -m "feat(bl54-55): stamp_raw_tags 统一盖章——双轴写入/幂等/manifest hash 刷新（TDD）"`
 
@@ -433,7 +441,7 @@ _USAGE 加行（`--rederive-raw-hashes` 行后）：
 
 **Files:**
 - Modify: `.claude/skills/llm-wiki/engine/lint.py`（顶部 compile import 行追加两名 + 文末四 check + run_lint 注册）
-- Test: `tests/test_lint.py`（追加）+ `tests/test_raw_tags.py`（复用 fixture 的四 rule 判别测）
+- Test: `tests/test_raw_tags.py`（追加——复用 fixture 的四 rule 判别测；不触 test_lint.py，审查 M3）
 
 **Interfaces:**
 - Consumes: `_path_axes_for_raw` / `_semantic_axes_for_raws` / `_strip_fenced_blocks`（自 compile import——单一真相源，BL-52 方向先例）
@@ -457,7 +465,7 @@ def test_lint_four_raw_tag_rules(tmp_path):
     assert _rules(root, only) == {"raw_tag_missing", "raw_semantic_missing"}
     stamp_raw_tags(root)                                     # 盖章后：四 rule 全清
     assert _rules(root, only) == set()
-    # 手改语义轴（加一个投影外 tag）→ mirror_drift；删语义轴 → raw_semantic_missing + drift
+    # 手改语义轴（加一个投影外 tag）→ mirror_drift；语义轴全缺由 raw_semantic_missing 单报（drift 让位不双报）
     text = tree.read_text(encoding="utf-8").replace(
         "tags: [raw/type/web", "tags: [raw/evil/x, raw/type/web")
     tree.write_text(text, encoding="utf-8")
@@ -528,7 +536,8 @@ def _check_raw_semantic_missing(vault_root, findings):
 
 def _check_mirror_drift(vault_root, findings):
     """mirror_drift：raw 语义 tag ≠ 锚定 source 卡 tags 投影现值（BL-55 纯镜像不变式）。
-    多/少均报——抓手改 raw / 管线 bug / 卡 tags 演进后未盖章。"""
+    部分漂移/多出才报——抓手改 raw / 管线 bug / 卡 tags 演进后未盖章；语义轴**全缺**
+    （got 空）让位 raw_semantic_missing，不双报（审查 C1 裁决）。"""
     root = Path(vault_root)
     for rel, expected in sorted(_semantic_axes_for_raws(vault_root).items()):
         if not (root / rel).exists():
@@ -539,7 +548,7 @@ def _check_mirror_drift(vault_root, findings):
         except Exception:
             continue
         got = _fm_tags_set(fm) - set(axes)
-        if got != set(expected):
+        if got and got != set(expected):
             extra, lack = sorted(got - set(expected)), sorted(set(expected) - got)
             findings.append({"rule": "mirror_drift", "slug": rel, "severity": "warning",
                              "msg": f"语义轴漂移（多: {','.join(extra) or '—'} / 少: {','.join(lack) or '—'}）"
@@ -590,7 +599,7 @@ run_lint 注册（`_check_raw_type_unknown(root, findings)` 行后追加四行�
 - Modify: `.claude/skills/llm-wiki/protocol/AGENTS.md`（§1① ingest 落 raw 处一句）
 - Modify: `.claude/skills/llm-wiki/refs/ingest.md`（落 raw 编排处一句）
 
-- [ ] **Step 1: SCHEMA §3 追加（「首轮 ingest 实际产生的 domain 词表种子」段后、§4 前；自闭环——零 docs 引用）**
+- [ ] **Step 1: SCHEMA §3 追加（**结构锚**：§3 末尾、`## 4.` 标题前——BL-56 批已改掉「domain 词表种子」段原文，勿按文字锚定位；自闭环——零 docs 引用）**
 
 ```markdown
 **双根 charter**：vault tag 命名空间分两根、语义隔离——`wiki/…` 知识语境归属（wiki 卡专用，即本节规范管辖）；`raw/…` 归档分类（raw 文件专用）。真 tag 只活在 frontmatter `tags:` 键，正文 inline tag 形态一律非协议。raw 的 tags 由 engine 机械生成（`--commit` 内与 `compile.py --sync-raw-tags <vault>` 统一盖章，幂等），agent 落 raw **不写 tags 键**：
@@ -601,6 +610,8 @@ run_lint 注册（`_check_raw_type_unknown(root, findings)` 行后追加四行�
 
 **词表治理**：真相源 = wiki 卡 tags 集合（随用随长、近重复 lint 巡检）；tag 改名/合并/拆分在 wiki 侧完成后跑 `compile.py --sync-raw-tags <vault>` 全量重同步（lint `mirror_drift` 归零即验证）。
 ```
+
+另：§2.5 raw type 标准集段尾补一句「`raw/type/<type>` tag 轴定义见 §3 双根 charter」（spec §9 触点对应，审查 M4）。
 
 - [ ] **Step 2: AGENTS §1①（ingest 落 raw 行为处）补一句**：`落 raw 时 agent 不写 tags 键——raw tags 由 commit / --sync-raw-tags 机械盖章（路径轴+语义轴投影，规范见 SCHEMA §3 双根 charter）。`
 - [ ] **Step 3: refs/ingest.md 落 raw 编排处（B2 布局段尾）补一句**：`raw 的 frontmatter tags 由 commit/`--sync-raw-tags` 机械生成（形态分档路径轴 + source 卡投影语义轴），落盘时不写 tags 键。`
@@ -661,7 +672,7 @@ grep -rn "docs/\|spec §\|plans/\|BL-5" .claude/skills/llm-wiki/protocol/ .claud
         ".obsidian/*\n!.obsidian/graph.json\n!.obsidian/snippets/\n", encoding="utf-8")
 ```
 
-- [ ] **Step 5: refs/bootstrap.md 补启用步骤**（vault 初始化清单加一条）：`Obsidian 设置 → Appearance → CSS snippets → 启用 bl54-tag-whitelist（每机一次性；压制 raw 归档文本假 tag，SCHEMA §3 双根 charter 的面板配套）。`
+- [ ] **Step 5: refs/bootstrap.md 补启用步骤 + .gitignore 枚举同步**（vault 初始化清单加一条）：`Obsidian 设置 → Appearance → CSS snippets → 启用 bl54-tag-whitelist（每机一次性；压制 raw 归档文本假 tag，SCHEMA §3 双根 charter 的面板配套）。`；并同步其 .gitignore 枚举行描述（补 `.obsidian/*` 忽略 + `!.obsidian/graph.json`/`!.obsidian/snippets/` 两例外——与 Step 4 bootstrap_vault 新文本一致，审查 M10）。
 - [ ] **Step 6: 验证 + 提交**
 
 用户启用 snippet → tag 面板实看：裸形态假 tag（#1/#2ECC40/#归因分析 类）不可见、`wiki/` 组完整（此批后 `raw/` 组尚空——回填在 Task 9）。产品 repo commit（engine bootstrap 文本 + refs）；两 vault 的 snippet/.gitignore 随 Task 9 一并 git 提交。
@@ -676,19 +687,19 @@ grep -rn "docs/\|spec §\|plans/\|BL-5" .claude/skills/llm-wiki/protocol/ .claud
 python .claude/skills/llm-wiki/engine/compile.py --sync-raw-tags vault
 ```
 
-预期：`盖章 190 篇 / manifest hash 刷新 N 条`（N = 190 source 锚 + 53 concept 双锚引用）；`raw_hash_missing` 类 lint 归零。
+预期：`盖章 190 篇 / manifest hash 刷新 253 条`（**253 = manifest raw_hashes 键引用总数实测** = 190 source 锚 + 63 concept 引用——审查 I2 勘误，v1.0 的「190+53」把「被双锚 raw 数」误当「concept 引用行数」）；lint 新四 rule 归零。
 
-- [ ] **Step 2: 回填 vault-test**（同命令，`vault-test`）——预期盖章数 = 其 raw 总数（三形态混合）。
+- [ ] **Step 2: 回填 vault-test**（同命令，`vault-test`）——预期盖章 9 篇（3 语义树+3 id+3 扁平）、hash 刷新 **17 条**（实测）。
 
 - [ ] **Step 3: force migrate（Task 7 触发的 pv）+ diff 核验**
 
 ```bash
 python .claude/skills/llm-wiki/engine/compile.py --migrate-protocol-version vault --force
 python .claude/skills/llm-wiki/engine/compile.py --migrate-protocol-version vault-test --force
-git -C vault diff | grep "^[+-]" | grep -v "protocol_version\|raw_hashes\|tags:" | head
+git -C vault diff | grep "^[+-]" | grep -v "protocol_version\|raw_hashes\|tags:\|\"raw/" | head
 ```
 
-预期：vault diff 变更行仅 raw frontmatter `tags:` 行 + manifest `raw_hashes`/`protocol_version` 行（grep -v 后仅剩 diff 头）。vault-test 同核。
+预期：vault diff 变更行 = raw frontmatter `tags:` 行 + manifest `raw_hashes` 块内 `"raw/…": "sha"` **键值行**（manifest 是 indent=2 JSON，键值行不含 `raw_hashes` 字面——grep 模式必须含 `"raw/`，审查 I1）+ `protocol_version` 行；过滤后仅剩 diff 头。vault-test 同核。
 
 - [ ] **Step 4: 终验收**
 
@@ -696,7 +707,7 @@ git -C vault diff | grep "^[+-]" | grep -v "protocol_version\|raw_hashes\|tags:"
 python .claude/skills/llm-wiki/engine/lint.py vault        # 0 finding（含新四 rule）
 python .claude/skills/llm-wiki/engine/lint.py vault-test   # 0 finding
 python .claude/skills/llm-wiki/engine/compile.py --plan vault; ... --plan vault-test
-.venv/Scripts/python.exe -m pytest -q                        # 全 passed（预计 ~294）
+.venv/Scripts/python.exe -m pytest -q                        # 全 passed（**289** = 282 + 7 新测，审查 M1 勘误）
 ```
 
 用户 Obsidian 实看：tag 面板 `wiki/` + `raw/` 两顶层组、假 tag 不可见、`raw/src/code秘密花园` 计数与入库批次一致；query 抽查 1–2 问照旧（沿双链达答案卡）。
@@ -720,6 +731,7 @@ git -C vault-test add -A && git -C vault-test commit -m "feat(bl54-55): 同步�
 
 ## Self-Review 结论
 
+- **对抗审查吸收（2026-08-23，subagent 1C/6I/11M——其将本 plan 代码原样移植到真实模块实跑验证）**：C1 Task 6 初始断言矛盾 → `mirror_drift` 语义轴全缺时让位 `raw_semantic_missing`（got 空不报，不双报）；I1 Task 9 diff grep 补 `"raw/` 模式；I2 hash 刷新预期改实测 253/17；I3 盖章 IO 改 `read_bytes/write_bytes`（byte-preserving，EOL 检测随之生效）；I4 崩窗恢复口径 = `--rederive-raw-hashes`；I5 Task 7 锚改结构锚（BL-56 会改掉文字锚）；I6 深度 1 形态判据裁决入 Global Constraints + spec 勘误；M1 pytest 289 / M2 stderr / M3 Files 修正 / M4 §2.5 关联句 / M5 白名单注记 / M10 bootstrap.md 枚举同步 / M11 Task 8/9 独立性声明。审查另实验确认：Task 1-5 代码在真实模块上测试全 GREEN、commit 时序/幂等/manifest 双写安全、两 vault 真实数据形态与 sanitize 零触发吻合。
 - spec 覆盖对照：§5.2 形态分档/盖章时点 → Task 1/3/4；§5.3 投影/时序/纯镜像 → Task 2/3/4；§5.4 词表治理 → Task 7 charter + Task 5 CLI；§6 CSS/备选/残留缺口 → Task 8；§7 四 rule 分档/豁免修正 → Task 6；§8 回填三用/diff 核验 → Task 5/9；§9 触点全表 → Task 6/7/8（含 refs/lint.md 顺手修 17→27、bootstrap .gitignore 对齐）；§10 验收 → Task 9/10；§11 错误处理逐行 → stamp 跳过+lint 兜底（Task 3/6）/normalize-md 重跑自愈（Task 4+5 恢复口）/窗口期良性（Task 6 rule docstring）。
 - 类型一致性：`_path_axes_for_raw`/`_semantic_axes_for_raws`/`stamp_raw_tags`/`_fm_tags_set`/`_iter_raw_md` 各 task 引用签名一致；rule id 四处引用一致。
 - 已知取舍：Task 4 不写 log 行 sha 的格式断言（依赖 log 行版式，脆断言无价值——时序正确性由代码位置+manifest 断言覆盖）。
