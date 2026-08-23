@@ -946,18 +946,18 @@ def test_normalize_md_strips_keys_and_copies_images(tmp_path):
     src = _mk_feishu_src(tmp_path)
     dest = tmp_path / "dest"
     report = normalize_md(str(src), str(dest))
-    text = (dest / "index.md").read_text(encoding="utf-8")
+    text = (dest / "T.md").read_text(encoding="utf-8")
     assert "html_blocks" not in text and "images: 12" not in text
     assert "title: T" in text and "source_url" in text          # 其余键保真
     assert (dest / "images" / "01.png").exists() and (dest / "images" / "02.png").exists()
-    assert report == {"stripped": ["html_blocks", "images"], "images": 2, "missing_h1": False}
+    assert report == {"stripped": ["html_blocks", "images"], "images": 2, "missing_h1": False, "filename": "T.md"}
 
 def test_normalize_md_missing_h1_reported(tmp_path):
     from ingest_front import normalize_md
     src = _mk_feishu_src(tmp_path, body="正文无标题\n")
     report = normalize_md(str(src), str(tmp_path / "d2"))
     assert report["missing_h1"] is True
-    d2 = (tmp_path / "d2" / "index.md")
+    d2 = (tmp_path / "d2" / "T.md")
     assert d2.exists()                                   # 报告不拦截：dest 照常落盘
     lines = d2.read_text(encoding="utf-8").splitlines()  # 报告不自动加 h1：body 首个非空行非 `# `
     close = next(i for i, ln in enumerate(lines) if i > 0 and ln.strip() == "---")
@@ -969,7 +969,7 @@ def test_normalize_md_crlf_byte_preserving(tmp_path):
     src = _mk_feishu_src(tmp_path, crlf=True)
     dest = tmp_path / "d3"
     normalize_md(str(src), str(dest))
-    raw = (dest / "index.md").read_bytes()
+    raw = (dest / "T.md").read_bytes()
     assert b"\r\n" in raw          # CRLF 保持（byte-preserving，删除行除外）
 
 def test_normalize_md_multiline_value_rejected(tmp_path):
@@ -1007,7 +1007,7 @@ def test_normalize_md_copy_failure_leaves_no_half_md(tmp_path, monkeypatch):
         assert False, "应抛 OSError"
     except OSError:
         pass
-    assert not (dest / "index.md").exists()   # 旧序先写 md → 此断言在旧代码下挂（判别性）
+    assert not (dest / "T.md").exists()   # 旧序先写 md → 此断言在旧代码下挂（判别性）
 
 def test_place_raw_images_titled_md_and_fail_loud(tmp_path):
     """BL-57：helper 与文件名解耦——目录内唯一 md（任意名）规整图链；0/多 md fail loud。"""
@@ -1031,3 +1031,23 @@ def test_place_raw_images_titled_md_and_fail_loud(tmp_path):
     (v2 / "raw/doc/x2/m2.md").write_text("# b", encoding="utf-8")
     with pytest.raises(ValueError):
         place_raw_images(v2, "s2", "doc", "x2")
+
+def test_normalize_md_titled_output_filename(tmp_path):
+    """BL-57：目标侧文件名 = 标题（fm title → h1 → 目录名三级链）。"""
+    from ingest_front import normalize_md
+    src = _mk_feishu_src(tmp_path)                          # fm title: T
+    report = normalize_md(str(src), str(tmp_path / "d1"))
+    assert (tmp_path / "d1" / "T.md").exists()
+    assert not (tmp_path / "d1" / "index.md").exists()
+    assert report["filename"] == "T.md"
+    # 无 fm：h1 成标题
+    src3 = tmp_path / "s3"; (src3 / "images").mkdir(parents=True)
+    (src3 / "index.md").write_text("# 顶层标题\n\n正文\n", encoding="utf-8")
+    (src3 / "images/01.png").write_bytes(b"x")
+    r3 = normalize_md(str(src3), str(tmp_path / "d3"))
+    assert (tmp_path / "d3" / "顶层标题.md").exists() and r3["filename"] == "顶层标题.md"
+    # fm 有 strip 键但无 title 键：h1 仍成标题（删键使 fm 缩短，h1 检测须用删键后口径）
+    src4 = tmp_path / "s4"; (src4 / "images").mkdir(parents=True)
+    (src4 / "index.md").write_text("---\nhtml_blocks: <div>x</div>\n---\n\n# 删键后的标题\n", encoding="utf-8")
+    r4 = normalize_md(str(src4), str(tmp_path / "d4"))
+    assert r4["filename"] == "删键后的标题.md"

@@ -193,7 +193,7 @@ def derive_raw_title(md_path) -> str:
 
 
 def normalize_md(src_dir, dest_dir, strip_keys=("html_blocks", "images")) -> dict:
-    """--normalize-md 核心（BL-44①）：飞书型 md 归一化 src/{index.md,images/} → dest/。
+    """--normalize-md 核心（BL-44①）：飞书型 md 归一化 src/{index.md,images/} → dest/<标题>.md（源侧 index.md 是飞书导出格式，不改）。
     - 行级删 frontmatter 噪音键（不重序列化，raw 保真）；
     - 防御（diff 校验）：删键前后 _flat_fm_keys 均非 None 且 diff == 仅少指定键，
       否则 ValueError 不落盘（多行折叠值删不干净等）；
@@ -241,13 +241,31 @@ def normalize_md(src_dir, dest_dir, strip_keys=("html_blocks", "images")) -> dic
                 (dest / "images").mkdir(exist_ok=True)
                 shutil.copyfile(f, dest / "images" / f.name)
                 img_count += 1
-    (dest / "index.md").write_bytes(text.encode("utf-8"))
-    # missing_h1：用**替换后**的闭合索引（删键使 fm 缩短，原 fm_end 过期——审查 C3 修订）
+    # missing_h1（原逻辑前移）：用**替换后**的闭合索引（删键使 fm 缩短，原 fm_end 过期）
     close = start + 1 + len(new_fm) if fm_end is not None else None
     body_first = next((ln for ln in lines[close + 1:] if ln.strip() != "") if close is not None
                       else (ln for ln in lines if ln.strip() != ""), "")
     missing_h1 = not body_first.startswith("# ")
-    return {"stripped": stripped, "images": img_count, "missing_h1": missing_h1}
+    # 目标侧文件名 = 标题（三级链 fm title → h1（= body_first 删键后口径）→ dest 目录名；
+    # sanitize 后空降级下一级，全空保留 index.md 由 lint raw_index_filename 点名）
+    title = ""
+    fm_keys = _flat_fm_keys(text)
+    if fm_keys:
+        title = str(fm_keys.get("title", "")).strip()
+    if not title and body_first.startswith("# "):
+        title = body_first.strip()[2:].strip()
+    out_name = "index.md"
+    for cand in (title, dest.name):
+        if not cand:
+            continue
+        try:
+            out_name = sanitize_filename(cand) + ".md"
+            break
+        except ValueError:
+            continue
+    (dest / out_name).write_bytes(text.encode("utf-8"))
+    return {"stripped": stripped, "images": img_count, "missing_h1": missing_h1,
+            "filename": out_name}
 
 
 def _entry(file: Path, status: str, converter: str = "", stem: str = None,
