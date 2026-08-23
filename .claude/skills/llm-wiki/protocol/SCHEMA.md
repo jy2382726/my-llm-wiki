@@ -84,7 +84,7 @@
 
 **护栏（lint `raw_type_unknown`，Task 2 实现）**：raw 路径首段 ∉ 上表 6 类 → lint warning。兜底自动归一化（ingest_front）误造第 7 个 type 时兜住。
 
-`raw/type/<type>` tag 轴定义见 §3 双根 charter
+`raw/type/<type>` tag 轴定义见 §3 双根 charter。
 
 ---
 
@@ -330,7 +330,7 @@ title: 主题：wiki/ai/rag
 summary: wiki/ai/rag 枢纽页，聚合该 tag 下全部成员卡
 aliases: [topic:rag]
 tags: [wiki/ai/rag]
-tag-of: wiki/ai/rag                    # 物化的 tag（本卡是该 tag 的物理化身）
+tag-of: wiki/ai/rag                      # 物化的 tag（本卡是该 tag 的物理化身）
 status: stable
 confidence: high
 created: 2026-07-12
