@@ -73,6 +73,14 @@
 - **证据**：T12 备料实测（2026-08-15，`vault/.session/` 4 个 jsonl 全 EMPTY；log.md grep 得 `model: glm-5.3`）。
 - **普适教训**：**流水线里「输入侧工作区」与「输出侧档案」是不同角色，查询要走对侧**——被消费即清空的暂存（journal/staging）不是历史来源，commit 产物（log/manifest）才是。给下游 task 传「生产惯例值」时，先确认值的第一手来源在哪一层，避免在瞬态层扑空后瞎猜。
 
+### L34. 公开分发的安装链路两条隐形坑——pip 读 requirements 的 GBK 解码崩溃 + 镜像对 Python 客户端 403（皆被「已装依赖短路」掩盖）
+
+- **阶段 / 功能**：Phase IX · BL-58 公开分发地基 · T9 匿名 clone smoke 实证（2026-08-24）。
+- **现象**：全新 clone 上 `python install.py` 的 pip 步骤两连挂——① `UnicodeDecodeError: 'gbk' codec can't decode`：pip 的 `auto_decode` 无 BOM 时回落 locale 编码，中文 Windows=GBK 撞上 `requirements-dev.txt` 的中文注释；② `Could not find a version ... (from versions: none)`：清华 tuna 镜像对本机 Python 客户端（urllib/pip UA）返 **403 anti-bot**（curl 同 URL 200；pypi.org 与阿里镜像对 Python 放行）——L20 同族（CDN 按 TLS/UA 指纹拒 Python 栈）。
+- **为何开发期从未暴露**：主 repo `.venv` 依赖全装齐，`pip install -r` 走「already satisfied」**短路、根本不碰网络也不重新解码文件**——装机成功历史 ≠ 安装链路健康。「手验安装模式 rc=0」验证的是幂等重跑，不是净机首装。
+- **对策**：① 安装器调 pip 的子进程**强制 `PYTHONUTF8=1`**（`env={**os.environ, "PYTHONUTF8": "1"}`，BL-58 `ef6f54b`，+1 测钉住）；pip 失败时**打印 stderr 尾 6 行**（`capture_output` 吞错会让 `(from versions: none)` 这类无细节错误无从排障）；② 镜像 403 属环境侧：`PIP_INDEX_URL` 换镜像即可（install.py 透传 env），已向用户呈报其全局 pip.ini（tuna）现状。
+- **普适教训**：**分发链路的「首装净机路径」必须真跑一次（全新 clone + 新 venv），开发机的 already-satisfied/缓存会让安装器两套解码与网络路径全部空转**；给 pip 传 requirements 前想清楚文件的编码与目标机 locale（含中文注释的 requirements + 非 UTF-8 locale = 定时炸弹）；`from versions: none` 无 verbose 输出时第一怀疑对象是**索引端拒答**（403/TLS 指纹）而非网络不通。
+
 ---
 
 ## Phase VIII · 测试入库复盘（Agent Skill 课件实测 · 2026-08-01）
