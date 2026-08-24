@@ -163,7 +163,7 @@ def main(argv=None) -> int:
         print("   填入 .env 的 MINERU_API_KEY=<token>（不填也能用库，只是吃不了 PDF）")
     elif st == "missing_example":
         print("⚠️ 未找到 .env.example（模板缺失，跳过 .env 生成）")
-    print("\n== 自检报告 ==")
+    print()
     ok = run_check()
     print_next_steps()
     return 0 if ok else 1

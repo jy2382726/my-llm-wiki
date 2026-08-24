@@ -1955,7 +1955,7 @@ def bootstrap_vault(new_vault_path) -> dict:
                        capture_output=True)
     except (FileNotFoundError, subprocess.CalledProcessError) as e:
         print(f"warning: git init 失败（{e}），目录骨架已建，请手工 git init。")
-    print(f"bootstrap 完成：{root}（空 vault，含 raw/wiki 骨架 + config + .gitignore + git init）。")
+    print(f"bootstrap 完成：{root}（空 vault，含 raw/wiki 骨架 + config + .obsidian 基础配置 + .gitignore + git init）。")
     return {"bootstrapped": str(root)}
 
 
