@@ -1,72 +1,85 @@
 # my-llm-wiki
 
-> **编译时 RAG / compile-time RAG 本地知识库**——用 LLM 当"编译器"，把原始文档一次性编译成结构化、双向链接的 Markdown 知识卡片；查询时只读 wiki、不重新检索（区别于运行时向量 RAG）。
->
-> 设计蓝本（确定性契约）：[`docs/superpowers/specs/2026-07-12-llm-wiki-design.md`](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)（spec v1.3）
+> **English brief:** my-llm-wiki is a *compile-time RAG* knowledge base: an LLM acts as a
+> one-shot "compiler" that turns your source documents into a small, structured,
+> bidirectionally-linked Markdown wiki (openable in Obsidian). At query time you — or any
+> coding agent — just read the wiki; no retrieval, no re-indexing. The project is
+> documented in Chinese; start with 快速上手 below.
 
-## 双仓结构（spec §4.4）
+**「编译时 RAG」知识库**：把检索成本前置到编译期。LLM 当「编译器」，把原始文档（md / PDF /
+Word / 网页存档…）一次性编译成结构化、双向链接的 Markdown 知识卡片；查询时只读 wiki、不重新
+检索。
 
-本仓库含两个**互相独立**的 git 仓库：
+## 它长什么样
 
-| 仓库 | 内容 | 远端建议 |
-|------|------|----------|
-| **产品 repo**（根，本仓库） | `docs/` 设计文档、根 `CLAUDE.md`（开发宪法）、`README.md`；`src/` 在 Path A 下保持空（预留给 Path B 产品化） | 公开或私有均可 |
-| **vault repo**（`vault/`） | `raw/` 原始层 + `wiki/` 编译层 + `.scripts/` 胶水脚本 + `.search/` 预留索引；`AGENTS.md`（编译器协议）/ `CLAUDE.md`（知识库规范） | **私有**（个人知识） |
+- **双仓结构**：本 repo（产品 repo——engine 脚本 + 编译协议 + 测试）+ 你自己的 vault repo
+  （纯内容：raw 源档 + wiki 卡片，独立 git，Obsidian 直接打开）。
+- **卡片**：8 种类型（concept / entity / source / topic / comparison / howto / decision /
+  query），frontmatter 机器契约 + 正文人类可读，双向链接成网。
+- **5 个动词**管全部运维：bootstrap 建库、ingest 喂养、lint 体检、curate 运维、query 查阅。
 
-两者独立 commit / push、互不感知（避免 submodule 双提交负担）。产品 repo 根 `.gitignore` 含 `/vault/`。
+## 快速上手
 
-## 新机器：两步 clone
+前置：**Python ≥3.9**（开发与测试基线 3.11）、**git**；[Obsidian](https://obsidian.md)
+（可选但强烈推荐——本项目的 wiki 就是为它设计的）。
 
 ```bash
+# 1) clone + 一键安装（.venv + 依赖 + .env 骨架 + 自检报告）
 git clone <product-remote> my-llm-wiki
 cd my-llm-wiki
-git clone <vault-private-remote> vault   # 落在被忽略的 /vault/
+python install.py
+
+# 2) 建你自己的空知识库（确定性，不调 LLM；会自动 git init + 种 Obsidian 基础配置）
+python .claude/skills/llm-wiki/engine/compile.py --bootstrap my-vault
+echo /my-vault/ >> .gitignore        # 双仓约定：vault 是独立 repo，对产品 repo 隐身
+
+# 3) 吃第一份源：在本 repo 根启动 Claude Code，说
+#    「用 llm-wiki skill ingest my-vault」
+#    然后把一份文档（md / PDF / Word / 网页存档）交给它，走完四段编译
+
+# 4) 体检（期望 0 finding）
+python .claude/skills/llm-wiki/engine/lint.py my-vault
 ```
 
-## 从零初始化（双仓 git · spec §4.4）
+用 Obsidian 打开 `my-vault/` 浏览你的 wiki。两个一次性人工项：
 
-cwd = 产品 repo 根时：
+1. **Dataview 插件**（topic 枢纽页的实时成员表需要）：Obsidian 设置 → 第三方插件 →
+   社区市场搜 Dataview 安装（启用清单已为你预置）。
+2. **tag 面板**：右上 `…` → 打开「显示嵌套标签」（raw 层假 tag 压制依赖嵌套展示形态）。
+
+## 已有 vault 的用户（换机器 / 迁移）
+
+双仓各自 clone（两步 clone），然后体检：
 
 ```bash
-# ① 产品 repo（根）
-git init
-echo "/vault/" >> .gitignore
-
-# ② vault 独立 repo
-cd vault
-git init
-printf ".search/*\n!.search/UPGRADE.md\n.scripts/.session/\n.scripts/.staging/\n.scripts/.cache/\n" >> .gitignore
+git clone <product-remote> my-llm-wiki && cd my-llm-wiki
+git clone <vault-private-remote> my-vault
+python install.py --check        # 只体检不安装
 ```
 
-> `.search/` 整目录忽略运行期索引产物，但用否定规则 `!.search/UPGRADE.md` 保留升级说明文档（committed）。
+## 配置：MinerU token（PDF / 图片解析）
 
-## Obsidian 查看（spec §4.4 + §C8）
+`python install.py` 已生成 `.claude/skills/llm-wiki/.env` 骨架。要吃 PDF 或扫描图片，去
+[mineru.net](https://mineru.net) → 头像 → API 管理 → 创建 token（免费，每天 1000 页），填入
+`.env` 的 `MINERU_API_KEY=<token>`。不填也能用库——只是 PDF/图片分支会跳过。
 
-用 Obsidian 直接把 `my-llm-wiki/vault/` 当 vault 根打开。嵌套 `.git` + 外层 gitignore 是标准模式，无副作用。
+## 升级
 
-### Dataview 插件依赖
+见 [docs/guides/upgrade.md](docs/guides/upgrade.md)：`git pull` + 重跑 `install.py` + lint 看
+`protocol_stale` 清单的决策表。
 
-**必装** [Dataview](https://github.com/blacksmithgu/obsidian-dataview) 插件——`topic` 型枢纽页（`wiki/topics/`）与 spec §5.5 第 ③ 层（tag 物化为页面）依赖 Dataview 实时刷新成员列表。
+## 深入阅读
 
-| 状态 | 行为 |
-|------|------|
-| 已装 Dataview | topic 页的 Dataview 查询块实时列出该 tag 全部卡（人类视图） |
-| 未装 Dataview | `lint.py` 提示；topic 页的**静态成员卡列表**（编译期双写，spec §5.5）对 Agent 仍可用——Dataview 仅增强人类视图，非必需 |
+- [docs/project-overview.md](docs/project-overview.md) —— 项目总览（§8 起是人类使用手册）
+- [CHANGELOG.md](CHANGELOG.md) —— 变更记录
 
-## 编知识 vs 写代码：两份 CLAUDE.md（spec §3 决策 7）
+## 已知边界
 
-- [`CLAUDE.md`](CLAUDE.md)（根）= **项目开发宪法**（构建 / 测试 / 开发规范）。
-- [`vault/CLAUDE.md`](vault/CLAUDE.md) = **知识库管理规范**（顶部 `@AGENTS.md` 导入编译器协议 + 知识库规则）。
+- Windows 为主开发环境；Linux 理论兼容、CI 验证在路上。
+- vault 是你的私有内容，不进本 repo（clone 后本 repo 对它零感知）。
+- 「编译器」是 Claude Code（读 `.claude/skills/llm-wiki/protocol/AGENTS.md` 的协议干活）；
+  协议本身 agent 无关。
 
-Claude Code 进 `vault/` 子目录会自动叠加 `vault/CLAUDE.md`；两类工作各一份，不混。
+## 许可证
 
-## 协议可移植（spec §9）
-
-`vault/AGENTS.md` 是编译器协议真相源（agent 无关，`<200` 行）。`vault/CLAUDE.md` 用 `@AGENTS.md` 导入（Claude Code 支持），无重复、不漂移。跨 Claude Code / Codex CLI / openclaw / VS Code Agent Mode 通用——它们在 `vault/` 内均直接读 `AGENTS.md`。
-
-## 进一步
-
-- 设计契约（权威）：[`docs/superpowers/specs/2026-07-12-llm-wiki-design.md`](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)
-- 调研稿（历史）：[`docs/design-draft.md`](docs/design-draft.md)
-- 卡片契约：[`vault/wiki/SCHEMA.md`](vault/wiki/SCHEMA.md)
-- 编译器协议：[`vault/AGENTS.md`](vault/AGENTS.md)
+[MIT](LICENSE)。你 vault 里的内容归你。
