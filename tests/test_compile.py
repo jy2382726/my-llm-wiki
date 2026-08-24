@@ -2878,3 +2878,35 @@ def test_topic_bare_placeholder_not_stripped(tmp_path):
     commit_session("s1", str(root))
     out = (root / "wiki" / "topics" / "wiki-ai-rag.md").read_text(encoding="utf-8")
     assert "（成员列表由 commit F4 机械重生填充）" in out      # 裸占位残留（错误形态的既定行为）
+
+
+def test_bootstrap_seeds_obsidian(tmp_path):
+    """BL-58：bootstrap 种 .obsidian/ 四件套——假 tag 压制 CSS（与模板字节一致）+
+    启用清单 + 图谱隐 raw + Dataview 启用预置。"""
+    import compile
+    new_vault = tmp_path / "ov"
+    compile.bootstrap_vault(str(new_vault))
+    snip = new_vault / ".obsidian" / "snippets" / "raw-tag-whitelist.css"
+    assert snip.exists()
+    tpl = compile.TEMPLATES_DIR / "raw-tag-whitelist.css"
+    assert tpl.exists()
+    assert snip.read_bytes() == tpl.read_bytes()
+    import json
+    ap = json.loads((new_vault / ".obsidian" / "appearance.json").read_text(encoding="utf-8"))
+    assert ap == {"enabledCssSnippets": ["raw-tag-whitelist"]}
+    g = json.loads((new_vault / ".obsidian" / "graph.json").read_text(encoding="utf-8"))
+    assert g["search"] == "-path:raw/"
+    cp = json.loads((new_vault / ".obsidian" / "community-plugins.json").read_text(encoding="utf-8"))
+    assert cp == ["dataview"]
+
+
+def test_bootstrap_gitignore_whitelists_obsidian(tmp_path):
+    """BL-58：vault gitignore 白名单含 appearance/community-plugins（Obsidian 设置随
+    vault git 分发，修换机器 clone 丢启用状态的既有缺口）。"""
+    import compile
+    new_vault = tmp_path / "ov2"
+    compile.bootstrap_vault(str(new_vault))
+    gi = (new_vault / ".gitignore").read_text(encoding="utf-8")
+    for line in ("!.obsidian/graph.json", "!.obsidian/snippets/",
+                 "!.obsidian/appearance.json", "!.obsidian/community-plugins.json"):
+        assert line in gi

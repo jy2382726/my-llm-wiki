@@ -1,0 +1,17 @@
+/* tag 面板假 tag 压制 v3（DOM 实证 2026-08-23：无 data-tag；条目结构 =
+   .tree-item > .tree-item-self.tag-pane-tag[+mod-collapsible] + .tree-item-children；
+   顶层判据 = 内联 margin-inline-start: 0px。
+   版本教训：v1 藏 .tree-item-self 只藏标题行、子树泄漏顶层；v2 修正时误用 :has() 嵌套
+   :has()——CSS 规范禁止，整条规则被浏览器丢弃；v3 用单层 :has + 组合子表达同约束）。
+   真判据（协议级，SCHEMA §3 双根 charter）：真 tag 必带 wiki/ 或 raw/ 前缀 → 必在两根组内。
+   规则 1：顶层非折叠叶子 = 裸形态假 tag（#1/#2ECC40/#归因分析/#、 …）→ 整树隐藏。
+   规则 2：顶层但文本段为空 = URL 锚点假 tag（…/#/ai-knowledge/… 的空根段，
+   含其全部子树 ai-knowledge/ai-prompts/ai-benchmark …）→ 整树隐藏。
+   已知残留缺口（接受）：非空根段的斜杠假 tag（#foo/bar 类）将以第三顶层组形态可见（可辨识）；
+   tag 补全与 tag: 搜索面不受 CSS 影响。需保持 tag 面板默认「显示嵌套标签」模式。 */
+.tree-item:has(> .tree-item-self.tag-pane-tag[style*="margin-inline-start: 0px"]:not(.mod-collapsible)) {
+  display: none;
+}
+.tree-item:has(> .tree-item-self.tag-pane-tag[style*="margin-inline-start: 0px"] span.tree-item-inner-text:empty) {
+  display: none;
+}

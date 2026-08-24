@@ -617,6 +617,31 @@ def _regen_topics_two_zones(vault_root):
 # video 占位非目标。doc = 本地办公文档 + 通用兜底（BL-3）。
 _BOOTSTRAP_RAW_TYPES = ("web", "paper", "code", "chat", "doc", "video")
 
+# bootstrap 种的 .obsidian/ 图谱配置：隐 raw（search=-path:raw/，主 vault 先例沿用）。
+_OBSIDIAN_GRAPH_JSON = """{
+  "collapse-filter": true,
+  "search": "-path:raw/",
+  "showTags": false,
+  "showAttachments": false,
+  "hideUnresolved": false,
+  "showOrphans": true,
+  "collapse-color-groups": true,
+  "colorGroups": [],
+  "collapse-display": false,
+  "showArrow": false,
+  "textFadeMultiplier": 0,
+  "nodeSizeMultiplier": 1,
+  "lineSizeMultiplier": 1,
+  "collapse-forces": true,
+  "centerStrength": 0.518713248970312,
+  "repelStrength": 10,
+  "linkStrength": 1,
+  "linkDistance": 250,
+  "scale": 5.41643554428904,
+  "close": true
+}
+"""
+
 # wiki/ 下 8 种 type 子目录（SCHEMA §2）。build_link_index / sync_manifest / _iter_wiki_cards
 # 只扫这 8 个。(type 单数, 落盘目录复数) 按 SCHEMA §2 / §11 固定序：
 # concept→entity→source→topic→comparison→howto→decision→query。勿改序。
@@ -1884,7 +1909,7 @@ def rename_card(vault_root, old, new) -> dict:
 
 def bootstrap_vault(new_vault_path) -> dict:
     """新建空 vault（§6 bootstrap 动词）：目录骨架 + 空 INDEX/log + 空 manifest +
-    从 templates seed 的 config + .gitignore（瞬态）+ git init。
+    从 templates seed 的 config + .obsidian 基础配置 + .gitignore（瞬态）+ git init。
     不调 LLM；确定性。返回 {"bootstrapped": <path>}。"""
     root = Path(new_vault_path)
     if root.exists() and any(root.iterdir()):
@@ -1908,7 +1933,21 @@ def bootstrap_vault(new_vault_path) -> dict:
     # .gitignore：瞬态（vault 根 dot-dirs）+ .search/
     (root / ".gitignore").write_text(
         ".session/\n.staging/\n.ingest-in/\n.cache/\n.search/\n"
-        ".obsidian/*\n!.obsidian/graph.json\n!.obsidian/snippets/\n", encoding="utf-8")
+        ".obsidian/*\n!.obsidian/graph.json\n!.obsidian/snippets/\n"
+        "!.obsidian/appearance.json\n!.obsidian/community-plugins.json\n", encoding="utf-8")
+    # .obsidian seed（BL-58 分发地基）：新库开箱即带假 tag 压制 / 图谱隐 raw / Dataview
+    # 启用清单。幂等由函数头「目标非空中止」前置保证（bootstrap 只在空目录落文件，
+    # 不加逐文件存在守卫——避免不可达分支）。CSS 模板缺失则跳过 CSS 仍种其余三件
+    # （对齐上方 config seed 的容错风格）。
+    obsidian = root / ".obsidian"
+    (obsidian / "snippets").mkdir(parents=True, exist_ok=True)
+    css_src = TEMPLATES_DIR / "raw-tag-whitelist.css"
+    if css_src.exists():
+        (obsidian / "snippets" / "raw-tag-whitelist.css").write_bytes(css_src.read_bytes())
+    (obsidian / "appearance.json").write_text(
+        '{"enabledCssSnippets": ["raw-tag-whitelist"]}', encoding="utf-8")
+    (obsidian / "graph.json").write_text(_OBSIDIAN_GRAPH_JSON, encoding="utf-8")
+    (obsidian / "community-plugins.json").write_text('["dataview"]', encoding="utf-8")
     # git init（独立 repo，对齐 v1.6 §4.4）
     import subprocess
     try:
