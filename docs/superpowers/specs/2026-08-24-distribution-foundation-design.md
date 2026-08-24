@@ -66,7 +66,7 @@
 5. **自检报告**（逐项 ✅/⚠️/❌ + 汇总）：
    - Python 版本（✅/❌）
    - `.venv` 存在性（✅/❌）
-   - 依赖 import 检测：`curl_cffi`、`markitdown`（✅/❌；缺失影响面标注——curl_cffi 缺 → PDF/图片解析不可用，markitdown 缺 → Office/文本归一化不可用）
+   - 依赖 import 检测：`curl_cffi`、`markitdown`（✅/❌；缺失影响面标注——curl_cffi 缺 → PDF/图片解析不可用，markitdown 缺 → Office/文本归一化不可用）。检测口径：对 `.venv` 解释器跑；`.venv` 不存在（`--check` 模式未安装过）→ 报 ❌ + 指引跑安装模式
    - `.env` 状态（✅ 已填 / ⚠️ 未填或占位值——PDF 分支跳过、库可用，非硬失败）
    - `git describe --tags --always`（版本可见性；无 tag 时显示 short hash，批 2 落 tag 后自然升级）
    - Obsidian + Dataview + tag 面板嵌套标签：⚠️ 人工提示项（保姆级步骤，程序不可检测/不可靠）
@@ -92,7 +92,7 @@ bootstrap 建库骨架时在 `<vault>/.obsidian/` 落：
 | `snippets/bl54-tag-whitelist.css` | BL-54 v3 CSS 白名单（压 raw 假 tag） | 新模板进产品 repo `.claude/skills/llm-wiki/templates/bl54-tag-whitelist.css`（从主 vault 现行版拷贝，内容即模板） |
 | `appearance.json` | `{"enabledCssSnippets": ["bl54-tag-whitelist"]}` | 字面量（对齐主 vault 现状） |
 | `graph.json` | `search: "-path:raw/"`（图谱隐 raw）+ 默认项 | 字面量（对齐主 vault 现状） |
-| `community-plugins.json` | `["dataview"]` | 字面量；插件本体不在场时 Obsidian 显示「待安装」，与人工提示项衔接 |
+| `community-plugins.json` | `["dataview"]` | 字面量；预置启用清单——用户从社区市场装完本体后无需再手动启用 |
 
 幂等：目标文件已存在则跳过不覆盖（用户可能已改）。
 
@@ -169,7 +169,7 @@ bootstrap 建库骨架时在 `<vault>/.obsidian/` 落：
 
 - **pip 安装失败在国内网络常见**：打印镜像提示缓解；硬失败退出码 1 + 排障提示（不自动配镜像——环境差异大，代配易错）。
 - **Python ≥3.9 理论兼容未实测**：README/自检如实标注实测基线 3.11。
-- **`community-plugins.json` 预置但本体不在场**：Obsidian 显示待安装——与人工指引衔接，非 bug。
+- **`community-plugins.json` 预置但本体不在场**：启用清单先于本体落地，装完本体即生效——与人工指引衔接，非 bug。
 - **主 vault gitignore 手动补行**（§3.4）是 vault 侧独立 commit，若漏做换机器仍丢 Dataview 启用状态——进收口 checklist。
 - **公开后内部过程文档可见**：plans/kickoff/LEARNINGS 等如实公开（已拍板接受）。
 
