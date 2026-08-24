@@ -7,6 +7,7 @@
 
 退出码：0 = 就绪（⚠️ 警告不影响核心使用，如未配 token）；1 = 硬失败（Python 版本 / venv / pip）。
 """
+import os
 import re
 import shutil
 import subprocess
@@ -55,9 +56,17 @@ def create_venv() -> bool:
 
 
 def pip_install() -> bool:
-    """在 .venv 内装 tests/requirements-dev.txt（pytest / markitdown / curl_cffi …）。"""
+    """在 .venv 内装 tests/requirements-dev.txt（pytest / markitdown / curl_cffi …）。
+    子进程强制 PYTHONUTF8=1——中文 Windows locale=GBK 下 pip 解析含中文注释的
+    requirements 文件会 UnicodeDecodeError（BL-58 匿名 clone smoke 实证）。"""
+    env = {**os.environ, "PYTHONUTF8": "1"}
     r = subprocess.run([str(venv_python()), "-m", "pip", "install", "-r", str(DEV_REQS)],
-                       capture_output=True)
+                       capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", env=env)
+    if r.returncode != 0 and r.stderr:
+        print("   pip 输出尾（排障）：")
+        for line in r.stderr.strip().splitlines()[-6:]:
+            print(f"   {line}")
     return r.returncode == 0
 
 

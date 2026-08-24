@@ -94,3 +94,23 @@ def test_main_help_guard(monkeypatch, capsys):
     assert install.main(["--bogus"]) == 1
     assert "用法" in capsys.readouterr().out
     assert calls == []
+
+
+def test_pip_install_forces_utf8(monkeypatch):
+    """pip 子进程强制 PYTHONUTF8=1——中文 Windows locale=GBK 下 pip 解析含中文注释的
+    requirements 文件会 UnicodeDecodeError（BL-58 匿名 clone smoke 实证）。"""
+    recorded = {}
+
+    class _R:
+        returncode = 0
+        stderr = ""
+
+    def fake_run(cmd, **kwargs):
+        recorded["cmd"] = cmd
+        recorded["env"] = kwargs.get("env")
+        return _R()
+
+    monkeypatch.setattr(install.subprocess, "run", fake_run)
+    assert install.pip_install() is True
+    assert recorded["env"].get("PYTHONUTF8") == "1"
+    assert "-r" in recorded["cmd"]
