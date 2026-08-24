@@ -31,7 +31,7 @@ python install.py
 
 # 2) 建你自己的空知识库（确定性，不调 LLM；会自动 git init + 种 Obsidian 基础配置）
 python .claude/skills/llm-wiki/engine/compile.py --bootstrap my-vault
-echo /my-vault/ >> .gitignore        # 双仓约定：vault 是独立 repo，对产品 repo 隐身
+printf '/my-vault/\n' >> .gitignore  # 双仓约定：vault 是独立 repo，对产品 repo 隐身（PowerShell 用户请手工编辑 .gitignore 加这行——PowerShell 的 >> 会写 UTF-16 乱码）
 
 # 3) 吃第一份源：在本 repo 根启动 Claude Code，说
 #    「用 llm-wiki skill ingest my-vault」

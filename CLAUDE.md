@@ -18,7 +18,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **产品 repo**（`src/`）—— Path A 下 `src/` **保持空**（预留给 Path B 产品化）；engine（compile/lint/ingest_front）+ 协议（SCHEMA/AGENTS/adapters）+ 测试在 `.claude/skills/llm-wiki/` 与 `tests/`（Phase V 从 vault 搬入产品 repo，vault 退化为纯内容）。
 - **知识库实例 vault**（`vault/`）—— 自包含、可被 Obsidian 直接打开的知识库；**独立 git 仓库**，本 repo 用 `/vault/` 忽略之。
 
-## 当前状态（2026-08-16）
+## 当前状态（2026-08-24）
 
 **阶段**：Phase I–V 全部完成，当前处于运维优化期——按登记册滚动批次收口（最近批次见登记册维护日志）。
 

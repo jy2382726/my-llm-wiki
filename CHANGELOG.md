@@ -1,7 +1,7 @@
 # Changelog
 
 本文件记录 my-llm-wiki 的显著变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
-版本发布流程（tag / Release）见 [docs/guides/upgrade.md](docs/guides/upgrade.md)。
+tag / Release 发布流程随批 2（CI + 发布管理）落地；当前无 tag，版本可用 `git describe --always` 查看。
 
 ## [Unreleased]
 

@@ -141,6 +141,10 @@ def print_next_steps():
 def main(argv=None) -> int:
     _ensure_utf8_stdio()
     argv = sys.argv[1:] if argv is None else argv
+    known = {"--check"}
+    if any(a in ("-h", "--help") for a in argv) or any(a.startswith("-") and a not in known for a in argv):
+        print("用法：python install.py [--check]   # 无参=安装模式（venv+依赖+.env 骨架+自检）；--check=只体检")
+        return 0 if any(a in ("-h", "--help") for a in argv) else 1
     if "--check" in argv:
         return 0 if run_check() else 1
     py_ok, py_ver = check_python()

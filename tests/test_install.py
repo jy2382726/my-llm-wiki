@@ -82,3 +82,15 @@ def test_main_check_mode_zero_side_effects(monkeypatch, capsys):
     assert calls == []                       # 零安装动作
     assert "自检报告" in out
     assert rc in (0, 1)                      # 取决于本机 .venv/依赖状态，不断言具体值
+
+
+def test_main_help_guard(monkeypatch, capsys):
+    """--help 打印用法 rc=0；未知 flag 打印用法 rc=1；两者都不触安装动作。"""
+    calls = []
+    monkeypatch.setattr(install, "create_venv", lambda: calls.append("venv") or True)
+    monkeypatch.setattr(install, "pip_install", lambda: calls.append("pip") or True)
+    assert install.main(["--help"]) == 0
+    assert "用法" in capsys.readouterr().out
+    assert install.main(["--bogus"]) == 1
+    assert "用法" in capsys.readouterr().out
+    assert calls == []
