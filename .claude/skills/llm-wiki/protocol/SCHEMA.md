@@ -80,7 +80,7 @@
 
 **单一源 + 镜像**：本表是 raw type 集合的真相源；`compile._BOOTSTRAP_RAW_TYPES`（bootstrap 建 raw 目录）与 `lint._RAW_TYPES`（`raw_type_unknown` 白名单）是镜像。`tests/test_lint.py` 契约测试断言三者一致。
 
-**raw type ≠ card type**：`doc` 等仅定 raw 路径首段；编卡 card type（§2 八种）由 agent 按内容性质自主选——document 类 raw 常编 `source` 或 `concept`。`adapter_version` 按 raw type 算（`compile.py` commit_session，L3 口径）。
+**raw type ≠ card type**：`doc` 等仅定 raw 路径首段；编卡 card type（§2 八种）由 agent 按内容性质自主选——document 类 raw 常编 `source` 或 `concept`。`adapter_version` 按卡锚定的各 raw type 算（映射，§8.1）。
 
 **护栏（lint `raw_type_unknown`，Task 2 实现）**：raw 路径首段 ∉ 上表 6 类 → lint warning。兜底自动归一化（ingest_front）误造第 7 个 type 时兜住。
 
@@ -111,7 +111,7 @@
 
 **双根 charter**：vault tag 命名空间分两根、语义隔离——`wiki/…` 知识语境归属（wiki 卡专用，即本节规范管辖）；`raw/…` 归档分类（raw 文件专用）。真 tag 只活在 frontmatter `tags:` 键，正文 inline tag 形态一律非协议。raw 的 tags 由 engine 机械生成（`--commit` 内与 `compile.py --sync-raw-tags <vault>` 统一盖章，幂等），agent 落 raw **不写 tags 键**：
 
-- **路径轴**（按**目录深度**分档，与文件名无关）：语义树 `raw/<type>/<src>/<topic>/…/<标题>.md`（≥2 目录段）→ `raw/type/<type>` + `raw/src/<src>` + `raw/topic/<topic>`；id 目录式 `raw/<type>/<id>/<标题>.md`（1 目录段）与扁平 `raw/<type>/<id>.md`（0 目录段）→ 仅 `raw/type/<type>`。目录式文件名 = 文档标题（取值链 frontmatter `title` → 首个 h1 → 目录名；空格→`_`、Windows 非法字符→`_`、全角冒号保留、>80 截断；三级全空保留 `index.md`，lint `raw_index_filename` 点名）。
+- **路径轴**（按**目录深度**分档，与文件名无关）：语义树 `raw/<type>/<src>/<topic>/…/<标题>.md`（≥2 目录段）→ `raw/type/<type>` + `raw/src/<src>` + `raw/topic/<topic>`；id 目录式 `raw/<type>/<id>/<标题>.md`（1 目录段）与扁平 `raw/<type>/<id>.md`（0 目录段）→ 仅 `raw/type/<type>`。目录式文件名 = 文档标题（取值链 frontmatter `title` → 首个 h1 → 目录名；空格→`_`、Windows 非法字符→`_`、全角冒号保留、>80 截断、保留设备名追加 `_`；三级全空保留 `index.md`，lint `raw_index_filename` 点名）。
 - **语义轴**（纯镜像投影）：= 锚定该 raw 的 **source 型卡** frontmatter tags 投影——剔除 `wiki/source/*` 项，其余 `wiki/X` → `raw/X`，多卡并集。commit/盖章全量重同步：手改 raw 语义 tag 会被洗掉，语义诉求改锚定卡 tags。
 - **sanitize**：tag 段空格/全角空格/全角冒号 → `_`，其余非法字符删除；结果为空该文件不落盘（报错，lint 兜底）。
 
@@ -548,7 +548,7 @@ committed 文件：`vault/.compile-manifest.json`（vault 根）。以 **card sl
               "origin": "<raw_path>" | "manual",
               "raw_hashes": {"<raw_path>": "<sha256>"},
               "content_hash": "<sha256-of-card-file>",
-              "adapter_version": "<sha256-of-adapter-md>",
+              "adapter_version": {"<type>": "<sha256-of-adapter-md>"},
               "protocol_version": "<sha256-of-AGENTS+SCHEMA>",
               "last_session": "<sid>",
               "updated": "YYYY-MM-DD",
@@ -563,7 +563,7 @@ committed 文件：`vault/.compile-manifest.json`（vault 根）。以 **card sl
 | `origin` | `<raw_path>`（编译卡）或 `"manual"`（手写卡） |
 | `raw_hashes` | 本卡依赖的 raw → sha256 映射；**manual 卡为 `{}`** |
 | `content_hash` | 卡文件内容的 sha256（**行尾归一 CRLF→LF**，同 protocol_version 口径）；乐观锁 / 并发检测 |
-| `adapter_version` | `adapters/<type>.md` 内容的 sha256；**仅 `origin=raw` 时记**，复现性追溯；落后于当前 `adapters/<type>.md` 指纹 → lint `adapter_stale`（§8.5）列入「待重编清单」 |
+| `adapter_version` | 卡锚定各 raw type → `adapters/<type>.md` 内容 sha256 的**映射**（多源跨 type 各记一项、同 type 多源共一项；**manual 卡为 `{}`**）；复现性追溯——任一 type 项落后于当前该 type adapter 指纹 → lint `adapter_stale`（§8.5）；旧单值 str 格式 → lint `adapter_version_legacy` 提示迁移 |
 | `protocol_version` | 编译时的协议指纹（`sha256(AGENTS.md+SCHEMA.md)` 内容字节，行尾归一 CRLF→LF）；落后于当前协议 → lint `protocol_stale`（§8.5）列入「待重编清单」 |
 | `last_session` | 最近提交的 session id |
 | `updated` | `YYYY-MM-DD` |
@@ -582,7 +582,7 @@ committed 文件：`vault/.compile-manifest.json`（vault 根）。以 **card sl
 
 ### 8.3 跳过判定（增量编译）
 
-`compile.py --plan` 比对当前 raw 的 `sha256 + adapter_version`（= `adapters/<type>.md` 内容 sha256）与 manifest；**两者皆未变才跳过**（adapter 逻辑升级 → 重编译）。
+`compile.py --plan` 比对当前 raw 的 `sha256 + adapter_version`（映射，按该 raw 的 type 取项比对）与 manifest；**两者皆未变才跳过**（adapter 逻辑升级 → 重编译）。
 
 ### 8.4 raw 改名 / 移动
 
@@ -599,9 +599,10 @@ committed 文件：`vault/.compile-manifest.json`（vault 根）。以 **card sl
 - lint manifest hash 一致性检查（`manifest_hash_stale`）：卡存在 + manifest 有 `content_hash` 但 ≠ 磁盘卡字节 hash（**归一化行尾后字节口径**，`compute_file_hash` 内 replace CRLF→LF）。warning。兜底被改未重 commit。（归一化口径免疫纯 CRLF 漂移）
 - lint manifest 协议版本检查（`protocol_stale`）：卡 manifest 条目含 `protocol_version`（= `sha256(AGENTS.md+SCHEMA.md)` 内容字节、行尾归一 CRLF→LF，记录本卡编译时的协议版本）；条目无 `protocol_version` 或 ≠ 当前 `compute_protocol_version()` → 报 `protocol_stale`，列入「待重编清单」。warning。协议（AGENTS/SCHEMA）变更后，旧卡落此清单提示重编（重编 commit 刷新 `protocol_version`、自动掉出清单）。（Phase V）
 - 引用归档卡的活跃卡（`[[archived-slug]]`）由 lint `references_archived` 报告（非 `broken_link`）：`broken_link` 先查 manifest，target 是 `archived=true` 的 slug → 报 `references_archived`。
-- lint raw 失联检查（`raw_lost`）：卡 `raw_hashes` 键指向的 raw 文件不存在 → warning（全源失联 = 可归档候选、部分失联 = 仅警告）。
+- lint raw 失联检查（`raw_lost`）：卡 `raw_hashes` 键 ∪ `origin`（≠manual）指向的 raw 文件不存在 → warning（检查集并集去重不双报；全源失联 = 可归档候选、部分失联 = 仅警告）。
 - lint raw 内容漂移检查（`raw_hashes_stale`）：raw 文件存在但 sha256 ≠ manifest 记录 → warning（raw 已改、source 卡待重编）。
-- lint adapter 陈旧检查（`adapter_stale`）：卡锚定 raw 的 type 对应 `adapters/<type>.md` 当前指纹 ≠ manifest `adapter_version` → warning（adapter 文档改动后存量卡待重编；与 `--plan` 双比对同判据，多源卡逐 type 比对任一失配即报；manual 卡不涉及、archived 跳过）。
+- lint adapter 陈旧检查（`adapter_stale`）：卡锚定的**存在** raw 的 type 对应 `adapters/<type>.md` 当前指纹 ≠ manifest `adapter_version` 映射该项 → warning（adapter 文档改动后存量卡待重编；与 `--plan` 双比对同判据，多源卡逐 type 比对任一失配即报；**失联 raw 豁免**——文件不存在不参与比对，存在性信号归 `raw_lost`；manual 卡不涉及、archived 跳过）。
+- lint adapter 版本旧格式检查（`adapter_version_legacy`）：manifest 条目 `adapter_version` 为 str（旧单值格式，含 `""`）→ warning，提示跑 `compile.py --rederive-raw-hashes` 一次性迁移（新格式恒映射、manual 为 `{}`；迁移后永久 0）。archived 跳过。
 - lint raw 孤立检查（`raw_unanchored`）：raw 文件存在但无任何卡锚定（`raw_hashes`/`origin` 均未引用）→ warning（orphan raw；防派生卡漏记 `sources` 致 raw 无主）。raw 视角，与 `raw_lost`（卡→raw 不存在）/ `raw_hashes_stale`（卡→raw 内容变）互补。
 - lint source 孤立检查（`isolated_source`）：source 卡同时满足 ① **全卡 `[[slug]]` 出链数 == 0**（经 `_strip_fenced_blocks` 去围栏后全卡正文扫描，与 orphan 入链口径对称；不限于 `## 相关` 段——source 正文引 concept 同样算主动关联）、② **入链数 == 0**（slug=本卡 slug，无其它活跃卡引用）、③ 未声明 `standalone: "true"` 豁免 → warning，提示分层建模（§6.0 concept 触发）/ 网络融入 / 或标 `standalone: "true"` 声明独立主题。**与 orphan（§10.2）互补，维度不同不重复**：orphan 豁免 source（靠被 concept/entity 反链衡量，§10.2 表），本 rule 专查 source 的连接度（出链 + 入链双零）；concept/entity 的孤立仍归 orphan。链接口径：入链复用 lint `_count_inbound`（只扫 `wiki/` 活跃卡、不计归档 / INDEX 纯文本 / Dataview 块，§10.2），出链用 `_extract_links` + `_strip_fenced_blocks`（去围栏防代码块 `[[ ]]` 误计）；两者对称。
 
