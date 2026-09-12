@@ -417,6 +417,50 @@ def test_lint_raw_lost_all_present_no_finding(tmp_path):
     assert not any(f["rule"] == "raw_lost" and f["slug"] == "ok" for f in findings)
 
 
+def test_raw_lost_origin_dangling_after_rederive(tmp_path):
+    """rederive 后失联源已从 raw_hashes 除名、origin 悬空 → raw_lost 仍报（扩查 origin）。
+    旧代码 raw_hashes={} 直接 continue → 静默（RED 判别点）。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_card(v, "concepts", "c1", _fm("c1"), "# c1\n")
+    _write_manifest(v, {
+        "c1": {"type": "concept", "origin": "raw/doc/gone.md", "raw_hashes": {},
+               "content_hash": "x", "adapter_version": {},
+               "last_session": "", "updated": "2026-09-12"},
+    })
+    findings = [f for f in run_lint(str(v)) if f["rule"] == "raw_lost" and f["slug"] == "c1"]
+    assert len(findings) == 1
+
+
+def test_raw_lost_origin_same_file_no_double(tmp_path):
+    """origin == raw_hashes 唯一键（同文件）→ 单条 finding 不双报。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_card(v, "concepts", "c1", _fm("c1"), "# c1\n")
+    (v / "raw" / "web").mkdir(parents=True, exist_ok=True)
+    (v / "raw" / "web" / "a.md").write_text("a", encoding="utf-8")
+    _write_manifest(v, {
+        "c1": {"type": "concept", "origin": "raw/web/a.md",
+               "raw_hashes": {"raw/web/a.md": "h"},
+               "content_hash": "x", "adapter_version": {},
+               "last_session": "", "updated": "2026-09-12"},
+    })
+    findings = [f for f in run_lint(str(v)) if f["rule"] == "raw_lost"]
+    assert findings == []
+
+
+def test_raw_lost_fallback_branch_card_origin_missing(tmp_path):
+    """fallback 分支卡（origin 有值、raw_hashes={}）origin 失联 → 报（旧静默，检测面增强）。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_card(v, "concepts", "c1", _fm("c1"), "# c1\n")
+    _write_manifest(v, {
+        "c1": {"type": "concept", "origin": "raw/web/gone.md", "raw_hashes": {},
+               "content_hash": "x", "adapter_version": {},
+               "last_session": "", "updated": "2026-09-12"},
+    })
+    findings = [f for f in run_lint(str(v)) if f["rule"] == "raw_lost" and f["slug"] == "c1"]
+    assert len(findings) == 1
+    assert "全源失联" in findings[0]["msg"]
+
+
 def test_lint_references_archived(tmp_path):
     """F3：活跃卡 [[archived-slug]] 指向归档卡 → references_archived（非 broken_link）。"""
     v = _setup_lint_vault(tmp_path / "vault")

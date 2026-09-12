@@ -30,7 +30,7 @@ load_manifest / _iter_wiki_cards。stdlib 优先（pathlib/re/datetime/fnmatch�
     - confidence_collapse（status=stable 中 >80% high → 警告；分母=stable）
     - tier1_eval_suggested（wiki/INDEX.md 行数 > 300）
     - topic_structure（type=topic 卡缺 Dataview 块 / ![[嵌入]] / 静态 [[列表]] 任一区）
-    - raw_lost（卡 raw_hashes 指向的 raw 文件不存在；全源失联=可归档候选，部分失联=警告）
+    - raw_lost（卡 raw_hashes 键 ∪ origin 指向的 raw 文件不存在；全源失联=可归档候选，部分失联=警告）
     - raw_hashes_stale（raw 文件存在但 sha256 ≠ manifest 记录；raw 已改待重编；warning；与 raw_lost 互补——失联走 raw_lost 不重复报）
     - adapter_stale（卡锚定**存在** raw 的 type 指纹 ≠ manifest av 映射该项；失联豁免；warning；多源逐 type）
     - adapter_version_legacy（manifest av 为旧单值 str → 迁移提示；warning）
@@ -430,29 +430,33 @@ def _check_manifest_hash_stale(cards, manifest, findings):
 
 
 def _check_raw_lost(manifest, vault_root, findings):
-    """raw_lost：卡 raw_hashes 键指向的 raw 文件不存在 → finding（F3）。
-    全源失联 = 可归档候选（warning）；部分失联 = 警告（warning）；manual 卡（raw_hashes={}）不涉及。
-    severity=warning。扫描 manifest 条目（不扫 wiki 卡），故无需 cards 参数。"""
+    """raw_lost：卡 raw_hashes 键 ∪ origin（≠manual）指向的 raw 文件不存在 → finding（F3）。
+    检查集为并集（origin 与 raw_hashes 同文件天然去重不双报）；「全源失联」判定基数 = 并集。
+    origin 扩查消「rederive 后失联源除名、origin 悬空」的静默缺口。manual 卡
+    （并集空）不涉及。severity=warning。扫描 manifest 条目（不扫 wiki 卡）。"""
     root = Path(vault_root)
     for slug, entry in manifest.items():
         if not isinstance(entry, dict):
             continue
         if entry.get("archived"):
             continue  # 已归档卡不报 raw_lost
-        raw_hashes = entry.get("raw_hashes", {})
-        if not raw_hashes:
+        check_set = set(entry.get("raw_hashes", {}).keys())
+        origin = entry.get("origin")
+        if origin and origin != "manual":
+            check_set.add(origin)
+        if not check_set:
             continue  # manual 卡不涉及
-        lost = [rp for rp in raw_hashes.keys() if not (root / rp).exists()]
+        lost = [rp for rp in check_set if not (root / rp).exists()]
         if not lost:
             continue
-        if len(lost) == len(raw_hashes):
+        if len(lost) == len(check_set):
             findings.append({"rule": "raw_lost", "slug": slug,
                              "severity": "warning",
-                             "msg": f"raw 全源失联（{', '.join(lost)}）→ 可归档候选（--archive）"})
+                             "msg": f"raw 全源失联（{', '.join(sorted(lost))}）→ 可归档候选（--archive）"})
         else:
             findings.append({"rule": "raw_lost", "slug": slug,
                              "severity": "warning",
-                             "msg": f"raw 部分失联（{', '.join(lost)}）→ 仅警告，不归档"})
+                             "msg": f"raw 部分失联（{', '.join(sorted(lost))}）→ 仅警告，不归档"})
 
 
 def _check_raw_hashes_stale(manifest, vault_root, findings):
