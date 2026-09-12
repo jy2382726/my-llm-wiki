@@ -1953,9 +1953,9 @@ def test_migrate_protocol_version_force_refreshes_stale(tmp_path):
 
 def test_derive_sources_fields_three_branches(tmp_path):
     """BL-36①③：_derive_sources_fields 三分支——
-    sources 非空：origin=sources[0]、raw_hashes 各源、av=主源 raw_type；
-    sources 空 + fallback_raw 存在：origin=fallback_raw、raw_hashes={}、av=raw_type；
-    sources 空 + 无 fallback：manual / {} / ''。"""
+    sources 非空：origin=sources[0]、raw_hashes 各源、av=各存在源 type 映射；
+    sources 空 + fallback_raw 存在：origin=fallback_raw、raw_hashes={}、av=该 raw_type 映射；
+    sources 空 + 无 fallback：manual / {} / {}。"""
     import compile
     root = _setup_minimal_vault(tmp_path)
     _, a_rel = _write_raw(root, "web", "a", "raw A\n")

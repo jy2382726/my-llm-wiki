@@ -860,7 +860,7 @@ def test_adapter_stale_archived_skipped(tmp_path):
 
 
 def test_adapter_stale_no_adapter_file_empty_av(tmp_path):
-    """BL-50：type 无 adapter 文件（cur=""==recorded ""）→ 相等不报。"""
+    """BL-50：type 无 adapter 文件（cur=""==av 映射该项 ""）→ 相等不报。"""
     v = _setup_lint_vault(tmp_path / "vault")
     _write_av_card(v, "src1", {"nosuchtype": ""}, raw_rel="raw/nosuchtype/src.md", raw_type="nosuchtype")
     findings = [f for f in run_lint(str(v)) if f["rule"] == "adapter_stale"]
