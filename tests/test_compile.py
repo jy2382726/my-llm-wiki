@@ -214,7 +214,7 @@ def test_unchanged_raw_skipped(tmp_path):
     _write_manifest(root, {
         "foo": {"type": "concept", "origin": raw_rel,
                 "raw_hashes": {raw_rel: h}, "content_hash": "x",
-                "adapter_version": av, "last_session": "", "updated": "2026-07-13"},
+                "adapter_version": {"web": av}, "last_session": "", "updated": "2026-07-13"},
     })
     result = plan_compile(root, adapters_dir=str(root / "adapters"))
     assert raw_rel in result["skipped"]
@@ -237,7 +237,7 @@ def test_adapter_version_change_recompiles(tmp_path):
     _write_manifest(root, {
         "foo": {"type": "concept", "origin": raw_rel,
                 "raw_hashes": {raw_rel: h}, "content_hash": "x",
-                "adapter_version": av, "last_session": "", "updated": "2026-07-13"},
+                "adapter_version": {"web": av}, "last_session": "", "updated": "2026-07-13"},
     })
     # 改写 adapter → adapter_version 变
     (root / "adapters" / "web.md").write_text("adapter v2 CHANGED\n", encoding="utf-8")
@@ -264,11 +264,11 @@ def test_alias_conflict_excluded_rest_proceeds(tmp_path):
     # manifest origin=raw 但 raw_hashes 故意写错 → 三条 raw 初始均 to_compile
     _write_manifest(root, {
         "a": {"type": "concept", "origin": ra, "raw_hashes": {ra: "wrong"},
-              "content_hash": "x", "adapter_version": "", "last_session": "", "updated": ""},
+              "content_hash": "x", "adapter_version": {}, "last_session": "", "updated": ""},
         "b": {"type": "concept", "origin": rb, "raw_hashes": {rb: "wrong"},
-              "content_hash": "x", "adapter_version": "", "last_session": "", "updated": ""},
+              "content_hash": "x", "adapter_version": {}, "last_session": "", "updated": ""},
         "c": {"type": "concept", "origin": rc, "raw_hashes": {rc: "wrong"},
-              "content_hash": "x", "adapter_version": "", "last_session": "", "updated": ""},
+              "content_hash": "x", "adapter_version": {}, "last_session": "", "updated": ""},
     })
     result = plan_compile(root)
     # alias 冲突非空，且涉及的两 slug 正是 a、b
@@ -581,7 +581,7 @@ def test_commit_plan_roundtrip_skips_unchanged(tmp_path):
     m = load_manifest(vault_root=str(v))
     av_expected = compute_adapter_version(PROTOCOL_DIR / "adapters", "web")
     assert m["foo"]["adapter_version"] != ""                # Critical #1 修前为 ""
-    assert m["foo"]["adapter_version"] == av_expected       # == adapters/web.md 的 sha256
+    assert m["foo"]["adapter_version"] == {"web": av_expected}       # == adapters/web.md 的 sha256
 
     # plan：raw/web/foo.md 未变 + adapter_version 未变 → skipped（M5 跳过成立）
     r = plan_compile(str(v))
@@ -707,7 +707,7 @@ def test_commit_suspect_on_staging_missing_leaves_manifest_unchanged(tmp_path):
     """#4：staging 缺失→suspect 时 manifest 不更新该卡（已有条目 content_hash 原样保留）。"""
     v = tmp_path / "vault"; _setup_minimal_vault(v)
     _write_manifest(v, {"foo": {"type": "concept", "origin": "manual", "raw_hashes": {},
-                                "content_hash": "original-hash", "adapter_version": "",
+                                "content_hash": "original-hash", "adapter_version": {},
                                 "last_session": "", "updated": "2026-07-13"}})
     _write_journal(v, sid="s2", card="foo", new_content_hash="deadbeef")
     # 不写 staging → suspect
@@ -1233,10 +1233,10 @@ def test_commit_regens_topic_after_member_committed(tmp_path):
     _write_manifest(v, {
         "old-mem": {"type": "concept", "origin": "manual", "raw_hashes": {},
                     "content_hash": compute_file_hash(v/"wiki"/"concepts"/"old-mem.md"),
-                    "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
+                    "adapter_version": {}, "last_session": "", "updated": "2026-07-13"},
         "t1": {"type": "topic", "origin": "manual", "raw_hashes": {},
                "content_hash": compute_file_hash(v/"wiki"/"topics"/"t1.md"),
-               "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
+               "adapter_version": {}, "last_session": "", "updated": "2026-07-13"},
     })
     new_fm = ('id: member-a\ntype: concept\ntitle: Member A\nsummary: 新成员摘要\n'
               'aliases: []\ntags: [wiki/x]\nstatus: stable\n'
@@ -1278,7 +1278,7 @@ def test_commit_topic_member_change_reflected(tmp_path):
     _write_manifest(v, {
         "t1": {"type": "topic", "origin": "manual", "raw_hashes": {},
                "content_hash": compute_file_hash(v/"wiki"/"topics"/"t1.md"),
-               "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
+               "adapter_version": {}, "last_session": "", "updated": "2026-07-13"},
     })
     new_fm = ('id: switcher\ntype: concept\ntitle: Switcher\nsummary: 切换者\n'
               'aliases: []\ntags: [wiki/x]\nstatus: stable\n'
@@ -1307,7 +1307,7 @@ def _write_card_with_raw(root, type_dir, slug, raw_type, raw_name,
     _write_manifest(root, {
         slug: {"type": type_dir[:-1], "origin": raw_rel,
                "raw_hashes": {raw_rel: h}, "content_hash": "x",
-               "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
+               "adapter_version": {}, "last_session": "", "updated": "2026-07-13"},
     })
     return raw_rel
 
@@ -1374,7 +1374,7 @@ def test_archive_skips_multi_source_partial_loss(tmp_path):
     _write_manifest(v, {
         "multi": {"type": "concept", "origin": raw1,
                   "raw_hashes": {raw1: "a", raw2: "b"}, "content_hash": "x",
-                  "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
+                  "adapter_version": {}, "last_session": "", "updated": "2026-07-13"},
     })
     (v / raw2).unlink()   # 部分失联
     result = archive_cards(str(v), apply=True)
@@ -1394,10 +1394,10 @@ def test_archive_atomic_rollback_on_failure(tmp_path):
     (v / raw_b).unlink()
     _write_manifest(v, {
         "a": {"type": "concept", "origin": raw_a, "raw_hashes": {raw_a: "a"},
-              "content_hash": "x", "adapter_version": "",
+              "content_hash": "x", "adapter_version": {},
               "last_session": "", "updated": "2026-07-13"},
         "b": {"type": "concept", "origin": raw_b, "raw_hashes": {raw_b: "b"},
-              "content_hash": "x", "adapter_version": "",
+              "content_hash": "x", "adapter_version": {},
               "last_session": "", "updated": "2026-07-13"},
     })
     # b 的 wiki 卡不存在 → os.replace 失败 → 回滚 a
@@ -1418,7 +1418,7 @@ def test_archive_no_candidates_returns_empty(tmp_path):
     _write_card(v, "concepts", "ok", 'id: ok\ntype: concept\nhash: ""', "# ok\n")
     _write_manifest(v, {
         "ok": {"type": "concept", "origin": "manual", "raw_hashes": {},
-               "content_hash": "x", "adapter_version": "",
+               "content_hash": "x", "adapter_version": {},
                "last_session": "", "updated": "2026-07-13"},
     })
     result = archive_cards(str(v), apply=True)
@@ -1441,9 +1441,9 @@ def test_rename_migrates_manifest_and_replaces_links(tmp_path):
     _write_manifest(v, {
         "old-slug": {"type": "concept", "origin": "manual", "raw_hashes": {},
                      "content_hash": compute_file_hash(v/"wiki"/"concepts"/"old-slug.md"),
-                     "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
+                     "adapter_version": {}, "last_session": "", "updated": "2026-07-13"},
         "referrer": {"type": "concept", "origin": "manual", "raw_hashes": {},
-                     "content_hash": "x", "adapter_version": "",
+                     "content_hash": "x", "adapter_version": {},
                      "last_session": "", "updated": "2026-07-13"},
     })
     result = rename_card(str(v), "old-slug", "new-slug")
@@ -1470,7 +1470,7 @@ def test_rename_updates_index(tmp_path):
     _write_card(v, "concepts", "old-slug", _fm("old-slug", title="Old Title"), "# O\n")
     _write_manifest(v, {
         "old-slug": {"type": "concept", "origin": "manual", "raw_hashes": {},
-                     "content_hash": "x", "adapter_version": "",
+                     "content_hash": "x", "adapter_version": {},
                      "last_session": "", "updated": "2026-07-13"},
     })
     rename_card(str(v), "old-slug", "new-slug")
@@ -1494,10 +1494,10 @@ def test_rename_new_slug_collision_returns_error(tmp_path):
     _write_card(v, "concepts", "new", _fm("new"), "# n\n")
     _write_manifest(v, {
         "old": {"type": "concept", "origin": "manual", "raw_hashes": {},
-                "content_hash": "x", "adapter_version": "",
+                "content_hash": "x", "adapter_version": {},
                 "last_session": "", "updated": "2026-07-13"},
         "new": {"type": "concept", "origin": "manual", "raw_hashes": {},
-                "content_hash": "y", "adapter_version": "",
+                "content_hash": "y", "adapter_version": {},
                 "last_session": "", "updated": "2026-07-13"},
     })
     result = rename_card(str(v), "old", "new")
@@ -1514,10 +1514,10 @@ def test_rename_replaces_heading_link(tmp_path):
                 "# R\n引用 [[old-slug#section]]\n")
     _write_manifest(v, {
         "old-slug": {"type": "concept", "origin": "manual", "raw_hashes": {},
-                     "content_hash": "x", "adapter_version": "",
+                     "content_hash": "x", "adapter_version": {},
                      "last_session": "", "updated": "2026-07-13"},
         "referrer": {"type": "concept", "origin": "manual", "raw_hashes": {},
-                     "content_hash": "y", "adapter_version": "",
+                     "content_hash": "y", "adapter_version": {},
                      "last_session": "", "updated": "2026-07-13"},
     })
     rename_card(str(v), "old-slug", "new-slug")
@@ -1541,7 +1541,7 @@ def test_recover_window_a_staging_residue_journal_nonempty(tmp_path):
     foo_disk_hash = compute_file_hash(v/"wiki"/"concepts"/"foo.md")
     _write_manifest(v, {
         "foo": {"type": "concept", "origin": "manual", "raw_hashes": {},
-                "content_hash": foo_disk_hash, "adapter_version": "",
+                "content_hash": foo_disk_hash, "adapter_version": {},
                 "last_session": "", "updated": "2026-07-13"},
     })
     # staging 残留（未落盘）+ journal 非空
@@ -1571,7 +1571,7 @@ def test_recover_window_b_partial_replace_manifest_converges(tmp_path):
     # manifest 仍记旧 hash（baseline）
     _write_manifest(v, {
         "foo": {"type": "concept", "origin": "manual", "raw_hashes": {},
-                "content_hash": "old_baseline_hash", "adapter_version": "",
+                "content_hash": "old_baseline_hash", "adapter_version": {},
                 "last_session": "", "updated": "2026-07-13"},
     })
     # journal 记 new_content_hash（= staging 的 hash，staging 已被 os.replace 走 → 不在）
@@ -1593,7 +1593,7 @@ def test_recover_window_c_manifest_already_converged(tmp_path):
     disk_hash = compute_file_hash(v/"wiki"/"concepts"/"foo.md")
     _write_manifest(v, {
         "foo": {"type": "concept", "origin": "manual", "raw_hashes": {},
-                "content_hash": disk_hash, "adapter_version": "",
+                "content_hash": disk_hash, "adapter_version": {},
                 "last_session": "", "updated": "2026-07-13"},
     })
     _write_journal(v, sid="crash3", card="foo", new_content_hash=disk_hash,
@@ -1632,7 +1632,7 @@ def test_recover_idempotent(tmp_path):
     disk_hash = compute_file_hash(v/"wiki"/"concepts"/"foo.md")
     _write_manifest(v, {
         "foo": {"type": "concept", "origin": "manual", "raw_hashes": {},
-                "content_hash": "old", "adapter_version": "",
+                "content_hash": "old", "adapter_version": {},
                 "last_session": "", "updated": "2026-07-13"},
     })
     _write_journal(v, sid="crash5", card="foo", new_content_hash=disk_hash,
@@ -1667,7 +1667,7 @@ def test_recover_updated_rescue_from_staging(tmp_path):
     staging_h = _staging_hash(v, "foo")
     _write_manifest(v, {                      # wiki 无 foo.md（旧卡被外部删）+ manifest 记 baseline
         "foo": {"type": "concept", "origin": "manual", "raw_hashes": {},
-                "content_hash": "old_baseline", "adapter_version": "",
+                "content_hash": "old_baseline", "adapter_version": {},
                 "last_session": "", "updated": "2026-07-13"},
     })
     _write_journal(v, sid="crash7", card="foo", new_content_hash=staging_h,
@@ -1967,22 +1967,22 @@ def test_derive_sources_fields_three_branches(tmp_path):
         str(root), [a_rel, b_rel])
     assert origin == a_rel
     assert raw_hashes == {a_rel: ha, b_rel: compute_file_hash(root / b_rel)}
-    assert av == av_web
+    assert av == {"web": av_web}
     # 分支2：sources 空 + fallback_raw 存在
     origin, raw_hashes, av = compile._derive_sources_fields(
         str(root), [], fallback_raw=a_rel)
     assert origin == a_rel
     assert raw_hashes == {}
-    assert av == av_web
+    assert av == {"web": av_web}
     # 分支3：sources 空 + fallback_raw 不存在
     origin, raw_hashes, av = compile._derive_sources_fields(
         str(root), [], fallback_raw="raw/web/missing.md")
     assert origin == "manual"
     assert raw_hashes == {}
-    assert av == ""
+    assert av == {}
     # 分支4：sources 空 + 无 fallback
     origin, raw_hashes, av = compile._derive_sources_fields(str(root), [])
-    assert origin == "manual" and raw_hashes == {} and av == ""
+    assert origin == "manual" and raw_hashes == {} and av == {}
 
 
 def test_derive_sources_fields_topic_always_manual(tmp_path):
@@ -1994,15 +1994,102 @@ def test_derive_sources_fields_topic_always_manual(tmp_path):
     # topic + 有 sources + 有 fallback → 仍 manual（短路优先于 sources 分支）
     origin, raw_hashes, av = compile._derive_sources_fields(
         str(root), [a_rel], fallback_raw=a_rel, card_type="topic")
-    assert origin == "manual" and raw_hashes == {} and av == ""
+    assert origin == "manual" and raw_hashes == {} and av == {}
     # topic + 无 sources + 有 fallback → manual（BL-38 现场：修复前此处误派生为 raw path）
     origin, raw_hashes, av = compile._derive_sources_fields(
         str(root), [], fallback_raw=a_rel, card_type="topic")
-    assert origin == "manual" and raw_hashes == {} and av == ""
+    assert origin == "manual" and raw_hashes == {} and av == {}
     # topic + 无 sources + 无 fallback → manual
     origin, raw_hashes, av = compile._derive_sources_fields(
         str(root), [], card_type="topic")
-    assert origin == "manual" and raw_hashes == {} and av == ""
+    assert origin == "manual" and raw_hashes == {} and av == {}
+
+
+def test_derive_sources_fields_multi_type_map(tmp_path):
+    """BL-60：多源跨 type → av 为各存在源 type 的映射（同 type 共一项、不存在源不进映射）。"""
+    v = tmp_path / "v"
+    (v / "raw" / "web").mkdir(parents=True)
+    (v / "raw" / "doc").mkdir(parents=True)
+    (v / "raw" / "web" / "a.md").write_text("a", encoding="utf-8")
+    (v / "raw" / "web" / "b.md").write_text("b", encoding="utf-8")
+    (v / "raw" / "doc" / "c.md").write_text("c", encoding="utf-8")
+    srcs = ["raw/web/a.md", "raw/doc/c.md", "raw/web/b.md", "raw/doc/ghost.md"]
+    origin, hashes, av = compile._derive_sources_fields(v, srcs)
+    av_web = compile.compute_adapter_version(compile.PROTOCOL_DIR / "adapters", "web")
+    av_doc = compile.compute_adapter_version(compile.PROTOCOL_DIR / "adapters", "doc")
+    assert origin == "raw/web/a.md"
+    assert set(hashes) == {"raw/web/a.md", "raw/doc/c.md", "raw/web/b.md"}  # ghost 不记
+    assert av == {"web": av_web, "doc": av_doc}
+
+
+def test_derive_sources_fields_single_source_map(tmp_path):
+    v = tmp_path / "v"
+    (v / "raw" / "web").mkdir(parents=True)
+    (v / "raw" / "web" / "a.md").write_text("a", encoding="utf-8")
+    _, _, av = compile._derive_sources_fields(v, ["raw/web/a.md"])
+    assert av == {"web": compile.compute_adapter_version(compile.PROTOCOL_DIR / "adapters", "web")}
+
+
+def test_derive_sources_fields_fallback_raw_map(tmp_path):
+    """sources 空 + fallback_raw 存在 → 单 type 映射、raw_hashes={}。"""
+    v = tmp_path / "v"
+    (v / "raw" / "doc").mkdir(parents=True)
+    (v / "raw" / "doc" / "x.md").write_text("x", encoding="utf-8")
+    origin, hashes, av = compile._derive_sources_fields(v, [], fallback_raw="raw/doc/x.md")
+    assert origin == "raw/doc/x.md"
+    assert hashes == {}
+    assert av == {"doc": compile.compute_adapter_version(compile.PROTOCOL_DIR / "adapters", "doc")}
+
+
+def test_derive_sources_fields_entity_short_circuit_empty_map(tmp_path):
+    """entity/topic 短路 → ("manual", {}, {})——av 空 dict 非 str。"""
+    assert compile._derive_sources_fields(tmp_path, ["raw/web/a.md"], card_type="entity") \
+        == ("manual", {}, {})
+
+
+def test_plan_old_str_av_selfheals_to_compile(tmp_path):
+    """旧单值 str av（即便是现值）→ plan 匹配的 isinstance 门恒不匹配 → to_compile
+    （commit 重写为映射即自愈）。旧代码 str==str 匹配 → skipped → 本测 RED。"""
+    root = _setup_minimal_vault(tmp_path)
+    (root / "adapters" / "web.md").parent.mkdir(parents=True, exist_ok=True)
+    (root / "adapters" / "web.md").write_text("adapter v1\n", encoding="utf-8")
+    _, raw_rel = _write_raw(root, "web", "foo", "raw body\n")
+    h = compute_file_hash(root / raw_rel)
+    av = compute_adapter_version(root / "adapters", "web")  # 旧单值格式（str）
+    _write_card(root, "concepts", "foo",
+                f"id: foo\ntype: concept\naliases: []\nhash: {h}", "# foo\n")
+    _write_manifest(root, {
+        "foo": {"type": "concept", "origin": raw_rel,
+                "raw_hashes": {raw_rel: h}, "content_hash": "x",
+                "adapter_version": av, "last_session": "", "updated": "2026-09-12"},
+    })
+    result = plan_compile(root, adapters_dir=str(root / "adapters"))
+    assert raw_rel in result["to_compile"]  # raw 字节与 hash 均未变，仅 av 旧格式 → 仍列待编
+    assert result["skipped"] == []
+
+
+def test_plan_cross_type_card_vouches_each_type(tmp_path):
+    """跨 type 多源卡（av 映射全记现值）为其锚定的每个 type 的 raw 正确 vouch → 双 skipped。
+    旧代码 dict != str 恒不匹配 → 双 to_compile → 本测 RED。"""
+    root = _setup_minimal_vault(tmp_path)
+    (root / "adapters").mkdir(parents=True, exist_ok=True)
+    (root / "adapters" / "web.md").write_text("adapter web\n", encoding="utf-8")
+    (root / "adapters" / "doc.md").write_text("adapter doc\n", encoding="utf-8")
+    (root / "raw" / "doc").mkdir(parents=True, exist_ok=True)   # _setup_minimal_vault 无 doc 型目录
+    _, w_rel = _write_raw(root, "web", "w1", "w\n")
+    _, d_rel = _write_raw(root, "doc", "d1", "d\n")
+    hw, hd = compute_file_hash(root / w_rel), compute_file_hash(root / d_rel)
+    av = {"web": compute_adapter_version(root / "adapters", "web"),
+          "doc": compute_adapter_version(root / "adapters", "doc")}
+    _write_card(root, "concepts", "c1", "id: c1\ntype: concept\naliases: []", "# c1\n")
+    _write_manifest(root, {
+        "c1": {"type": "concept", "origin": w_rel,
+               "raw_hashes": {w_rel: hw, d_rel: hd}, "content_hash": "x",
+               "adapter_version": av, "last_session": "", "updated": "2026-09-12"},
+    })
+    result = plan_compile(root, adapters_dir=str(root / "adapters"))
+    assert set(result["skipped"]) >= {w_rel, d_rel}
+    assert result["to_compile"] == []
 
 
 def test_rederive_raw_hashes(tmp_path):
@@ -2033,10 +2120,10 @@ def test_rederive_raw_hashes(tmp_path):
     pv = compile.compute_protocol_version()
     _write_manifest(root, {
         "src1": {"type": "source", "origin": "manual", "raw_hashes": {},
-                 "content_hash": src1_ch, "adapter_version": "",
+                 "content_hash": src1_ch, "adapter_version": {},
                  "protocol_version": pv, "last_session": "s1", "updated": "2026-07-13"},
         "man1": {"type": "concept", "origin": "manual", "raw_hashes": {},
-                 "content_hash": man1_ch, "adapter_version": "",
+                 "content_hash": man1_ch, "adapter_version": {},
                  "protocol_version": pv, "last_session": "", "updated": "2026-07-13"},
     })
     result = compile.rederive_raw_hashes(str(root))
@@ -2045,11 +2132,11 @@ def test_rederive_raw_hashes(tmp_path):
     # src1 补全：多源全记 + origin 主源 + adapter_version
     assert m["src1"]["raw_hashes"] == {a_rel: ha, b_rel: hb}
     assert m["src1"]["origin"] == a_rel
-    assert m["src1"]["adapter_version"] == av_web
+    assert m["src1"]["adapter_version"] == {"web": av_web}
     # man1 不变（manual 卡 rederive 后仍空 / manual）
     assert m["man1"]["raw_hashes"] == {}
     assert m["man1"]["origin"] == "manual"
-    assert m["man1"]["adapter_version"] == ""
+    assert m["man1"]["adapter_version"] == {}
     # 不动 content_hash / protocol_version / last_session
     assert m["src1"]["content_hash"] == src1_ch
     assert m["src1"]["protocol_version"] == pv
@@ -2109,7 +2196,7 @@ def test_commit_topic_origin_manual_even_with_journal_raw(tmp_path):
     m = load_manifest(vault_root=str(v))
     assert m["t1"]["origin"] == "manual"          # 非 raw/web/a.md
     assert m["t1"]["raw_hashes"] == {}
-    assert m["t1"]["adapter_version"] == ""
+    assert m["t1"]["adapter_version"] == {}
 
 
 def test_recover_topic_origin_manual(tmp_path):
@@ -2128,7 +2215,7 @@ def test_recover_topic_origin_manual(tmp_path):
     m = load_manifest(root)
     assert m[slug]["origin"] == "manual"          # 非 a_rel
     assert m[slug]["raw_hashes"] == {}
-    assert m[slug]["adapter_version"] == ""
+    assert m[slug]["adapter_version"] == {}
 
 
 def test_commit_concept_fallback_still_works(tmp_path):
@@ -2159,7 +2246,7 @@ def test_rederive_topic_idempotent(tmp_path):
     card_hash = compute_file_hash(root / "wiki" / "topics" / f"{slug}.md")
     _write_manifest(root, {"t1": {"type": "topic", "origin": "manual",
                                   "raw_hashes": {}, "content_hash": card_hash,
-                                  "adapter_version": "", "protocol_version": "x",
+                                  "adapter_version": {}, "protocol_version": "x",
                                   "last_session": "", "updated": ""}})
     assert compile.rederive_raw_hashes(str(root)) == {"rederived": []}
 
@@ -2345,7 +2432,7 @@ def test_sync_registers_source_card_raw_hashes(tmp_path):
     assert entry["type"] == "source"
     assert entry["origin"] == a_rel                                      # 主源 = sources[0]
     assert entry["raw_hashes"] == {a_rel: ha, b_rel: hb}                 # 多源全记
-    assert entry["adapter_version"] == compute_adapter_version(PROTOCOL_DIR / "adapters", "web")
+    assert entry["adapter_version"] == {"web": compute_adapter_version(PROTOCOL_DIR / "adapters", "web")}
 
 
 def test_recover_derives_multi_source_raw_hashes(tmp_path):
@@ -2823,7 +2910,7 @@ def test_append_related_commit_keeps_updated(tmp_path):
                 "id: t1\ntype: concept\nupdated: 2026-08-01", "# t1\n\n正文。\n")
     h = compute_file_hash(root / "wiki" / "concepts" / "t1.md")
     _write_manifest(root, {"t1": {"type": "concept", "origin": "manual", "raw_hashes": {},
-                                  "content_hash": h, "adapter_version": "", "protocol_version": "x",
+                                  "content_hash": h, "adapter_version": {}, "protocol_version": "x",
                                   "last_session": "", "updated": "2026-08-01"}})
     append_related(str(root), "s1", "newcard", ["t1"])
     commit_session("s1", str(root))

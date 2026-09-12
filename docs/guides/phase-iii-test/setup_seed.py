@@ -331,9 +331,9 @@ def main():
             origin = c["source_raws"][0]
             rh = {r: raw_hashes[r] for r in c["source_raws"]}
             raw_type = origin.split("/")[1] if len(origin.split("/")) > 1 else ""
-            av = compute_adapter_version(ADAPTERS_DIR, raw_type) if raw_type else ""
+            av = {raw_type: compute_adapter_version(ADAPTERS_DIR, raw_type)} if raw_type else {}
         else:
-            origin, rh, av = "manual", {}, ""
+            origin, rh, av = "manual", {}, {}
         manifest[slug] = {
             "type": ctype, "origin": origin, "raw_hashes": rh,
             "content_hash": content_hash, "adapter_version": av,

@@ -682,7 +682,7 @@ def _derive_raw_hashes(root, sources):
     遍历每个 source，**存在**的文件记 {规范路径: compute_file_hash}（路径 \\→/），
     不存在的源不记（与单源「文件存在才记」一致）。commit/sync/recover 共用，口径统一。
     origin / adapter_version 由调用方按各自语义处理（commit：journal raw 主源；
-    sync：sources[0] 主源；recover：entry raw 主源、adapter_version 留空待下次 commit
+    sync：sources[0] 主源；recover：entry raw 主源、adapter_version 留空 `{}` 待下次 commit
     重建——manifest 临时态）——本 helper 只管 raw_hashes。"""
     hashes = {}
     for src in sources:
@@ -695,14 +695,17 @@ def _derive_sources_fields(root, sources, fallback_raw=None, card_type=None):
     """origin / raw_hashes / adapter_version 派生（commit/sync/recover/rederive 四入口统一）。
     前置：`sources` 须为 `_normalize_sources` 归一化后的 list[str]（本 helper 不再归一，调用方负责）。
     - card_type in ("topic", "entity") → 永远 manual（topic 与 entity 必纯派生——entity 是
-      聚合层永不记 sources，SCHEMA §15 / AGENTS §1②；topic 为 SCHEMA §6.4 枢纽页机械 regen 无 raw 锚定）；
-    - sources 非空：origin=sources[0]、raw_hashes=_derive_raw_hashes(sources)、av=主源 raw_type；
-    - sources 空 + fallback_raw（commit/recover 传 journal raw）文件存在：origin=fallback_raw、raw_hashes={}、av=raw_type；
-    - 否则：manual / {} / ''。
-    recover 调后须将 av 覆盖为 ''（manifest 临时态，下次 commit 重建）。
+      聚合层永不记 sources，SCHEMA/AGENTS 同款；topic 为枢纽页机械 regen 无 raw 锚定）；
+    - sources 非空：origin=sources[0]、raw_hashes=_derive_raw_hashes(sources)、
+      av=**存在的**各源 raw_type → adapter 指纹的映射（同 type 多源共一项；「存在才记」
+      与 raw_hashes 同口径——不存在源的 type 不进映射，lint 侧对失联 raw 豁免比对）；
+    - sources 空 + fallback_raw（commit/recover 传 journal raw）文件存在：origin=fallback_raw、
+      raw_hashes={}、av={该 raw_type: 指纹}；
+    - 否则：manual / {} / {}。
+    recover 调后须将 av 覆盖为 {}（manifest 临时态，下次 commit 重建）。
     origin/av 统一消除「journal raw vs sources[0]」两派；raw_hashes 仍由 _derive_raw_hashes 管。"""
     if card_type in ("topic", "entity"):
-        return ("manual", {}, "")
+        return ("manual", {}, {})
     if sources:
         primary = sources[0].replace("\\", "/")
         raw_hashes = _derive_raw_hashes(root, sources)
@@ -710,12 +713,17 @@ def _derive_sources_fields(root, sources, fallback_raw=None, card_type=None):
         primary = fallback_raw.replace("\\", "/")
         raw_hashes = {}
     else:
-        return ("manual", {}, "")
-    raw_type = ""
-    parts = Path(primary).as_posix().replace("\\", "/").split("/")
-    if len(parts) > 1 and parts[0] == "raw":
-        raw_type = parts[1]
-    av = compute_adapter_version(PROTOCOL_DIR / "adapters", raw_type) if raw_type else ""
+        return ("manual", {}, {})
+    av = {}
+    if sources:
+        for rp in raw_hashes:
+            parts = rp.split("/")
+            if len(parts) > 1 and parts[0] == "raw" and parts[1]:
+                av[parts[1]] = compute_adapter_version(PROTOCOL_DIR / "adapters", parts[1])
+    else:
+        parts = Path(primary).as_posix().replace("\\", "/").split("/")
+        if len(parts) > 1 and parts[0] == "raw" and parts[1]:
+            av[parts[1]] = compute_adapter_version(PROTOCOL_DIR / "adapters", parts[1])
     return (primary, raw_hashes, av)
 
 
@@ -1006,8 +1014,8 @@ def sync_manifest(vault_root) -> list[str]:
     返回新登记的 slug 列表。
 
     按 frontmatter sources 建 raw_hashes（source 卡）/ {}（manual 卡）：
-    有 sources → origin=sources[0]、raw_hashes 各源、adapter_version 主源 raw_type；
-    无 sources → origin=manual、raw_hashes={}、adapter_version=""。
+    有 sources → origin=sources[0]、raw_hashes 各源、adapter_version=各存在源 type 映射；
+    无 sources → origin=manual、raw_hashes={}、adapter_version={}。
     其他字段：type（frontmatter）、content_hash（卡字节 sha256）、protocol_version、
     last_session=""、updated（frontmatter，缺则 ""，不造日期）。"""
     root = Path(vault_root)
@@ -1115,6 +1123,7 @@ def _alias_conflict_pairs(vault_root):
 
 def plan_compile(vault_root, raw_dir=None, adapters_dir=None) -> dict:
     """核心：算每 raw 的 sha256+adapter_version 与 manifest 双比对，输出待编译清单；
+    （av 为映射，按该 raw 的 type 取项比对；旧单值 str 恒不匹配 → 待重编自愈）
     alias 前置预检（冲突卡对应 raw 剔除）；batch 超限检测；journal 残留检测。
 
     返回 PlanResult（dict，字段名锁定，brief §2）：
@@ -1146,8 +1155,10 @@ def plan_compile(vault_root, raw_dir=None, adapters_dir=None) -> dict:
             matched = False
             for slug in raw_to_slugs.get(rel, []):
                 entry = manifest[slug]
+                av_rec = entry.get("adapter_version")
                 if (entry.get("raw_hashes", {}).get(rel) == h
-                        and entry.get("adapter_version", "") == av):
+                        and isinstance(av_rec, dict)
+                        and av_rec.get(rtype) == av):
                     matched = True
                     break
             (skipped if matched else to_compile).append(rel)
@@ -1987,8 +1998,8 @@ def rederive_raw_hashes(vault_root) -> dict:
     raw_hashes={} 或只记主源、origin 错标 manual）。
 
     派生口径（与 sync_manifest 对齐）：
-    - 有 sources → origin=sources[0]、raw_hashes=各源、adapter_version=主源 raw_type 的 adapter 指纹。
-    - 无 sources → origin=manual、raw_hashes={}、adapter_version=""。
+    - 有 sources → origin=sources[0]、raw_hashes=各源、adapter_version=各存在源 type 映射。
+    - 无 sources → origin=manual、raw_hashes={}、adapter_version={}。
 
     只在 raw_hashes/origin/adapter_version 实际变化时改 entry（幂等 + 报告真实改动数）；
     **不动** content_hash / protocol_version / last_session / updated / archived
@@ -2138,7 +2149,7 @@ def recover(vault_root) -> dict:
                         "origin": rec_origin,
                         "raw_hashes": rec_raw_hashes,
                         "content_hash": actual_hash,
-                        "adapter_version": "",
+                        "adapter_version": {},
                         "protocol_version": compute_protocol_version(),
                         "last_session": "",
                         "updated": "",
@@ -2157,7 +2168,7 @@ def recover(vault_root) -> dict:
                         "origin": rec_origin,
                         "raw_hashes": rec_raw_hashes,
                         "content_hash": actual_hash,
-                        "adapter_version": "",
+                        "adapter_version": {},
                         "protocol_version": compute_protocol_version(),
                         "last_session": "",
                         "updated": "",
