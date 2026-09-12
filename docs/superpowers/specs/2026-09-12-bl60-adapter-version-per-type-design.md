@@ -1,6 +1,6 @@
 # BL-60 根治设计：manifest `adapter_version` 单值 → per-type 映射
 
-> **状态**：待实施（brainstorm 已拍板，spec 待用户复核）
+> **状态**：已实施（2026-09-12，实施 plan `2026-09-12-bl60-adapter-version-per-type.md`）
 > **日期**：2026-09-12
 > **来源**：[登记册 BL-60](../../backlog/future-work-and-tech-debt.md)（2026-09-12 Archify 调研报告入库批次实测登记）
 > **关联**：BL-50（`adapter_stale` lint rule 引入，暴露本张力）/ BL-36（`_derive_sources_fields` 四入口统一派生——本批兑现其单点改红利）/ BL-53（「零编卡规则影响」的 pv force-migrate 先例）

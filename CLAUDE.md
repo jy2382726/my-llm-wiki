@@ -18,12 +18,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **产品 repo**（`src/`）—— Path A 下 `src/` **保持空**（预留给 Path B 产品化）；engine（compile/lint/ingest_front）+ 协议（SCHEMA/AGENTS/adapters）+ 测试在 `.claude/skills/llm-wiki/` 与 `tests/`（Phase V 从 vault 搬入产品 repo，vault 退化为纯内容）。
 - **知识库实例 vault**（`vault/`）—— 自包含、可被 Obsidian 直接打开的知识库；**独立 git 仓库**，本 repo 用 `/vault/` 忽略之。
 
-## 当前状态（2026-08-24）
+## 当前状态（2026-09-12）
 
 **阶段**：Phase I–V 全部完成，当前处于运维优化期——按登记册滚动批次收口（最近批次见登记册维护日志）。
 
-- engine 已完整实施（产品 repo `.claude/skills/llm-wiki/engine/`）：`compile.py`（plan/commit/sync + archive/restore/rename/recover + journal-append/append-related/find-related + rename-raw-titled + bootstrap[种 `.obsidian/` 基础配置]）+ `lint.py`（**28 rule**）+ `ingest_front.py`（归一化前端 + normalize-md）+ `protocol/`（SCHEMA + AGENTS + adapters/）。
-- 测试基线：pytest **309 passed + 5 skipped**（L2 integration；用 `.venv/Scripts/python.exe -m pytest` 跑，dev 依赖见 `tests/requirements-dev.txt`）。
+- engine 已完整实施（产品 repo `.claude/skills/llm-wiki/engine/`）：`compile.py`（plan/commit/sync + archive/restore/rename/recover + journal-append/append-related/find-related + rename-raw-titled + bootstrap[种 `.obsidian/` 基础配置]）+ `lint.py`（**29 rule**）+ `ingest_front.py`（归一化前端 + normalize-md）+ `protocol/`（SCHEMA + AGENTS + adapters/）。
+- 测试基线：pytest **323 passed + 5 skipped**（L2 integration；用 `.venv/Scripts/python.exe -m pytest` 跑，dev 依赖见 `tests/requirements-dev.txt`）。
 - repo 根 `install.py`：一键安装/自检（venv + dev 依赖 + `.env` 骨架 + 就绪报告；`--check` 只体检零副作用）——公开分发地基（BL-58 批 1；批 2 = BL-59 CI + 发布管理）。
 - `src/` 仍空（Path A，预留 Path B）；`tests/` 含 test_compile/lint/ingest_front* + fixtures + conftest + requirements-dev.txt。
 - **动手前先读**：[设计 spec](docs/superpowers/specs/2026-07-12-llm-wiki-design.md)（版本号由文档内管理）；任何实施前读 [LEARNINGS.md](docs/LEARNINGS.md)（踩坑预警）。
