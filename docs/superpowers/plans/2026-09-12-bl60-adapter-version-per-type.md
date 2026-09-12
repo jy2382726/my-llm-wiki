@@ -91,14 +91,58 @@ def test_derive_sources_fields_entity_short_circuit_empty_map(tmp_path):
     """entity/topic 短路 → ("manual", {}, {})——av 空 dict 非 str。"""
     assert compile._derive_sources_fields(tmp_path, ["raw/web/a.md"], card_type="entity") \
         == ("manual", {}, {})
+
+
+def test_plan_old_str_av_selfheals_to_compile(tmp_path):
+    """旧单值 str av（即便是现值）→ plan 匹配的 isinstance 门恒不匹配 → to_compile
+    （commit 重写为映射即自愈）。旧代码 str==str 匹配 → skipped → 本测 RED。"""
+    root = _setup_minimal_vault(tmp_path)
+    (root / "adapters" / "web.md").parent.mkdir(parents=True, exist_ok=True)
+    (root / "adapters" / "web.md").write_text("adapter v1\n", encoding="utf-8")
+    _, raw_rel = _write_raw(root, "web", "foo", "raw body\n")
+    h = compute_file_hash(root / raw_rel)
+    av = compute_adapter_version(root / "adapters", "web")  # 旧单值格式（str）
+    _write_card(root, "concepts", "foo",
+                f"id: foo\ntype: concept\naliases: []\nhash: {h}", "# foo\n")
+    _write_manifest(root, {
+        "foo": {"type": "concept", "origin": raw_rel,
+                "raw_hashes": {raw_rel: h}, "content_hash": "x",
+                "adapter_version": av, "last_session": "", "updated": "2026-09-12"},
+    })
+    result = plan_compile(root, adapters_dir=str(root / "adapters"))
+    assert raw_rel in result["to_compile"]  # raw 字节与 hash 均未变，仅 av 旧格式 → 仍列待编
+    assert result["skipped"] == []
+
+
+def test_plan_cross_type_card_vouches_each_type(tmp_path):
+    """跨 type 多源卡（av 映射全记现值）为其锚定的每个 type 的 raw 正确 vouch → 双 skipped。
+    旧代码 dict != str 恒不匹配 → 双 to_compile → 本测 RED。"""
+    root = _setup_minimal_vault(tmp_path)
+    (root / "adapters").mkdir(parents=True, exist_ok=True)
+    (root / "adapters" / "web.md").write_text("adapter web\n", encoding="utf-8")
+    (root / "adapters" / "doc.md").write_text("adapter doc\n", encoding="utf-8")
+    _, w_rel = _write_raw(root, "web", "w1", "w\n")
+    _, d_rel = _write_raw(root, "doc", "d1", "d\n")
+    hw, hd = compute_file_hash(root / w_rel), compute_file_hash(root / d_rel)
+    av = {"web": compute_adapter_version(root / "adapters", "web"),
+          "doc": compute_adapter_version(root / "adapters", "doc")}
+    _write_card(root, "concepts", "c1", "id: c1\ntype: concept\naliases: []", "# c1\n")
+    _write_manifest(root, {
+        "c1": {"type": "concept", "origin": w_rel,
+               "raw_hashes": {w_rel: hw, d_rel: hd}, "content_hash": "x",
+               "adapter_version": av, "last_session": "", "updated": "2026-09-12"},
+    })
+    result = plan_compile(root, adapters_dir=str(root / "adapters"))
+    assert set(result["skipped"]) >= {w_rel, d_rel}
+    assert result["to_compile"] == []
 ```
 
 （若本文件 derive 组用 `from compile import _derive_sources_fields` 直 import，则改用直呼形式——跟随 :1954-2005 既有风格。）
 
 - [ ] **Step 2: 跑新测确认 RED**
 
-Run: `.venv/Scripts/python.exe -m pytest tests/test_compile.py -k "derive_sources_fields_multi_type_map or derive_sources_fields_single_source_map or derive_sources_fields_fallback_raw_map or entity_short_circuit_empty_map" -q`
-Expected: 4 FAIL（旧代码 av 返回 str，dict 断言不等）。
+Run: `.venv/Scripts/python.exe -m pytest tests/test_compile.py -k "derive_sources_fields or old_str_av_selfheals or cross_type_card_vouches" -q`
+Expected: **6 FAIL**——derive 四测（旧代码 av 返回 str，dict 断言不等）+ selfheal 测（旧匹配 str==str → skipped，断言 to_compile 非空失败）+ vouch 测（旧匹配 dict!=str → 双 to_compile，断言空失败）。
 
 - [ ] **Step 3: 实现 `_derive_sources_fields` 映射化（compile.py:694-719 整函数替换）**
 
@@ -167,7 +211,7 @@ def _derive_sources_fields(root, sources, fallback_raw=None, card_type=None):
 
 - `:2141` 与 `:2160`：`"adapter_version": "",` → `"adapter_version": {},`（各一处，FORWARD/DEGRADE 注册块）。
 - docstring 同步四处：`_derive_raw_hashes` :684-685「recover：entry raw 主源、adapter_version 留空待下次 commit 重建」中 av 表述改「留空 `{}`」；`sync_manifest` :1009-1010「adapter_version 主源 raw_type」→「adapter_version=各存在源 type 映射」、末行「adapter_version=""」→「adapter_version={}」；`rederive_raw_hashes` :1990-1991 同款两行；`plan_compile` :1117 docstring 补「（av 为映射，按该 raw 的 type 取项比对；旧单值 str 恒不匹配 → 待重编自愈）」。
-- `setup_seed.py:334` `av = compute_adapter_version(ADAPTERS_DIR, raw_type) if raw_type else ""` → `av = {raw_type: compute_adapter_version(ADAPTERS_DIR, raw_type)} if raw_type else {}`（:339 落 manifest 行不变，值随 av 变）。
+- `setup_seed.py:334` `av = compute_adapter_version(ADAPTERS_DIR, raw_type) if raw_type else ""` → `av = {raw_type: compute_adapter_version(ADAPTERS_DIR, raw_type)} if raw_type else {}`；**同函数 else 分支 `:336`** `origin, rh, av = "manual", {}, ""` → `origin, rh, av = "manual", {}, {}`（manual/topic 卡也须产 dict，否则 seed 输出混形 manifest——:339 落盘行本身不变）。
 
 - [ ] **Step 6: 存量断言改造（test_compile.py，逐处替换）**
 
@@ -190,11 +234,11 @@ def _derive_sources_fields(root, sources, fallback_raw=None, card_type=None):
 - [ ] **Step 8: 全量验证 + 提交**
 
 Run: `.venv/Scripts/python.exe -m pytest tests/ -q`
-Expected: 全部 PASS（313±2 passed + 5 skipped——新增 4 测）。
+Expected: 全部 PASS（315±2 passed + 5 skipped——新增 6 测）。
 
 ```bash
 git add .claude/skills/llm-wiki/engine/compile.py tests/test_compile.py docs/guides/phase-iii-test/setup_seed.py
-git commit -m "feat(engine): BL-60 写入端 av per-type 映射化——_derive_sources_fields 单点改（四入口全通）+ plan 匹配映射化（旧 str 自愈）+ recover 字面量与 docstrings 同步（+4 测）"
+git commit -m "feat(engine): BL-60 写入端 av per-type 映射化——_derive_sources_fields 单点改（四入口全通）+ plan 匹配映射化（旧 str 自愈 + 跨 type vouch）+ recover 字面量与 docstrings 同步（+6 测）"
 ```
 
 ---
@@ -272,12 +316,34 @@ def test_adapter_stale_missing_key_reports(tmp_path):
     _write_av_card(v, "src1", {})  # 空 dict：键缺失
     findings = [f for f in run_lint(str(v)) if f["rule"] == "adapter_stale" and f["slug"] == "src1"]
     assert len(findings) == 1
+
+
+def test_adapter_stale_multi_type_all_fresh_zero(tmp_path):
+    """跨 type 多源卡全 type 现值 → 0 finding（本批核心判别的全匹配面）。
+    旧代码下 dict != str 恒真 → web/doc 双报 → assert not FAILS（RED 判别点）。"""
+    import compile as C
+    v = _setup_lint_vault(tmp_path / "vault")
+    av_web = C.compute_adapter_version(C.PROTOCOL_DIR / "adapters", "web")
+    av_doc = C.compute_adapter_version(C.PROTOCOL_DIR / "adapters", "doc")
+    _write_card(v, "concepts", "c1", _fm("c1"), "# c1\n")
+    (v / "raw" / "web").mkdir(parents=True, exist_ok=True)
+    (v / "raw" / "doc").mkdir(parents=True, exist_ok=True)
+    (v / "raw" / "web" / "a.md").write_text("a", encoding="utf-8")
+    (v / "raw" / "doc" / "c.md").write_text("c", encoding="utf-8")
+    _write_manifest(v, {
+        "c1": {"type": "concept", "origin": "raw/web/a.md",
+               "raw_hashes": {"raw/web/a.md": "h1", "raw/doc/c.md": "h3"},
+               "content_hash": "x", "adapter_version": {"web": av_web, "doc": av_doc},
+               "last_session": "", "updated": "2026-09-12"},
+    })
+    findings = [f for f in run_lint(str(v)) if f["rule"] == "adapter_stale"]
+    assert not findings
 ```
 
 - [ ] **Step 2: 跑新测确认 RED**
 
-Run: `.venv/Scripts/python.exe -m pytest tests/test_lint.py -k "multi_type_only_failed_type or missing_primary_raw_exempt or version_legacy_reports_str or missing_key_reports" -q`
-Expected: 4 FAIL（旧代码无 legacy rule / dict 比对语义不同 / 无失联豁免）。
+Run: `.venv/Scripts/python.exe -m pytest tests/test_lint.py -k "multi_type_only_failed_type or missing_primary_raw_exempt or version_legacy_reports_str or missing_key_reports or all_fresh_zero" -q`
+Expected: **4 FAIL + 1 PASS**——multi_type / exempt / legacy / all_fresh 四测 RED（旧代码无 legacy rule、dict≠str 恒报含 web、无失联豁免）；`missing_key_reports` 旧代码下同样报（`str != {}` 恒真）→ 该测为**回归护栏、无 RED 判别点**（新语义 `recorded.get(t)=None ≠ 指纹` 同向报）。
 
 - [ ] **Step 3: 重写 `_check_adapter_stale` + 新增 `_check_adapter_version_legacy`（lint.py:485-508 整块替换）**
 
@@ -336,7 +402,7 @@ def _check_adapter_version_legacy(manifest, findings):
 - [ ] **Step 4: run_lint 接线 + docstring/清单**
 
 - `:672` `_check_adapter_stale(manifest, root, findings)` 行后加：`_check_adapter_version_legacy(manifest, findings)   # BL-60：旧格式迁移提示`——**注意**：此行注释含 BL-#，engine 脚本注释按既有授权例外（compile.py/lint.py 现存大量 BL-# 注释，Skill 自闭环铁律只限说明文档 md）。
-- docstring `:8`「28 类结构 Finding」→「29 类」；`:16`「检查清单（28 rule…」→「29 rule」；`:35` adapter_stale 行改「adapter_stale（卡锚定**存在** raw 的 type 指纹 ≠ manifest av 映射该项；失联豁免；warning；多源逐 type）」+ 其后插一行 `adapter_version_legacy（manifest av 为旧单值 str → 迁移提示；warning）`。
+- docstring `:8`「28 类结构 Finding」→「29 类」；`:16`「检查清单（28 rule…」→「29 rule」；清单现列 27 行缺 `raw_index_filename`（第 28 rule 有实现 :862 有接线 :682 无清单行——**BL-57 滚存欠账，本批补齐**）：在 `raw_prefix_collision` 行后补一行 `raw_index_filename（目录式 raw 文件名仍为 index.md——标题化残留，三级取值链全空除外；warning）`；`:35` adapter_stale 行改「adapter_stale（卡锚定**存在** raw 的 type 指纹 ≠ manifest av 映射该项；失联豁免；warning；多源逐 type）」+ 其后插一行 `adapter_version_legacy（manifest av 为旧单值 str → 迁移提示；warning）`。
 
 - [ ] **Step 5: BL-50 既有六测改造（:756-841）**
 
@@ -355,11 +421,11 @@ def _check_adapter_version_legacy(manifest, findings):
 
 - [ ] **Step 7: 全量验证 + 提交**
 
-Run: `.venv/Scripts/python.exe -m pytest tests/ -q` → 全 PASS（+4 测）。
+Run: `.venv/Scripts/python.exe -m pytest tests/ -q` → 全 PASS（+5 测）。
 
 ```bash
 git add .claude/skills/llm-wiki/engine/lint.py tests/test_lint.py
-git commit -m "feat(lint): BL-60 adapter_stale 映射化逐 type 比对 + 失联豁免 + 新 rule adapter_version_legacy（28→29；+4 测，BL-50 六测随映射语义改造）"
+git commit -m "feat(lint): BL-60 adapter_stale 映射化逐 type 比对 + 失联豁免 + 新 rule adapter_version_legacy（28→29；+5 测，BL-50 六测随映射语义改造；清单补 raw_index_filename 滚存欠账行）"
 ```
 
 ---
@@ -376,7 +442,7 @@ git commit -m "feat(lint): BL-60 adapter_stale 映射化逐 type 比对 + 失联
 - Consumes: manifest `origin` 字段语义（≠manual = 声明依赖）。
 - Produces: raw_lost 检查集 = `raw_hashes` 键 ∪ `origin`（≠manual）。
 
-- [ ] **Step 1: 写失败测试（追加到 raw_lost 测试区 :750 后）**
+- [ ] **Step 1: 写失败测试（追加到 test_lint.py 既有 raw_lost 测试组之后——该组在 :372-417 一带；T2 落地后行号有漂移，以 grep `def test_raw_lost` 定位组尾）**
 
 ```python
 def test_raw_lost_origin_dangling_after_rederive(tmp_path):
@@ -425,8 +491,8 @@ def test_raw_lost_fallback_branch_card_origin_missing(tmp_path):
 
 - [ ] **Step 2: 确认 RED**
 
-Run: `.venv/Scripts/python.exe -m pytest tests/test_lint.py -k "raw_lost_origin" -q`
-Expected: 2 FAIL（dangling / fallback 两测；no_double 测旧码即过——回归保护）。
+Run: `.venv/Scripts/python.exe -m pytest tests/test_lint.py -k "raw_lost_origin or fallback_branch_card" -q`
+Expected: 2 FAIL + 1 PASS——dangling / fallback 两测 RED（旧代码 raw_hashes={} 直接 continue 静默）；no_double 测旧码即过（回归保护）。**注意 `-k` 子串**：fallback 测名是 `test_raw_lost_fallback_...` 不含 `raw_lost_origin`，两模式都要给。
 
 - [ ] **Step 3: 实现（:430-453 整函数替换）**
 
@@ -477,12 +543,12 @@ git commit -m "feat(lint): BL-60 raw_lost 扩查 origin——检查集并集化�
 
 ---
 
-### Task 4: 协议批（SCHEMA 6 处 + AGENTS 2 处，触 pv）
+### Task 4: 协议批（SCHEMA 7 处 + AGENTS 2 处，触 pv）
 
 **执行者**：fresh implementer。**落盘文本 = 本 task 给定文本，不得含 BL-#/spec 引用。**
 
 **Files:**
-- Modify: `.claude/skills/llm-wiki/protocol/SCHEMA.md:83`/`:551`/`:566`/`:585`/`:602`/`:604`
+- Modify: `.claude/skills/llm-wiki/protocol/SCHEMA.md:83`/`:114`/`:551`/`:566`/`:585`/`:602`/`:604`
 - Modify: `.claude/skills/llm-wiki/protocol/AGENTS.md:35`/`:50`
 
 **Interfaces:** 无代码接口；本 task 后 pv 指纹变（T6/T7 force migrate 消化）。
@@ -495,6 +561,7 @@ git commit -m "feat(lint): BL-60 raw_lost 扩查 origin——检查集并集化�
 4. `:585` →「`compile.py --plan` 比对当前 raw 的 `sha256 + adapter_version`（映射，按该 raw 的 type 取项比对）与 manifest；**两者皆未变才跳过**（adapter 逻辑升级 → 重编译）。」
 5. `:602` →「- lint raw 失联检查（`raw_lost`）：卡 `raw_hashes` 键 ∪ `origin`（≠manual）指向的 raw 文件不存在 → warning（检查集并集去重不双报；全源失联 = 可归档候选、部分失联 = 仅警告）。」
 6. `:604` →「- lint adapter 陈旧检查（`adapter_stale`）：卡锚定的**存在** raw 的 type 对应 `adapters/<type>.md` 当前指纹 ≠ manifest `adapter_version` 映射该项 → warning（adapter 文档改动后存量卡待重编；与 `--plan` 双比对同判据，多源卡逐 type 比对任一失配即报；**失联 raw 豁免**——文件不存在不参与比对，存在性信号归 `raw_lost`；manual 卡不涉及、archived 跳过）。」+ 其后新增一行：「- lint adapter 版本旧格式检查（`adapter_version_legacy`）：manifest 条目 `adapter_version` 为 str（旧单值格式，含 `""`）→ warning，提示跑 `compile.py --rederive-raw-hashes` 一次性迁移（新格式恒映射、manual 为 `{}`；迁移后永久 0）。archived 跳过。」
+7. `:114`（标题化 sanitize 句，**BL-57 N1 的 SCHEMA 半句**）：「空格→`_`、Windows 非法字符→`_`、全角冒号保留、>80 截断；三级全空保留」→「空格→`_`、Windows 非法字符→`_`、全角冒号保留、>80 截断、保留设备名追加 `_`；三级全空保留」
 
 - [ ] **Step 2: AGENTS 两处**
 
@@ -507,7 +574,7 @@ Run: `.venv/Scripts/python.exe -m pytest tests/ -q` → 全 PASS（协议 md 不
 
 ```bash
 git add .claude/skills/llm-wiki/protocol/SCHEMA.md .claude/skills/llm-wiki/protocol/AGENTS.md
-git commit -m "docs(protocol): BL-60 av 映射化协议同步——SCHEMA 六处 + AGENTS 两处（adapter_stale 映射判据 / raw_lost 并集 / legacy rule / append-related 五出口枚举）"
+git commit -m "docs(protocol): BL-60 av 映射化协议同步——SCHEMA 七处（含 :114 sanitize 补保留设备名半句）+ AGENTS 两处（adapter_stale 映射判据 / raw_lost 并集 / legacy rule / append-related 五出口枚举）"
 ```
 
 ---
@@ -527,14 +594,14 @@ git commit -m "docs(protocol): BL-60 av 映射化协议同步——SCHEMA 六处
 
 - [ ] **Step 2: refs/lint.md 两处**
 
-`:3`「28 rule 结构层报告」→「29 rule 结构层报告」；`:5` rule 枚举中「`adapter_stale`」相关表述补「（av 映射逐 type）」+ 在 raw 相关枚举后加「`adapter_version_legacy`（manifest av 旧单值格式 → 跑 `--rederive-raw-hashes` 迁移）」。
+`:3`「28 rule 结构层报告」→「29 rule 结构层报告」；`:5` 现枚举**无 `adapter_stale` 字样**（属新增非改写）——在「`raw_lost`、」之后新增「`adapter_stale`（av 映射逐 type）、`adapter_version_legacy`（av 旧单值格式 → 跑 `--rederive-raw-hashes` 迁移）、」。
 
 - [ ] **Step 3: upgrade.md（§3 末追加小节 + §1 修一处既有错）**
 
 1. `:9-10`「**协议指纹**：`.claude/skills/llm-wiki/protocol/` 下 AGENTS.md / SCHEMA.md / adapters/*.md 的内容哈希（engine 的 `compute_protocol_version`）。」→「**协议指纹**：`.claude/skills/llm-wiki/protocol/` 下 AGENTS.md 与 SCHEMA.md 两文件的内容哈希（engine 的 `compute_protocol_version`；adapters 不进指纹）。」
-2. §3 表格与引注之后、§4 标题之前插入：
+2. §3 表格与引注之后、§4 标题之前插入（下述四反引号块内全部内容，含内层 bash 围栏，原样落盘）：
 
-```markdown
+````markdown
 ### manifest adapter_version 映射化
 
 某版本起 manifest `adapter_version` 从单值字符串改为按 raw type 的映射
@@ -547,7 +614,7 @@ python .claude/skills/llm-wiki/engine/compile.py --rederive-raw-hashes <vault>
 并配合上表第 3 行的 `--migrate-protocol-version <vault> --force`（pull 同时带来协议
 字节变更）。不迁移的后果：lint 报 `adapter_version_legacy` + 全卡 `protocol_stale` +
 `--plan` 全量 to_compile——不损坏数据，重编或迁移后自愈。
-```
+````
 
 - [ ] **Step 4: CHANGELOG.md（[Unreleased] 内）**
 
@@ -556,8 +623,8 @@ python .claude/skills/llm-wiki/engine/compile.py --rederive-raw-hashes <vault>
 - [ ] **Step 5: project-overview.md 同步（三组）**
 
 1. **av 语义 ~6 处**：`:322` 字段表行改「`adapter_version` | 卡锚定各 raw type → `adapters/<raw-type>.md` 内容 sha256 的映射（manual 卡为 `{}`）」；`:761`/`:780` 叙述句按映射语义改写（「仅 origin=raw 时记」表述删除，改「映射各锚定 type」）；`:905-939` 伪代码块中 `av = compute_adapter_version(adapters, rtype)` 保持、匹配行 `entry["adapter_version"] == av` 改 `entry["adapter_version"].get(rtype) == av`（并在附近一句话注明映射语义）；`:931` 前后贴码同步；`:1276` rule 表 adapter_stale 行改「卡锚定存在 raw 的 type 指纹 ≠ manifest `adapter_version` 映射该项（失联豁免）」。
-2. **rule 计数 23→29 机械替换**：`:25`/`:201`/`:1259`/`:1261`/`:1301`/`:1431`/`:1663`/`:1681`/`:1744` 中「23 条/23 rule」→「29 条/29 rule」（以 grep `23` 实际命中为准，仅改 lint 计数语境，勿误伤其它数字）。
-3. **raw_lost 判据行**：`:889` 表与 `:1079` 表 raw_lost 行触发条件改「`raw_hashes` 键 ∪ `origin` 指向的 raw 不存在」。
+2. **rule 计数 23→29 机械替换**：lint 计数语境共 **11 行 12 处**——`:13`（行内另有陈旧「281 项引擎测试全绿」→ 以 T8 终态 pytest 实数同步，同句顺手防新错旧并存）/`:25`/`:201`/`:1215`/`:1259`/`:1261`（**一行两处**）/`:1301`/`:1431`/`:1663`/`:1681`/`:1744`——「23 条/23 rule」→「29 条/29 rule」。执行以 `grep -n "23" docs/project-overview.md` 实际命中复核（非 lint 语境的 23 如 `:9` GitHub URL 勿动）。
+3. **raw_lost 判据行（3 处数据行）**：`:892`、`:1081`、`:1273` 的触发条件/描述「卡 `raw_hashes` 指向的 raw 文件不存在」→「卡 `raw_hashes` 键 ∪ `origin` 指向的 raw 文件不存在」（`:889`/`:1079` 是表头行勿动；`:625`/`:758`/`:895`/`:897`/`:1543` 等仅提名无判据细节，不改）。
 
 - [ ] **Step 6: 验证 + 提交**
 
@@ -578,8 +645,8 @@ git commit -m "docs: BL-60 文档面同步——refs 两件 + upgrade.md 迁移�
 
 - [ ] **Step 1: 全量 pytest 闸门**：`.venv/Scripts/python.exe -m pytest tests/ -q` → 全 PASS 才继续。
 - [ ] **Step 2: 迁移前基线记录**：`python .claude/skills/llm-wiki/engine/lint.py vault-test` → 记录 findings 总数与 rule 分布（预期含全卡 `protocol_stale` + 全卡 `adapter_version_legacy`——两者正是要清零的）。
-- [ ] **Step 3: rederive**：`python .claude/skills/llm-wiki/engine/compile.py --rederive-raw-hashes vault-test` → 预期「重算：≈27 条目」（全部 str→dict）。
-- [ ] **Step 4: pv force migrate**：`python .claude/skills/llm-wiki/engine/compile.py --migrate-protocol-version vault-test --force` → 预期 migrated ≈27。
+- [ ] **Step 3: rederive**：`python .claude/skills/llm-wiki/engine/compile.py --rederive-raw-hashes vault-test` → 预期「重算：27 条目」（manifest 实测 27 条全 str→dict；以脚本输出为准）。
+- [ ] **Step 4: pv force migrate**：`python .claude/skills/llm-wiki/engine/compile.py --migrate-protocol-version vault-test --force` → 预期 migrated 27。
 - [ ] **Step 5: 终态验收**：`python .claude/skills/llm-wiki/engine/lint.py vault-test` → **`adapter_version_legacy`=0、`adapter_stale`=0、`protocol_stale`=0**；其余 finding 与迁移前同 rule 同数（既有测试数据漂移维持，如实记录）；若出现新增 `raw_lost`（origin 扩查揪出真悬空）→ 逐条核磁盘实况处置（raw 真删 → 修该卡 sources 或归档；处置记录进 Task 8 收口）。
 - [ ] **Step 6: plan smoke**：`python .claude/skills/llm-wiki/engine/compile.py --plan vault-test` → `to_compile` 0 / `alias_conflicts` 0。
 - [ ] **Step 7: vault-test 提交**：`git -C vault-test add -A && git -C vault-test commit -m "chore(vault-test): BL-60 迁移——av per-type 映射 rederive + pv force migrate（lint 三 rule 清零）"`。
@@ -592,13 +659,13 @@ git commit -m "docs: BL-60 文档面同步——refs 两件 + upgrade.md 迁移�
 
 **Files:** `vault/.compile-manifest.json` 迁移；`vault/wiki/concepts/agent-skills.md`（经 staging 改 frontmatter）；vault git commit。
 
-- [ ] **Step 1: 迁移**：`--rederive-raw-hashes vault` → 预期重算 ≈248 → `--migrate-protocol-version vault --force` → 预期 migrated ≈248 → `lint.py vault` → 三 rule 清零（既有 `confidence_collapse` 1 条维持）。
+- [ ] **Step 1: 迁移**：`--rederive-raw-hashes vault` → 预期重算 **249** 条目（manifest 实测 249 条全 str→dict；以脚本输出为准）→ `--migrate-protocol-version vault --force` → 预期 migrated 249 → `lint.py vault` → 三 rule 清零。**基线口径**：当前主 vault lint 实测 **0 finding**（2026-09-12）；迁移后应保持 0（如执行日出现既有 finding，维持原数不新增即可，如实记录）。
 - [ ] **Step 2: plan 基线**：`compile.py --plan vault` → `to_compile` 0。
 - [ ] **Step 3: 回锚 agent-skills**：
-  1. Read `vault/wiki/concepts/agent-skills.md` → 全文 cp 到 `vault/.staging/agent-skills.md`，两处改动：① frontmatter `sources` 列表末尾（`...渐进式披露的能力扩展/17：Skills_-_渐进式披露的能力扩展.md` 之后、闭合 `]` 之前）追加 `, raw/doc/archify-research-report.md`；② `updated:` 改执行当日日期。
+  1. `mkdir -p vault/.staging`（防 fresh clone 缺目录）→ Read `vault/wiki/concepts/agent-skills.md` → 全文 cp 到 `vault/.staging/agent-skills.md`，两处改动：① frontmatter `sources` 列表末尾（`...渐进式披露的能力扩展/17：Skills_-_渐进式披露的能力扩展.md` 之后、闭合 `]` 之前）追加 `, raw/doc/archify-research-report.md`；② `updated:` 改执行当日日期。
   2. `python .claude/skills/llm-wiki/engine/compile.py --journal-append 20260912-bl60-reanchor agent-skills updated vault --model glm-5.3 --tokens 2000`
   3. `python .claude/skills/llm-wiki/engine/compile.py --commit 20260912-bl60-reanchor vault` → 预期 1/0/0。
-- [ ] **Step 4: 回锚验收**：manifest 里 `agent-skills` 的 `adapter_version` == `{"web": <现值>, "doc": <现值>}`（两 key）；`lint.py vault` → 0（除既有 confidence_collapse）；`--plan vault` → 0。
+- [ ] **Step 4: 回锚验收**：manifest 里 `agent-skills` 的 `adapter_version` == `{"web": <现值>, "doc": <现值>}`（两 key）；`lint.py vault` → 0 finding；`--plan vault` → 0。
 - [ ] **Step 5: vault 提交**：`git -C vault add -A && git -C vault commit -m "fix(vault): BL-60 迁移 + agent-skills 回锚 doc raw——av 映射 {web,doc}，多源演化机器契约恢复（过渡约定作废）"`。
 
 ---
@@ -608,11 +675,12 @@ git commit -m "docs: BL-60 文档面同步——refs 两件 + upgrade.md 迁移�
 **执行者**：controller 亲跑。
 
 - [ ] **Step 1: 检测力验证（主 vault，BL-50 同款真机法）**：
-  1. 备份：`cp .claude/skills/llm-wiki/protocol/adapters/doc.md /tmp/doc.md.bak`（或 `$TEMP`）。
-  2. 改字节：向 doc.md 末尾 append `\n<!-- av 检测力验证 -->\n`。
-  3. `python .claude/skills/llm-wiki/engine/lint.py vault` → 预期：所有 doc 型锚定卡报 `adapter_stale`，**必须含 `agent-skills`**（回锚生效 + 过渡期盲区信号恢复的直接证明）；记录条数（预期 = doc 锚定卡数）。
-  4. 还原：`mv /tmp/doc.md.bak .claude/skills/llm-wiki/protocol/adapters/doc.md` → 再跑 lint → 恢复 0（除 confidence_collapse）。adapters 不进 pv，无需再 migrate。
-- [ ] **Step 2: 终态全量 pytest**：`.venv/Scripts/python.exe -m pytest tests/ -q` → 记录实际数（预期 309+11±2 passed + 5 skipped）。
+  1. **预演算基线**（只读，验收对照）：`python -c "import json;m=json.load(open('vault/.compile-manifest.json',encoding='utf-8'));print(sum(1 for e in m.values() if isinstance(e,dict) and any(p.startswith('raw/doc/') for p in list(e.get('raw_hashes',{}))+[e.get('origin') or ''])))"` → 预期 **2**（archify-research-report + 回锚后的 agent-skills）。
+  2. 备份：`cp .claude/skills/llm-wiki/protocol/adapters/doc.md /tmp/doc.md.bak`（或 `$TEMP`）。
+  3. 改字节：向 doc.md 末尾 append `\n<!-- av 检测力验证 -->\n`。
+  4. `python .claude/skills/llm-wiki/engine/lint.py vault` → 预期：doc 型锚定卡报 `adapter_stale`，**必须含 `agent-skills`**（回锚生效 + 过渡期盲区信号恢复的直接证明）；条数 == Step 1.1 预演算值。
+  5. 还原：`mv /tmp/doc.md.bak .claude/skills/llm-wiki/protocol/adapters/doc.md` → 再跑 lint → 恢复 0 finding。adapters 不进 pv，无需再 migrate。
+- [ ] **Step 2: 终态全量 pytest**：`.venv/Scripts/python.exe -m pytest tests/ -q` → 记录实际数（预期 309+14±2 passed + 5 skipped）。
 - [ ] **Step 3: CLAUDE.md 事实行**：「`lint.py`（**28 rule**）」→ 29；pytest 基线行改实际数。
 - [ ] **Step 4: 登记册收口**：BL-60 行 → ✅ + 日期 + 实施摘要（commit 链 + 两 vault 迁移数字 + 回锚 + 检测力验证条数）；BL-57 滚存项（lint.py 清单行）与 BL-51 B-M3、BL-57 N1 在维护日志 BL-60 收口条目内注明随批收口；维护日志追加条目。
 - [ ] **Step 5: spec 状态行**：「待实施」→「已实施（<执行日>，实施 plan `<本文件名>`）」。
@@ -627,7 +695,12 @@ git commit -m "docs: BL-60 收口——登记册 ✅ + CLAUDE.md 事实行（29 
 
 ## Self-Review（已执行）
 
-- **Spec 覆盖**：§3.1/§3.2→T1；§3.3 lint→T2、raw_lost→T3、plan→T1；§3.4/§6 迁移→T6/T7、回锚→T7、检测力→T8；§4 触面 pv 内→T4、pv 外→T5（CHANGELOG/overview/upgrade 全落）；§5 测试→T1-T3 各 Step；§6 前置步已在本 plan 落盘前完成（登记册 `cb23fc0`）。无缺口。
+- **Spec 覆盖**：§3.1/§3.2→T1；§3.3 lint→T2、raw_lost→T3、plan→T1；§3.4/§6 迁移→T6/T7、回锚→T7、检测力→T8；§4 触面 pv 内→T4、pv 外→T5（CHANGELOG/overview/upgrade 全落）；§5 测试→T1-T3 各 Step；§6 前置步已在本 plan 落盘前完成（登记册 `cb23fc0`）。~~无缺口~~（v1.0 此句经对抗审查证伪两处——SCHEMA:114 与 lint.py raw_index_filename 清单行被丢，v1.1 已补）。
 - **占位符**：无 TBD/「适当处理」；所有代码与落盘文本全文给出。
 - **类型一致**：`_derive_sources_fields` 三返回值在 T1 定义、T2 测试消费一致；`adapter_version_legacy` rule 名四处（lint 实现/接线/docstring/refs/SCHEMA）拼写一致。
 - **顺序依赖**：T1 内 helper+plan 同批落（避免 commit→plan 往返测试的红窗口）；T4 触 pv 后 T6/T7 才动 vault。
+
+## 修订记录
+
+- v1.0（2026-09-12）：初稿。
+- v1.1（2026-09-12）：双 subagent 对抗审查（代码判别性 A / 编排一致性 B）21 条 findings 经主会话逐条独立复核**全实证、零误报、全吸收**（1 条 no-op）——**Critical/Important**：T4 补 SCHEMA:114（BL-57 N1 的 SCHEMA 半句，spec 有而 plan 无 + T8 收口声称不实）；T2 补 lint.py 清单 `raw_index_filename` 滚存欠账行（同因）；T1 补 setup_seed.py **:336** else 分支（spec/plan v1.0 都只盯 :334/:339，manual 卡仍产 str）；T1/T2 补 4 测（plan 旧 str 自愈门、跨 type vouch——两测均 RED 判别；lint 全匹配零报；missing_key_reports 定性为回归护栏非 RED）。**Minor**：T2 Step 2「4 FAIL」→「3 FAIL+1 PASS」；T3 Step 2 `-k` 漏配 fallback 测名 + 测试落区锚修正；refs/lint.md:5 现无 adapter_stale 字样（改「新增」非「改写」）；overview 23 计数补 :13/:1215、:1261 一行两处、:13 行内 281 顺手同步；overview raw_lost 判据行实为 :892/:1081/:1273 三数据行；T7 预期 248→249（实测）+ 基线口径改「当前 0 finding」+ `mkdir -p .staging`；T8 检测力验证加预演算基线命令（预期 2）；upgrade.md 插入块改四反引号围栏防嵌套断裂；vault-test 计数落精确 27。
