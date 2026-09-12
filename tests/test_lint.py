@@ -101,7 +101,7 @@ def test_lint_manifest_bidirectional(tmp_path):
     _write_card(v, "concepts", "present1", _fm("present1"), "# present1\n")
     _write_manifest(v, {
         "ghost": {"type": "concept", "origin": "manual", "raw_hashes": {},
-                  "content_hash": "x", "adapter_version": "",
+                  "content_hash": "x", "adapter_version": {},
                   "last_session": "", "updated": "2026-07-13"},
     })
     rules = {f["rule"] for f in run_lint(str(tmp_path / "vault"))}
@@ -333,7 +333,7 @@ def test_refresh_topics_syncs_manifest(tmp_path, monkeypatch):
     _write_card(v, "topics", "t1", _topic_card_fm(), topic_body)
     _write_manifest(v, {
         "t1": {"type": "topic", "origin": "manual", "raw_hashes": {},
-               "content_hash": "oldhash", "adapter_version": "",
+               "content_hash": "oldhash", "adapter_version": {},
                "last_session": "", "updated": "2026-07-13"},
     })
     lint.main(["--refresh-topics", str(v)])
@@ -376,7 +376,7 @@ def test_lint_raw_lost_all_sources_lost(tmp_path):
     _write_manifest(v, {
         "ghost1": {"type": "concept", "origin": "raw/web/gone.md",
                    "raw_hashes": {"raw/web/gone.md": "abc"}, "content_hash": "x",
-                   "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
+                   "adapter_version": {}, "last_session": "", "updated": "2026-07-13"},
     })
     # raw/web/gone.md 不存在 → 全源失联
     findings = run_lint(str(v))
@@ -394,7 +394,7 @@ def test_lint_raw_lost_partial_sources_warning(tmp_path):
     _write_manifest(v, {
         "multi": {"type": "concept", "origin": "raw/web/exists.md",
                   "raw_hashes": {"raw/web/exists.md": "abc", "raw/web/gone.md": "def"},
-                  "content_hash": "x", "adapter_version": "",
+                  "content_hash": "x", "adapter_version": {},
                   "last_session": "", "updated": "2026-07-13"},
     })
     findings = run_lint(str(v))
@@ -411,7 +411,7 @@ def test_lint_raw_lost_all_present_no_finding(tmp_path):
     _write_manifest(v, {
         "ok": {"type": "concept", "origin": "raw/web/ok.md",
                "raw_hashes": {"raw/web/ok.md": "abc"}, "content_hash": "x",
-               "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
+               "adapter_version": {}, "last_session": "", "updated": "2026-07-13"},
     })
     findings = run_lint(str(v))
     assert not any(f["rule"] == "raw_lost" and f["slug"] == "ok" for f in findings)
@@ -424,11 +424,11 @@ def test_lint_references_archived(tmp_path):
                 "# active\n引用 [[archived-card]]\n")
     _write_manifest(v, {
         "active1": {"type": "concept", "origin": "manual", "raw_hashes": {},
-                    "content_hash": "x", "adapter_version": "",
+                    "content_hash": "x", "adapter_version": {},
                     "last_session": "", "updated": "2026-07-13"},
         "archived-card": {"type": "concept", "origin": "raw/web/gone.md",
                           "raw_hashes": {"raw/web/gone.md": "abc"}, "content_hash": "y",
-                          "adapter_version": "", "last_session": "",
+                          "adapter_version": {}, "last_session": "",
                           "updated": "2026-07-13", "archived": True, "archived_at": "2026-07-13"},
     })
     findings = run_lint(str(v))
@@ -448,7 +448,7 @@ def test_lint_archived_card_not_orphan(tmp_path):
         f"---\n{_fm('archived1')}\n---\n# archived\n", encoding="utf-8")
     _write_manifest(v, {
         "archived1": {"type": "concept", "origin": "manual", "raw_hashes": {},
-                      "content_hash": "x", "adapter_version": "",
+                      "content_hash": "x", "adapter_version": {},
                       "last_session": "", "updated": "2026-07-13",
                       "archived": True, "archived_at": "2026-07-13"},
     })
@@ -466,7 +466,7 @@ def test_lint_broken_link_not_archived(tmp_path):
                 "# c\n链到 [[truly-nonexistent]]\n")
     _write_manifest(v, {
         "card1": {"type": "concept", "origin": "manual", "raw_hashes": {},
-                  "content_hash": "x", "adapter_version": "",
+                  "content_hash": "x", "adapter_version": {},
                   "last_session": "", "updated": "2026-07-13"},
     })
     findings = run_lint(str(v))
@@ -683,7 +683,7 @@ def test_stale_not_triggered_by_pure_crlf_lf_drift(tmp_path):
     card = root / "wiki" / "c.md"
     card.write_bytes(b"# c\nbody\n")  # LF
     man = {"c": {"type": "source", "content_hash": compute_file_hash(card),
-                 "adapter_version": "", "raw_hashes": {}, "confidence": "medium",
+                 "adapter_version": {}, "raw_hashes": {}, "confidence": "medium",
                  "tags": [], "origin": "manual", "last_session": "", "updated": ""}}
     (root / ".compile-manifest.json").write_text(json.dumps(man), encoding="utf-8")
     # 磁盘 LF → CRLF（纯行尾漂移，内容不变）
@@ -707,7 +707,7 @@ def test_lint_raw_hashes_stale_detected(tmp_path):
         "src1": {"type": "concept", "origin": "raw/web/src1.md",
                  # 故意记一个错的 hash（≠ 磁盘真实 hash）→ 模拟「raw 已改 / 记录漂移」
                  "raw_hashes": {"raw/web/src1.md": "0" * 64},
-                 "content_hash": "x", "adapter_version": "",
+                 "content_hash": "x", "adapter_version": {},
                  "last_session": "", "updated": "2026-07-13"},
     })
     findings = run_lint(str(v))
@@ -727,7 +727,7 @@ def test_lint_raw_hashes_stale_not_triggered_when_match(tmp_path):
     _write_manifest(v, {
         "ok": {"type": "concept", "origin": "raw/web/ok.md",
                "raw_hashes": {"raw/web/ok.md": compute_file_hash(raw_p)},  # 记录 = 真实
-               "content_hash": "x", "adapter_version": "",
+               "content_hash": "x", "adapter_version": {},
                "last_session": "", "updated": "2026-07-13"},
     })
     findings = run_lint(str(v))
@@ -742,7 +742,7 @@ def test_lint_raw_hashes_stale_not_duplicated_when_raw_lost(tmp_path):
         "ghost1": {"type": "concept", "origin": "raw/web/gone.md",
                    # raw 文件不存在 + hash 也「对不上」（但失联优先走 raw_lost）
                    "raw_hashes": {"raw/web/gone.md": "0" * 64},
-                   "content_hash": "x", "adapter_version": "",
+                   "content_hash": "x", "adapter_version": {},
                    "last_session": "", "updated": "2026-07-13"},
     })
     # raw/web/gone.md 不存在
@@ -773,7 +773,7 @@ def _write_av_card(v, slug, av, raw_rel="raw/web/src.md", raw_type="web"):
 def test_adapter_stale_reports_when_adapter_changed(tmp_path):
     """BL-50：av=陈旧值（≠当前 adapters/web.md 指纹）→ 报 warning。"""
     v = _setup_lint_vault(tmp_path / "vault")
-    _write_av_card(v, "src1", "0" * 64)
+    _write_av_card(v, "src1", {"web": "0" * 64})
     findings = run_lint(str(v))
     stale = [f for f in findings if f["rule"] == "adapter_stale" and f["slug"] == "src1"]
     assert len(stale) == 1
@@ -786,7 +786,7 @@ def test_adapter_stale_clean_when_fresh(tmp_path):
     import compile as C
     v = _setup_lint_vault(tmp_path / "vault")
     fresh = C.compute_adapter_version(C.PROTOCOL_DIR / "adapters", "web")
-    _write_av_card(v, "src1", fresh)
+    _write_av_card(v, "src1", {"web": fresh})
     findings = [f for f in run_lint(str(v)) if f["rule"] == "adapter_stale"]
     assert not findings
 
@@ -797,7 +797,7 @@ def test_adapter_stale_manual_card_skipped(tmp_path):
     _write_card(v, "concepts", "m1", _fm("m1"), "# m1\n")
     _write_manifest(v, {
         "m1": {"type": "concept", "origin": "manual", "raw_hashes": {},
-               "content_hash": "x", "adapter_version": "",
+               "content_hash": "x", "adapter_version": {},
                "last_session": "", "updated": "2026-08-16"},
     })
     findings = [f for f in run_lint(str(v)) if f["rule"] == "adapter_stale"]
@@ -807,7 +807,7 @@ def test_adapter_stale_manual_card_skipped(tmp_path):
 def test_adapter_stale_archived_skipped(tmp_path):
     """BL-50：archived 条目跳过（与 raw_lost / raw_hashes_stale 一致）。"""
     v = _setup_lint_vault(tmp_path / "vault")
-    _write_av_card(v, "src1", "0" * 64)  # av 陈旧 + archived → 豁免
+    _write_av_card(v, "src1", {"web": "0" * 64})  # av 陈旧 + archived → 豁免
     m = json.loads((v / ".compile-manifest.json").read_text(encoding="utf-8"))
     m["src1"]["archived"] = True
     _write_manifest(v, m)
@@ -818,7 +818,7 @@ def test_adapter_stale_archived_skipped(tmp_path):
 def test_adapter_stale_no_adapter_file_empty_av(tmp_path):
     """BL-50：type 无 adapter 文件（cur=""==recorded ""）→ 相等不报。"""
     v = _setup_lint_vault(tmp_path / "vault")
-    _write_av_card(v, "src1", "", raw_rel="raw/nosuchtype/src.md", raw_type="nosuchtype")
+    _write_av_card(v, "src1", {"nosuchtype": ""}, raw_rel="raw/nosuchtype/src.md", raw_type="nosuchtype")
     findings = [f for f in run_lint(str(v)) if f["rule"] == "adapter_stale"]
     assert not findings
 
@@ -829,7 +829,7 @@ def test_adapter_stale_e2e_adapter_byte_change(tmp_path, monkeypatch):
     import shutil
     v = _setup_lint_vault(tmp_path / "vault")
     fresh = C.compute_adapter_version(C.PROTOCOL_DIR / "adapters", "web")
-    _write_av_card(v, "src1", fresh)
+    _write_av_card(v, "src1", {"web": fresh})
     # 拷协议到 tmp + 改 web.md 字节（防污染真 protocol/，先例 test_protocol_stale_e2e）
     tmp_proto = tmp_path / "proto"
     shutil.copytree(C.PROTOCOL_DIR, tmp_proto)
@@ -839,6 +839,88 @@ def test_adapter_stale_e2e_adapter_byte_change(tmp_path, monkeypatch):
     findings = run_lint(str(v))
     stale = [f for f in findings if f["rule"] == "adapter_stale" and f["slug"] == "src1"]
     assert len(stale) == 1
+
+
+def test_adapter_stale_multi_type_only_failed_type(tmp_path):
+    """BL-60 核心：跨 type 多源卡，仅失配 type 被报（web 现值 + doc 陈旧 → 只报 doc）。
+    旧代码（单值比对）下必挂——recorded 为 dict 时 str!=dict 恒真，web 也被报。"""
+    import compile as C
+    v = _setup_lint_vault(tmp_path / "vault")
+    av_web = C.compute_adapter_version(C.PROTOCOL_DIR / "adapters", "web")
+    # 建卡 + 2 web raw + 1 doc raw
+    _write_card(v, "concepts", "c1", _fm("c1"), "# c1\n")
+    (v / "raw" / "web").mkdir(parents=True, exist_ok=True)
+    (v / "raw" / "doc").mkdir(parents=True, exist_ok=True)
+    (v / "raw" / "web" / "a.md").write_text("a", encoding="utf-8")
+    (v / "raw" / "web" / "b.md").write_text("b", encoding="utf-8")
+    (v / "raw" / "doc" / "c.md").write_text("c", encoding="utf-8")
+    _write_manifest(v, {
+        "c1": {"type": "concept", "origin": "raw/web/a.md",
+               "raw_hashes": {"raw/web/a.md": "h1", "raw/web/b.md": "h2", "raw/doc/c.md": "h3"},
+               "content_hash": "x", "adapter_version": {"web": av_web, "doc": "0" * 64},
+               "last_session": "", "updated": "2026-09-12"},
+    })
+    findings = [f for f in run_lint(str(v)) if f["rule"] == "adapter_stale" and f["slug"] == "c1"]
+    assert len(findings) == 1
+    assert "doc" in findings[0]["msg"]
+    assert "web" not in findings[0]["msg"]
+
+
+def test_adapter_stale_missing_primary_raw_exempt(tmp_path):
+    """失联豁免：origin 指向不存在 raw（type 缺映射项）→ 不报 adapter_stale。"""
+    import compile as C
+    v = _setup_lint_vault(tmp_path / "vault")
+    av_web = C.compute_adapter_version(C.PROTOCOL_DIR / "adapters", "web")
+    _write_card(v, "concepts", "c1", _fm("c1"), "# c1\n")
+    (v / "raw" / "web").mkdir(parents=True, exist_ok=True)
+    (v / "raw" / "web" / "y.md").write_text("y", encoding="utf-8")
+    _write_manifest(v, {
+        "c1": {"type": "concept", "origin": "raw/doc/gone.md",
+               "raw_hashes": {"raw/web/y.md": "h"},
+               "content_hash": "x", "adapter_version": {"web": av_web},
+               "last_session": "", "updated": "2026-09-12"},
+    })
+    findings = [f for f in run_lint(str(v)) if f["rule"] == "adapter_stale"]
+    assert not findings
+
+
+def test_adapter_version_legacy_reports_str(tmp_path):
+    """旧单值 str → adapter_version_legacy 专项，且不误报 adapter_stale。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_av_card(v, "src1", "0" * 64)
+    findings = run_lint(str(v))
+    assert any(f["rule"] == "adapter_version_legacy" and f["slug"] == "src1" for f in findings)
+    assert not any(f["rule"] == "adapter_stale" and f["slug"] == "src1" for f in findings)
+
+
+def test_adapter_stale_missing_key_reports(tmp_path):
+    """映射缺该 type 键（recorded.get(t)=None）≠ 当前指纹 → 报。"""
+    v = _setup_lint_vault(tmp_path / "vault")
+    _write_av_card(v, "src1", {})  # 空 dict：键缺失
+    findings = [f for f in run_lint(str(v)) if f["rule"] == "adapter_stale" and f["slug"] == "src1"]
+    assert len(findings) == 1
+
+
+def test_adapter_stale_multi_type_all_fresh_zero(tmp_path):
+    """跨 type 多源卡全 type 现值 → 0 finding（本批核心判别的全匹配面）。
+    旧代码下 dict != str 恒真 → web/doc 双报 → assert not FAILS（RED 判别点）。"""
+    import compile as C
+    v = _setup_lint_vault(tmp_path / "vault")
+    av_web = C.compute_adapter_version(C.PROTOCOL_DIR / "adapters", "web")
+    av_doc = C.compute_adapter_version(C.PROTOCOL_DIR / "adapters", "doc")
+    _write_card(v, "concepts", "c1", _fm("c1"), "# c1\n")
+    (v / "raw" / "web").mkdir(parents=True, exist_ok=True)
+    (v / "raw" / "doc").mkdir(parents=True, exist_ok=True)
+    (v / "raw" / "web" / "a.md").write_text("a", encoding="utf-8")
+    (v / "raw" / "doc" / "c.md").write_text("c", encoding="utf-8")
+    _write_manifest(v, {
+        "c1": {"type": "concept", "origin": "raw/web/a.md",
+               "raw_hashes": {"raw/web/a.md": "h1", "raw/doc/c.md": "h3"},
+               "content_hash": "x", "adapter_version": {"web": av_web, "doc": av_doc},
+               "last_session": "", "updated": "2026-09-12"},
+    })
+    findings = [f for f in run_lint(str(v)) if f["rule"] == "adapter_stale"]
+    assert not findings
 
 
 # ============================================================================
@@ -855,7 +937,7 @@ def test_lint_raw_unanchored_warns_when_no_card(tmp_path):
     _write_manifest(v, {
         "c1": {"type": "concept", "origin": "raw/web/anchored.md",
                "raw_hashes": {"raw/web/anchored.md": "abc"}, "content_hash": "x",
-               "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
+               "adapter_version": {}, "last_session": "", "updated": "2026-07-13"},
     })
     findings = run_lint(str(v))
     unanchored = [f for f in findings if f["rule"] == "raw_unanchored"]
@@ -874,7 +956,7 @@ def test_lint_raw_unanchored_quiet_when_all_anchored(tmp_path):
     _write_manifest(v, {
         "c1": {"type": "concept", "origin": "raw/web/a.md",
                "raw_hashes": {"raw/web/b.md": "abc"}, "content_hash": "x",
-               "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
+               "adapter_version": {}, "last_session": "", "updated": "2026-07-13"},
     })
     findings = run_lint(str(v))
     assert not any(f["rule"] == "raw_unanchored" for f in findings)
@@ -891,7 +973,7 @@ def test_lint_raw_unanchored_skips_images_dir(tmp_path):
     _write_manifest(v, {
         "src1": {"type": "source", "origin": "raw/doc/pkg/index.md",
                  "raw_hashes": {"raw/doc/pkg/index.md": "abc"}, "content_hash": "x",
-                 "adapter_version": "", "last_session": "", "updated": "2026-07-13"},
+                 "adapter_version": {}, "last_session": "", "updated": "2026-07-13"},
     })
     findings = run_lint(str(v))
     assert not any(f["rule"] == "raw_unanchored" for f in findings)

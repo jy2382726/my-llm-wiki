@@ -5,7 +5,7 @@
 **以报告为主**（不阻断编译、不改卡 / raw / manifest）。**语义判断**（术语归一 / tag 合并建议 /
 语义近重复 / stale 复查）由 the agent 周期性跑（AGENTS §6）。
 
-**实现进度**：`run_lint`（28 类结构 Finding）已实现（T5e + M1 summary/topic_structure + M4 raw_lost/references_archived + Skill/vault 解耦 protocol_stale + raw_hashes_stale + raw_unanchored + isolated_source + alias_conflict + adapter_stale + BL-54/55 raw 双轴四 rule）；CLI `main`
+**实现进度**：`run_lint`（29 类结构 Finding）已实现（T5e + M1 summary/topic_structure + M4 raw_lost/references_archived + Skill/vault 解耦 protocol_stale + raw_hashes_stale + raw_unanchored + isolated_source + alias_conflict + adapter_stale + BL-54/55 raw 双轴四 rule）；CLI `main`
 已实现（T5f，默认跑 run_lint 报告 + 汇总）。`--refresh-topics`（F4）已实现：重生全库 topic 卡前两区
 （显式写动作，调 compile._regen_topics_two_zones）。配套延期：`--fix`（破坏性自动修，首交付仅报告）。
 语义层（术语归一 / tag 合并 / 语义近重复 / stale 复查）由 the agent 周期性跑（AGENTS §6），不在本脚本。
@@ -13,7 +13,7 @@
 复用 compile（同目录 import）：build_link_index（broken_link 解析）/ parse_card /
 load_manifest / _iter_wiki_cards。stdlib 优先（pathlib/re/datetime/fnmatch），runtime 零依赖。
 
-检查清单（28 rule，SCHEMA §7 / §10.2 / §9 / §8 / §4.4 / §5.3 / 附录 C3/C6）：
+检查清单（29 rule，SCHEMA §7 / §10.2 / §9 / §8 / §4.4 / §5.3 / 附录 C3/C6）：
     - orphan（0 入链 = 缺陷；topic/source 豁免；只计静态 [[wikilink]]）
     - isolated_source（source 卡无出链无入链 = 孤立；提示分层建模/融入或标 standalone；warning；BL-37；与 orphan 互补——orphan 豁免 source，本 rule 专查 source）
     - broken_link（[[x]] 经 slug 精确或 alias 大小写不敏感未命中）
@@ -32,7 +32,8 @@ load_manifest / _iter_wiki_cards。stdlib 优先（pathlib/re/datetime/fnmatch�
     - topic_structure（type=topic 卡缺 Dataview 块 / ![[嵌入]] / 静态 [[列表]] 任一区）
     - raw_lost（卡 raw_hashes 指向的 raw 文件不存在；全源失联=可归档候选，部分失联=警告）
     - raw_hashes_stale（raw 文件存在但 sha256 ≠ manifest 记录；raw 已改待重编；warning；与 raw_lost 互补——失联走 raw_lost 不重复报）
-    - adapter_stale（卡锚定 raw 的 type 对应 adapters/<type>.md 当前指纹 ≠ manifest adapter_version；adapter 文档改动后存量卡待重编；warning；BL-50；与 --plan 双比对同判据）
+    - adapter_stale（卡锚定**存在** raw 的 type 指纹 ≠ manifest av 映射该项；失联豁免；warning；多源逐 type）
+    - adapter_version_legacy（manifest av 为旧单值 str → 迁移提示；warning）
     - raw_unanchored（raw 文件存在但无任何卡锚定（raw_hashes/origin 均未引用）；orphan raw；warning；BL-36②；raw 视角，与 raw_lost/raw_hashes_stale 互补）
     - raw_type_unknown（raw 路径首段 ∉ 6 类封闭集；warning；BL-3）
     - references_archived（活跃卡 [[slug]] 指向归档卡；broken_link 改查 manifest 分流）
@@ -41,6 +42,7 @@ load_manifest / _iter_wiki_cards。stdlib 优先（pathlib/re/datetime/fnmatch�
     - raw_semantic_missing（被 source 型卡锚定的 raw 缺语义投影 tag；warning；BL-55）
     - mirror_drift（raw 语义 tag ≠ 锚定 source 卡 tags 投影现值（纯镜像不变式）；语义轴全缺时让位 raw_semantic_missing 不双报；warning；BL-55）
     - raw_prefix_collision（raw 正文出现 raw/ 或 wiki/ 前缀 inline tag——CSS 白名单压制前提被撞车；warning；BL-54）
+    - raw_index_filename（目录式 raw 文件名仍为 index.md——标题化残留，三级取值链全空除外；warning）
 
 真相源：protocol/SCHEMA.md（各 lint 规则落点）+ spec §7 + 附录 C6。
 """
@@ -483,29 +485,54 @@ def _check_raw_hashes_stale(manifest, vault_root, findings):
 
 
 def _check_adapter_stale(manifest, vault_root, findings):
-    """adapter_stale：卡锚定 raw 的 type 对应 adapter 当前指纹 ≠ manifest
-    adapter_version → warning（adapter 文档改动后存量卡潜伏待重编；与 --plan
-    双比对同判据，闭合「lint 0 ≠ plan 0」盲区）。manual 卡（无 raw 锚定）
-    不涉及；archived 跳过；adapter 文件缺失（cur=""==recorded）不报。
-    多源卡逐 type 比对，任一失配即报（对齐 plan to_compile 口径）。"""
+    """adapter_stale：卡锚定的**存在** raw 的 type 对应 adapter 当前指纹 ≠ manifest
+    adapter_version 映射该项 → warning（adapter 文档改动后存量卡待重编；与 --plan
+    双比对同判据）。多源卡逐 type 比对，任一失配即报。**失联豁免**：raw 文件不存在
+    则跳过该 raw（对齐 raw_hashes_stale「失联走 raw_lost 不重复报」——防「主源已删
+    × origin 无存在性检查」的永久误报镜像）。旧单值 str 格式走
+    adapter_version_legacy，本 rule 不报（分流防双报）。manual 卡（无锚定 raw）/
+    archived 跳过；adapter 文件缺失（cur ""==映射值 ""）不报；映射缺键一律报。"""
+    root = Path(vault_root)
     for slug, entry in manifest.items():
         if not isinstance(entry, dict) or entry.get("archived"):
             continue
+        recorded = entry.get("adapter_version", {})
+        if isinstance(recorded, str):
+            continue  # 旧格式走 adapter_version_legacy
         raw_paths = set(entry.get("raw_hashes", {}).keys())
         origin = entry.get("origin")
         if origin and origin != "manual":
             raw_paths.add(origin)
         if not raw_paths:
             continue  # manual 卡不涉及
-        recorded = entry.get("adapter_version", "")
-        stale_types = sorted({rp.split("/")[1] for rp in raw_paths
-                              if len(rp.split("/")) > 1
-                              and compute_adapter_version(
-                                  PROTOCOL_DIR / "adapters", rp.split("/")[1]) != recorded})
+        stale_types = set()
+        for rp in raw_paths:
+            parts = rp.split("/")
+            if len(parts) < 2:
+                continue
+            if not (root / rp).exists():
+                continue  # 失联走 raw_lost，不重复报
+            t = parts[1]
+            if recorded.get(t) != compute_adapter_version(PROTOCOL_DIR / "adapters", t):
+                stale_types.add(t)
         if stale_types:
             findings.append({"rule": "adapter_stale", "slug": slug,
                              "severity": "warning",
-                             "msg": f"adapter 已改（{', '.join(stale_types)}），卡待重编（跑 compile --plan）"})
+                             "msg": f"adapter 已改（{', '.join(sorted(stale_types))}），卡待重编（跑 compile --plan）"})
+
+
+def _check_adapter_version_legacy(manifest, findings):
+    """adapter_version_legacy：manifest 条目 adapter_version 为 str（旧单值格式，含 ""）
+    → warning，提示一次性迁移。新格式恒映射（manual/topic/entity 为 {}），str 检测
+    无歧义；`--rederive-raw-hashes` 迁移后永久 0。archived 跳过。"""
+    for slug, entry in manifest.items():
+        if not isinstance(entry, dict) or entry.get("archived"):
+            continue
+        if isinstance(entry.get("adapter_version", {}), str):
+            findings.append({"rule": "adapter_version_legacy", "slug": slug,
+                             "severity": "warning",
+                             "msg": "manifest adapter_version 为旧单值格式，"
+                                    "跑 compile --rederive-raw-hashes 一次性迁移"})
 
 
 def _check_raw_unanchored(manifest, vault_root, findings):
@@ -670,6 +697,7 @@ def run_lint(vault_root) -> list:
     _check_raw_lost(manifest, root, findings)
     _check_raw_hashes_stale(manifest, root, findings)
     _check_adapter_stale(manifest, root, findings)   # BL-50：av 陈旧盲区（lint 0 ≠ plan 0）
+    _check_adapter_version_legacy(manifest, findings)   # BL-60：旧格式迁移提示
     _check_raw_unanchored(manifest, root, findings)   # BL-36②：raw 视角查孤立 raw
     _check_confidence_collapse(cards, findings)
     _check_tier1_index(root, findings)
