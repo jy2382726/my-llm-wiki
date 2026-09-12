@@ -30,7 +30,7 @@ manifest 的 `adapter_version`（下称 av）是**单值**字段：`_derive_sour
 
 **目标**：
 - manifest av 忠实记录卡锚定的**全部** type 的 adapter 指纹（映射形态）；
-- lint `adapter_stale` 全类型检测力保持且**可满足**（跨 type 多源卡 lint 0 可达）；
+- lint `adapter_stale` 对**存在的**锚定 raw 全类型检测力保持且**可满足**（跨 type 多源卡 lint 0 可达；失联项豁免见 §3.3）；
 - plan 匹配口径同步映射化（顺带修正既有不精确：跨 type 卡现在能为它锚的每个 type 正确 vouch）；
 - 旧格式显式迁移（两库一次性）+ 自愈通道（未迁移 vault 不损坏）+ 外部用户指引（upgrade.md）；
 - 恢复 agent-skills 的 doc raw 锚定，过渡约定作废。
@@ -52,7 +52,8 @@ manifest 的 `adapter_version`（下称 av）是**单值**字段：`_derive_sour
 - **key = raw type**，value = 该 type 的 adapter 文件当前指纹（`compute_adapter_version` 本身不变，变的只是聚合形态）；
 - **映射项 = 卡 sources 中全部存在 raw 的 type 全集**——与 `raw_hashes` 同源派生、同「文件存在才记」口径（`_derive_raw_hashes` 先例）；同 type 多 raw 只一项（adapter 按 type 组织，per-raw 粒度冗余）；
 - **字段恒为 dict**：manual 卡 / topic / entity 短路卡 = `{}`——消除 str/dict 混形（混形正是单字段承载两种语义的温床）；
-- **旧 str = 待迁移态**：lint 走专项 rule（§3.3）、plan 恒不匹配（§3.3 自愈）。
+- **旧 str = 待迁移态**：lint 走专项 rule（§3.3）、plan 恒不匹配（§3.3 自愈）；
+- **检查集与映射口径对齐**：lint / plan 只对**磁盘存在**的锚定 raw 做 adapter 比对（§3.3 失联豁免）——否则「映射=存在源 type」×「检查集含 origin（不看存在性）」相乘，主源 raw 被删的卡会因 origin type ∉ 映射产生**新的永久误报**（BL-60 镜像回归，对抗审查 A-F1）。
 
 ### 3.2 写入端（单点改，四入口自动全通）
 
@@ -63,7 +64,9 @@ manifest 的 `adapter_version`（下称 av）是**单值**字段：`_derive_sour
 - `topic`/`entity` 短路：`("manual", {}, {})`（第三元素 `""` → `{}`）；
 - 其余（manual）：`{}`。
 
-四入口全走此 helper——commit（:1021）/ sync（:1635）/ rederive（:2015）自动生效；recover 注册块两处字面量 `"adapter_version": ""`（:2141/:2160）→ `{}`，函数 docstring 的「av 留空待下次 commit 重建」句同步。相关 docstring/usage 注释同步：compile.py :684-685、:695、:1009-1010、:1117、:1990-1991、:2385。
+四入口全走此 helper——sync（:1021）/ commit（:1635）/ rederive（:2015）自动生效；recover 注册块两处字面量 `"adapter_version": ""`（:2141/:2160）→ `{}`，函数 docstring 的「av 留空待下次 commit 重建」句同步。相关 docstring/usage 注释同步：compile.py :684-685、:695、:1009-1010、:1117、:1990-1991、:2385。
+
+**搬运口袋注记（审查 A-F7）**：`rename_card` 改名时整条目搬运（`manifest[new] = dict(entry)`，:1898）不经 helper——旧格式 str 会随改名存活至 rederive，由 `adapter_version_legacy` + rederive 兜住，无需改代码。
 
 ### 3.3 检查端
 
@@ -72,12 +75,14 @@ manifest 的 `adapter_version`（下称 av）是**单值**字段：`_derive_sour
 ```python
 recorded = entry.get("adapter_version", {})
 if isinstance(recorded, str): → 走 adapter_version_legacy（见下），本 rule 不报（分流，防双报）
-stale_types = {t for t in 锚定 raw 的 type 全集 if recorded.get(t) != compute_adapter_version(t)}
+stale_types = {t for t in 存在的锚定 raw（raw_hashes 键 + origin，磁盘存在者）的 type 全集
+               if recorded.get(t) != compute_adapter_version(t)}
 ```
 
-- 检测力与 BL-50 初衷一致（全类型），但现在**可满足**——写入端为每个 type 记了答案；
-- 豁免照旧：manual（无锚定 raw）不涉及、archived 跳过、adapter 文件缺失（cur `""` == 映射值 `""`）不报；
-- 缺 key 的条目按现行行为走 per-type 比对（`recorded.get(t)` 为 None ≠ 当前值 → 报 stale；rederive 后消除）——与旧 lint 对缺 key 条目的行为一致，不另设分支。
+- **失联豁免（显式设计，非顺带）**：raw 文件不存在则不参与 adapter 比对——对齐 `raw_hashes_stale` 的「失联走 raw_lost 不重复报」先例（lint.py:475-476 同款 `if not p.exists(): continue`）。不豁免则主源已删的卡因 origin type ∉ 映射产生**新的永久误报**（§3.1，审查 A-F1）；现状对照：旧 lint 对已删 origin 恒 match（同 type 指纹）静默——豁免后行为等价，**检测力无净损**；
+- 检测力与 BL-50 初衷一致（对存在的锚定 raw 全类型），但现在**可满足**——写入端为每个 type 记了答案；
+- manual（无锚定 raw）不涉及、archived 跳过；adapter 文件缺失豁免改精确口径：「**键存在且值为 `""`** 才与 cur `""` 相抵不报，**键缺失一律报**」（缺 key = 旧格式/异常态，rederive 后消除；与旧 lint 的唯一分歧角——缺 key 且该 type 无 adapter 文件——因 6 类 adapter 桩俱在而不可达，审查 A-F2/B-F13）；
+- **已知边界（接受）**：rederive 后失联源从 raw_hashes 除名、origin 悬空（frontmatter sources 仍列已删 raw）→ 无存在性信号——属 rederive「按磁盘真值收敛」的既定语义（与现状行为等价）；如需检测「origin 指向不存在文件 / frontmatter sources 悬空项」属新检测面，另行裁定非本批。
 
 **新 rule `adapter_version_legacy`**（lint 第 **29** rule，warning）：manifest 条目 av 为 str（旧单值格式，含 `""`——新格式下 str 不再出现，检测无歧义）→「manifest adapter_version 为旧单值格式，跑 `compile.py --rederive-raw-hashes <vault>` 一次性迁移」。独立于 `adapter_stale` 的理由：迁移期一眼可辨「格式问题 ≠ 真 stale」；迁移完成后永久 0。archived 跳过（与其他 manifest rule 一致）。
 
@@ -94,8 +99,8 @@ matched = raw_hashes.get(rel) == h and isinstance(av_rec, dict) and av_rec.get(r
 ### 3.4 迁移
 
 - **工具 = 现有 `--rederive-raw-hashes`**（零新命令）：helper 改后它自动产出 dict、幂等（重算值 == 现值不改 entry）、不动 content_hash/protocol_version；
-- **顺序铁律**：① 产品 repo 落 engine + 协议 → ② 两库 `--rederive-raw-hashes`（av 全量 dict 化）→ ③ 两库 pv force migrate（SCHEMA 字节变）→ ④ 验收（§6）；
-- **外部用户**：`docs/guides/upgrade.md` 新增小节——pull 新引擎后对每个 vault 跑一次 rederive；不跑的后果 = lint 报 `adapter_version_legacy` + plan 全量 to_compile（不损坏，自愈路径仍在）。
+- **顺序铁律**：① 产品 repo 落 engine + 协议 → ② 两库 `--rederive-raw-hashes`（av 全量 dict 化）→ ③ 两库 pv force migrate（SCHEMA 字节变）→ ④ 验收（§6）。**migrate 前不设 lint 验收点**——协议字节已变，中间态 lint 必然全卡 `protocol_stale`（终态单点验收，审查 B-F1）；
+- **外部用户**：`docs/guides/upgrade.md` 新增小节——pull 新引擎后对每个 vault 跑一次 rederive **+ `--migrate-protocol-version --force`**（pull 同时带来协议字节变，rederive 不动 pv，不配 migrate 则 lint 另报全卡 `protocol_stale`——后者 upgrade.md §3 既有指引）。不跑的后果 = lint 报 `adapter_version_legacy` + 全卡 `protocol_stale` + plan 全量 to_compile（不损坏，自愈路径仍在，审查 B-F6）。
 
 ## 4. 协议与文档触面（逐处）
 
@@ -109,21 +114,23 @@ matched = raw_hashes.get(rel) == h and isinstance(av_rec, dict) and av_rec.get(r
 | SCHEMA.md:585（§8.3） | 「比对当前 raw 的 sha256 + adapter_version…」 | 补「（映射按该 raw 的 type 取项比对）」 |
 | SCHEMA.md:604（§8.5） | adapter_stale 行（现描述含「多源卡逐 type 比对」） | 改映射判据描述 + **新增 `adapter_version_legacy` 行**（§8.5 rule 清单同步） |
 | AGENTS.md:35（§1①） | adapter_stale 描述句 | 同步映射语义 + legacy rule 提及 |
-| AGENTS.md:50（§1②d） | append-related 只描述「staging 占用自动并入」 | **捎 B-M3**：补五出口枚举（正常追加 / `merged_staging` 并入 / `skipped_idempotent` 幂等跳过——staging 或 wiki 基底已含该链；围栏块内字面量与 `[[slug\|` 转义管道形态不算已含（BL-52）/ `skipped_conflict` 乐观锁冲突 / `missing` 缺卡不复活）——与 compile.py:1369-1376 docstring 对齐 |
+| AGENTS.md:50（§1②d） | append-related 只描述「staging 占用自动并入」 | **捎 B-M3**：补五出口枚举——正常追加 / `merged_staging`（staging 占用自动并入）/ `skipped_idempotent`（staging 或 wiki 基底已含该链：`[[slug]]`、`[[slug|alias]]`、转义管道 `[[slug\|alias]]`、锚点 `[[slug#h]]` 均**算**已含；**围栏代码块内字面量不算**——剥围栏后判定）/ `skipped_conflict`（**双触发**：乐观锁基底失配；manifest 无条目→提示先 `--sync`）/ `missing`（wiki 卡缺失不复活）——与 compile.py:1366-1377 docstring 对齐（审查 B-F5/F8：v1.0 把转义管道写成「不算已含」，系笔误反了） |
+| SCHEMA.md:114（§3） | 标题化 sanitize 句已有「>80 截断」、缺「保留设备名」 | **捎 N1（SCHEMA 半句，触 pv）**：补「保留设备名追加 `_`」——与实现 `sanitize_filename`（ingest_front.py:143-157）对齐（审查 B-F2：v1.0 误放 pv 外表） |
 
 **pv 外（免费，当场改）**：
 
 | 文件:行 | 改动 |
 |---|---|
-| SCHEMA.md:114（§3） | **捎 N1**：标题化 sanitize 句补「保留设备名追加 `_`」 |
-| refs/ingest.md:16 | **捎 N1**：同款句补「保留设备名追加 `_`」+「>80 截断」（对齐实现 ingest_front.py:146，SCHEMA:114 已有截断） |
+| refs/ingest.md:16 | **捎 N1（refs 半句，pv 外）**：同款句补「保留设备名追加 `_`」+「>80 截断」（对齐实现 ingest_front.py:143-157；SCHEMA:114 已有截断、其半句在 pv 内表） |
 | refs/ingest.md:26-27 | av 描述句对齐映射 + **捎 B-M3**（append-related 五出口，与 AGENTS §1②d 同步） |
 | refs/lint.md:3/:5 | 「28 rule」→ **29** + rule 名单加 `adapter_version_legacy` |
 | lint.py:8/:16-43 | docstring「28 类」→ 29；检查清单补两行——`raw_index_filename`（**BL-57 滚存欠账**：第 28 rule 落地时未加清单行）+ `adapter_version_legacy` |
-| docs/guides/upgrade.md | 新增「manifest adapter_version 映射化」小节（§3.4） |
+| docs/guides/upgrade.md | §3 末追加小节（不重排既有编号）：迁移配方 = rederive + `--migrate-protocol-version --force`（§3.4）；**顺手修 §1 :9-10 既有事实错**——现文称 pv 含 `adapters/*.md`，实只 AGENTS+SCHEMA（compile.py:913-923；审查 B-F12） |
+| CHANGELOG.md | `[Unreleased]` 记 manifest av 映射化（变更）+ lint 第 29 rule `adapter_version_legacy`（新增）+ 升级迁移步骤（审查 B-F3） |
+| docs/project-overview.md | ① av 单值语义描述同步：:322（manifest 字段表）/ :761 / :780 / :905-939（--plan 伪代码贴了 `entry["adapter_version"] == av` 单值比对，须随引擎改）/ :1276（rule 表 adapter_stale 行）；② lint rule 计数陈旧表述 23→29 机械同步（:25/:201/:1259-1301/:1431/:1663/:1681/:1744 等 ~7 处，滞后三批）。**该文件更广的历史滞后非本批范围**（审查 B-F4/A-F6） |
 | docs/guides/phase-iii-test/setup_seed.py:334/:339 | 两行改产 `{}` 形态。**裁定：改**——BL-29 先例是「措辞不改」，本处是功能格式（不改则脚本产出旧格式 manifest，与新 engine 判定相抵）；2 行成本，不构成「解冻 Phase III 测试」 |
 
-**Skill 自闭环铁律**：上述协议/Skill 文档改动不引入任何项目 docs 引用（BL-# 等出处标注不落 Skill 文件；engine 脚本注释按既有授权例外）。
+**Skill 自闭环铁律**：上述协议/Skill 文档改动不引入任何项目 docs 引用。**表格「改动」单元格中的出处标注（BL-#/审查编号/行号引证）仅属 spec 元信息，落盘文本须另行起草、不含任何 BL-#/L#/spec 引用**——整格照抄即违约（2026-08-01 sweep 实测先例；engine 脚本注释按既有授权例外）。
 
 ## 5. 测试计划（TDD，RED→GREEN 判别性）
 
@@ -138,18 +145,20 @@ matched = raw_hashes.get(rel) == h and isinstance(av_rec, dict) and av_rec.get(r
 7. plan 映射匹配 → skipped；旧 str → to_compile（自愈）；跨 type 卡为非主源 type raw 正确 vouch；
 8. 端到端：staging 跨 type 卡 commit → manifest 映射正确 → lint 0 → 改 `adapters/doc.md` 一字节 → lint 报该卡（doc）→ 还原 → 0。
 
-**存量改造**：test_compile.py 约 6 处实质断言（:202-240 plan 往返 / :559-586 Critical#1 回归 / :1964 / :2010-2052 rederive / :2328-2348 多源 commit）+ 约 25 处 fixture `"adapter_version": ""` → `"adapter_version": {}`；test_lint.py BL-50 六测（:756-831）改映射语义 + fixture；setup_seed.py 2 行（§4）。
+**存量改造（审查 A-F3/A-F5/B-F11 校正）**：test_compile.py 实挂约 **11 处断言 / 8 个测试**——:202-240（plan 往返）/ :559-586（Critical#1 回归）/ :1954-1985（derive 组）/ :2010-2052（rederive）/ :2328-2348（多源 commit）**+ v1.0 漏列 3 测**：:1988-2005 `test_derive_sources_fields_topic_always_manual`（三断言 `av == ""`）、:2112 `test_commit_topic_origin_manual`、:2131 `test_recover_topic_origin_manual`——都钉 `""` 短路值，改 `{}` 后必挂；fixture `"adapter_version": ""` 全量 **45 处**（test_compile 28 + test_lint 17）逐条甄别——test_lint 的 ~11 处因断言按 rule 名过滤**不需改**；test_lint.py BL-50 六测区间实为 **:756-841**（第六测断言到 :841）；setup_seed.py 2 行（§4）。
 
 **基线**：309 passed + 5 skipped → 309 + N（≈10）passed + 5 skipped。
 
 ## 6. 迁移与验收（真实链路，不为验证造数据）
 
+**前置（spec 获批后即时，不待收口）**：更新登记册 BL-60 行——「三选一（未定）…倾向①」→「已拍板②（本 spec 链接）」+ 维护日志登记条目（BL-57 先例；审查 B-F7——防真相源与实施方向相左的矛盾窗口）。
+
 1. **pytest 全绿**（新基线）；
-2. **vault-test 先行**：rederive → lint 0（无 legacy）→ pv force migrate → lint 0；
+2. **vault-test 先行**：rederive → pv force migrate → **lint 0**（终态单点验收；migrate 前不设 lint 验收点，§3.4 顺序铁律）；
 3. **主 vault**：同法（rederive → migrate → lint 0）；
 4. **回锚 agent-skills**（拍板 #2）：doc raw 加回 frontmatter sources → staging + `--journal-append updated` + `--commit`（走正规编卡路径）→ **lint 0 + plan 0**——旧结构下此操作必报 `adapter_stale(doc)`，测试 #4 已钉住该语义，真机验收以「回锚后双 0」收口；
 5. **检测力验证**：改真 `adapters/doc.md` 一字节 → 主 vault lint 报**全部 doc 锚定卡（含回锚后的 agent-skills——过渡约定下被盲掉的信号恢复）** → 还原 → 0（BL-50 同款真实验证法）；
-6. **收口**：登记册 BL-60 → ✅（commit/日期/本 spec 链接）+ 过渡约定标注「已作废（回锚恢复锚定）」；CLAUDE.md 事实行更新（lint 28→29 rule / pytest 基线数）；BL-57 滚存项（lint.py 清单行）与 BL-51 B-M3、BL-57 N1 随批 ✅。
+6. **收口**：登记册 BL-60 → ✅（commit/日期/本 spec 链接）+ 过渡约定标注「已作废（回锚恢复锚定）」；CLAUDE.md 事实行更新（lint 28→29 rule / pytest 基线数）；CHANGELOG `[Unreleased]` 与 project-overview.md 按 §4 触面随批完成；BL-57 滚存项（lint.py 清单行）与 BL-51 B-M3、BL-57 N1 随批 ✅。
 
 ## 7. 风险与边界
 
@@ -157,8 +166,10 @@ matched = raw_hashes.get(rel) == h and isinstance(av_rec, dict) and av_rec.get(r
 - **rederive 幂等性**：已有机制（重算值 == 现值不改 entry）天然覆盖 dict 重算；
 - **pv force migrate 盲刷安全性**：本批协议变更仅 manifest 存储格式描述与 rule 文档，**零编卡规则影响**（卡内容不因 av 存储格式变）——BL-53 同型先例，force migrate 刷指纹即可、无需重编；
 - **adapter 文件缺失边界**：映射值 `""`（该 type 无 adapter 文件）与当前 `""` 相等不报；adapter 文件后来出现 → 报 stale（正确：该卡编于无 adapter 时代，语义已变）；
+- **主源被删边界（§3.1/§3.3 失联豁免的镜像面）**：lint 失联豁免防新增误报；rederive 后 origin 悬空无存在性信号 = 与现状等价的既定语义（§3.3 已知边界）；`rename_card` 整条目搬运使旧格式 str 随改名存活至 rederive（§3.2 注，legacy rule 兜住）；
 - **回滚**：两库 manifest 变更在 vault git 管理下可回滚；产品 repo 正常 revert。
 
 ## 8. 修订记录
 
 - v1.0（2026-09-12）：brainstorm 三问拍板后初稿落盘。
+- v1.1（2026-09-12）：双 subagent 对抗审查（引擎机制 A / 协议触面 B）19 条 findings 经主会话逐条独立复核**全部成立、零误报、全吸收**——A-F1（Critical）：失联豁免显式设计（防「主源已删 × origin 无存在性检查」的 BL-60 镜像误报）；A-F2/B-F13 缺 key 豁免精确口径；A-F3/A-F5/B-F11 测试清单与计数校正（11 断言/8 测、区间 :756-841、fixture 45 处）；A-F4/B-F9 commit/sync 行号标签互换；A-F7 rename_card 搬运口袋注记；B-F1 验收中间态「lint 0」不可达（改终态单点验收）；B-F2 SCHEMA:114 归位 pv 内表；B-F3/B-F4(A-F6) 补 CHANGELOG 与 project-overview.md 触面；B-F5 转义管道语义订正（**算**已含）；B-F6 外部用户配方补 migrate --force + protocol_stale 后果；B-F7 登记册即时更新前置步；B-F8 skipped_conflict 双触发器；B-F10 自闭环落点约束加强；B-F12 upgrade.md 插入点 + 顺手修 §1 既有 pv 描述错。
