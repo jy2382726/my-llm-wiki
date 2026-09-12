@@ -6,8 +6,7 @@
 
 - **代码版本**：repo 根跑 `python install.py --check`（报告含 `git describe` 输出），或直接
   `git describe --tags --always`。tag 语义见根目录 `CHANGELOG.md`。
-- **协议指纹**：`.claude/skills/llm-wiki/protocol/` 下 AGENTS.md / SCHEMA.md / adapters/*.md
-  的内容哈希（engine 的 `compute_protocol_version`）。**它才是「skill 与 vault 是否对齐」的
+- **协议指纹**：`.claude/skills/llm-wiki/protocol/` 下 AGENTS.md 与 SCHEMA.md 两文件的内容哈希（engine 的 `compute_protocol_version`；adapters 不进指纹）。**它才是「skill 与 vault 是否对齐」的
   机制真相**——见 §4。
 
 ## 2. skill 侧升级（产品 repo）
@@ -35,6 +34,19 @@ python .claude/skills/llm-wiki/engine/lint.py <vault>
 | 协议变更仅措辞 / 文档化（不影响卡内容语义） | 盲重编浪费 | `python .claude/skills/llm-wiki/engine/compile.py --migrate-protocol-version <vault> --force` 刷指纹 |
 
 > 判断依据与重编流程详见 `.claude/skills/llm-wiki/refs/ingest.md` 末「协议变更」。
+
+### manifest adapter_version 映射化
+
+某版本起 manifest `adapter_version` 从单值字符串改为按 raw type 的映射
+（`{"web": "<sha>"}`，多源卡各 type 一项）。skill 升级（`git pull`）后对每个 vault 跑：
+
+```bash
+python .claude/skills/llm-wiki/engine/compile.py --rederive-raw-hashes <vault>
+```
+
+并配合上表第 3 行的 `--migrate-protocol-version <vault> --force`（pull 同时带来协议
+字节变更）。不迁移的后果：lint 报 `adapter_version_legacy` + 全卡 `protocol_stale` +
+`--plan` 全量 to_compile——不损坏数据，重编或迁移后自愈。
 
 ## 4. 为什么不给 vault 记「skill 版本号」
 

@@ -15,3 +15,4 @@ tag / Release 发布流程随批 2（CI + 发布管理）落地；当前无 tag�
 
 ### 变更
 - README 重写（旧版为 Phase V 解耦前描述，已过时）。
+- manifest `adapter_version` 单值 → per-type 映射（跨 raw type 多源卡的结构性 lint 误报根治）；lint 新增 `adapter_version_legacy` 旧格式迁移提示（28→29 rule）；`raw_lost` 扩查 `origin`（rederive 后主源悬空不再静默）。已用 vault 跑 `compile.py --rederive-raw-hashes` 迁移，见 `docs/guides/upgrade.md`。
