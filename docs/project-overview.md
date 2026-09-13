@@ -1272,11 +1272,17 @@ compile.py --commit  ──►  重生全库 topic 卡的前两区
 | | `protocol_stale` | warning | 卡的 `protocol_version` ≠ 当前协议指纹（待重编清单） |
 | | `manifest_missing_entry` | warning | 卡存在但 manifest 未登记（跑 `--sync`） |
 | | `manifest_dangling_entry` | warning | manifest 有条目但卡文件缺失，或 type 不符 |
+| | `adapter_version_legacy` | warning | manifest `adapter_version` 为旧单值格式（str）→ 迁移提示（跑 `compile --rederive-raw-hashes` 一次性迁移） |
 | **raw / adapter 四 rule（互补）** | `raw_lost` | warning | 卡 `raw_hashes` 键 ∪ `origin` 指向的 raw 文件不存在（全源失联=可归档候选；部分失联=仅警告不归档） |
 | | `raw_hashes_stale` | warning | raw 存在但 sha256 ≠ manifest 记录（raw 已改待重编） |
 | | `raw_unanchored` | warning | raw 存在但无任何卡锚定（防派生卡漏记 `sources`） |
 | | `adapter_stale` | warning | 卡锚定存在 raw 的 type 指纹 ≠ manifest `adapter_version` 映射该项（失联豁免） |
 | **结构层护栏** | `raw_type_unknown` | warning | raw 路径首段 ∉ 6 类封闭集 |
+| | `raw_tag_missing` | warning | raw frontmatter 缺其落盘形态应产的路径轴 tag（语义树三轴；id 目录式与扁平仅 type 轴） |
+| | `raw_semantic_missing` | warning | 被 source 型卡锚定的 raw 缺语义投影 tag |
+| | `mirror_drift` | warning | raw 语义 tag ≠ 锚定 source 卡 tags 投影现值（纯镜像不变式；语义轴全缺时让位上一条不双报） |
+| | `raw_prefix_collision` | warning | raw 正文出现 `raw/` 或 `wiki/` 前缀 inline tag（CSS 白名单压制前提被撞车） |
+| | `raw_index_filename` | warning | 目录式 raw 文件名仍为 index.md（标题化残留；三级取值链全空除外） |
 | | `topic_structure` | warning | topic 三区结构缺区 |
 | | `tag_near_dup` | warning | tag 大小写近重复（`domain/AI` vs `domain/ai`） |
 | | `alias_conflict` | warning | 同一 alias（大小写不敏感）被 ≥2 卡声明（SCHEMA §4.4；plan 前置门 + lint 兜底） |
@@ -1291,6 +1297,8 @@ compile.py --commit  ──►  重生全库 topic 卡的前两区
 整张表只有两条 `error`（`broken_link` / `missing_frontmatter`），其余是 `warning`（须处理但不阻断）或 `info`（提示）。几个设计点值得拆开看：
 
 **raw 三 rule 的互补性 + adapter 漂移检测**。raw 与卡的关系有三个方向可能出错——卡指向不存在的 raw（`raw_lost`）、卡指向的 raw 内容变了（`raw_hashes_stale`）、raw 存在但没人指向它（`raw_unanchored`）。三条 rule 恰好覆盖三个失效方向，互不重复。第三条特别重要：派生卡（concept/query/howto）若忘了在 `sources` 里记 raw 路径，raw 就成无主孤儿，`raw_unanchored` 从 raw 侧反向兜住——否则 raw 静默漂移谁都不知道。`adapter_stale` 补上第四维：adapter 契约文件（`adapters/<type>.md`）改动后，存量卡的 `adapter_version` 潜伏陈旧——lint 与 `--plan` 双比对同判据，闭合「lint 0 finding ≠ raw/adapter 无漂移」的检测盲区。
+
+**raw tag 双轴五 rule（结构层护栏组）**。raw 层的 tag 体系是双轴 charter：**路径轴**按落盘形态分档（语义树 `raw/type|src|topic/<路径段>` 三轴；id 目录式与扁平仅 type 轴），由 commit/`--sync-raw-tags` 统一盖章，`raw_tag_missing` 查缺失；**语义轴**是被 source 型卡锚定的 raw 对锚定卡 tags 的纯镜像投影（词表治理单点在 wiki 侧、agent 零新判断），`raw_semantic_missing` 查缺、`mirror_drift` 巡检不变式（现值漂移）。配套两条护栏：`raw_prefix_collision` 守 CSS 白名单压制的前提（真 tag 必前缀——raw 正文出现带前缀 inline tag 会让「假 tag 必裸形态」的确定性失效）；`raw_index_filename` 守文件名标题化约定（目录式 raw 不再叫 index.md，tag 面板搜索可辨）。
 
 **链接图只扫 `wiki/` 活跃集**。归档卡（`archive/`）既不计入入链、也不判 orphan，引用归档卡的活跃卡由独立的 `references_archived` 报告（而非 `broken_link`）——把「软删除」和「真断链」区分开，避免归档操作误触发一片断链告警。
 
