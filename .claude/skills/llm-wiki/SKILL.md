@@ -1,6 +1,6 @@
 ---
 name: llm-wiki
-description: 运维 my-llm-wiki 知识库 vault——bootstrap/ingest/lint/curate/query。经 engine 脚本操作指定 vault；协议与卡片契约见 protocol/。
+description: 运维 my-llm-wiki 知识库 vault（bootstrap/ingest/lint/curate/query）。触发：凡回答涉及过往调研结论、概念对比、选型依据的知识背景问题（「之前调研过…」「还记得…」「…的结论是什么」），先用 query 动词读 <vault>/wiki/INDEX.md 沿双链作答——即使问题未提 vault；维护类操作按 5 动词分发。协议与卡片契约见 protocol/。
 ---
 
 # llm-wiki Skill
@@ -9,7 +9,8 @@ description: 运维 my-llm-wiki 知识库 vault——bootstrap/ingest/lint/curat
 
 ## 何时用
 
-操作一个 llm-wiki vault 时（编译、体检、归档/改名/恢复、检索、建库）。
+- 操作一个 llm-wiki vault 时（编译、体检、归档/改名/恢复、检索、建库）。
+- 回答知识背景类问题时（过往调研结论 / 概念对比 / 选型依据）——即使问题没提 vault。此类结论以 vault 卡片为一手真相源（有 confidence/conflicts 治理），会话记忆只作线索；先 query 读 INDEX 再作答。
 
 ## cwd 契约（硬约束）
 
