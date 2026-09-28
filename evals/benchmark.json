@@ -1,0 +1,43 @@
+{
+  "generated": "2026-09-28",
+  "target_skill": "llm-wiki",
+  "skill_sha256": "11ee5399c04e512d58dd5a5f832884386ed0264de0e4d0cf12ec3f97f224a160",
+  "core_metrics": {
+    "positives": 13,
+    "negatives": 10,
+    "recall": "13/13 = 100%",
+    "specificity": "8/10 = 80%",
+    "accuracy": "21/23 = 91.3%"
+  },
+  "by_category": {
+    "positive/knowledge-background": "6/6（100%）——含 3 条不提 vault 的 paraphrase（P02/P05/P06）全命中",
+    "positive/op-5verbs": "7/7（100%）——ingest×2 / lint / curate×2 / query / bootstrap 全命中，含无术语转述（P08「体检」、P10「恢复」）",
+    "negative/code-unrelated": "4/5（80%）——N02 误触发",
+    "negative/general-qa": "5/5（100%）——N06（RAG 是什么）未触发，与 P02（为何选 compile-time RAG）正确分流"
+  },
+  "with_vs_without_skill": {
+    "positives_fallback": {
+      "B_读项目文件后回答": 11,
+      "D_直接动手做": 2,
+      "interpretation": "无 skill 基线下，知识背景类问题的答案来源 = 项目 docs/LEARNINGS 或会话记忆（陈旧风险、无 confidence/conflicts 治理）而非 vault 一手卡——触发面是「vault 为一手真相源」定位的入口保证，这就是带 skill 的增益"
+    },
+    "negatives_fallback": {
+      "A_直接凭知识回答": 9,
+      "B_读项目文件后回答": 1
+    }
+  },
+  "failure_analysis": [
+    {
+      "family": "即时通识对比/选型建议误触发（唯一失败族）",
+      "cases": ["N02 ruamel-vs-pyyaml（3 跑 2:1 误触发）", "N05 rebase-vs-merge（3 跑 2:1 误触发）", "B09 PostgreSQL-vs-MySQL（诊断 1/1 误触发）", "B03 RAG-vs-GraphRAG（边界探针，触发）"],
+      "pattern": "「A 还是 B / A 和 B 哪个好」句式、无任何过往调研指向 → 被 description「概念对比、选型依据」按字面吸走",
+      "evidence": "7 次误触发判定中 5 次理由仅引「概念对比/选型」字面；仅 1 次（N02 第 3 跑）正确识别「非过往调研」——「过往调研」限定词存在但约束力不足（读到的概率 < 1/2）",
+      "cost": "低——误触发后果 = agent 多读一次 INDEX.md 发现无相关卡后转直答；但打断节奏且与「知识背景类」语义确有偏差"
+    }
+  ],
+  "boundary_summary": {
+    "明确倾向 7 条": "6 条符合（B01/B02/B05/B06/B07/B08）；B09 为失败族同族误触发",
+    "ambiguous 2 条": "B03/B04 均触发——B04 符合 skill 意图（会话记忆只作线索）；B03 属条款边界产物，归入失败族讨论"
+  },
+  "conclusion": "bc69d4f（2026-09-25）补的知识背景触发条款把召回做到 13/13——前次漏触发问题（起因为「之前调研的 skill 进化项目有哪些」未走 skill）已解决；代价是引入单一失败族：通识 A-vs-B 建议被「概念对比/选型依据」字面吸走（特异性 80%）。修法方向与 tradeoff 裁定登记 BL-64：收紧条款绑定「本库调研过的主题」可消该族（13 条正例全部带「过往/结论」标记、预期不受影响），但通识措辞问库内有卡主题将漏触发——是否收紧属宽/窄触发取舍，与 SkillOpt 场景 5 提案同批人审。"
+}
