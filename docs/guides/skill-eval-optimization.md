@@ -84,6 +84,8 @@
      /plugin install skillopt-sleep@skillopt-sleep
      ```
    > 机制澄清：marketplace 只管「slash 命令 + hook」这半边；**场景 3/4 的 `python -m skillopt_sleep` 直调必须有第 1 步的本地 clone**（引擎包 `skillopt_sleep/` 在仓库根，plugin cache 里没有）。第三方 marketplace auto-update 默认关闭：路线 a 更新靠自己的 `git pull`，路线 b 靠 `/plugin marketplace update skillopt-sleep`。
+   >
+   > **install 的 scope 选择**：会话内 `/plugin install` 不直接安装——打开面板让你选 scope。选 **local**（"Install for you, in this repo only"，条目写 `.claude/settings.local.json`，本机私有不进产品 repo）；shell 等价：`claude plugin install skillopt-sleep@skillopt-sleep --scope local`（shell 版不加 `--scope` 默认 user）。**不要选 user**：user 级会让 SessionEnd hook 在本机**所有项目**的每个会话触发，而本插件只服务于本项目。装完若提示激活，跑 `/reload-plugins`。
 3. **【Claude·项目会话】** 验证插件通路：
    ```
    /skillopt-sleep status
@@ -151,8 +153,10 @@
 1. **【终端·SKILLOPT_HOME】** mock 档 dry-run（零成本、零网络、不落任何 staging）：
    ```bash
    cd E:/AIProject/SkillOpt && python -m skillopt_sleep dry-run \
-     --project E:/AIProject/my-llm-wiki --backend mock --progress
+     --project E:/AIProject/my-llm-wiki --backend mock \
+     --target-skill-path .claude/skills/llm-wiki/SKILL.md --progress
    ```
+   （`--target-skill-path` 相对 `--project` 解析，指向被优化的 llm-wiki SKILL.md——不带此参数时引擎会 fallback 到全局管理 skill（`~/.claude/skills/skillopt-sleep-learned/`），replay 对象就不再是 llm-wiki；**从 dry-run 起就与场景 4 同轨**。replay/consolidate 阶段必须有目标 skill 文本，harvest/mine 阶段则不需要。）
    首次回看 72h transcript；历史不足时加 `--lookback-hours 0`（全历史，受 session 上限约束）。
 2. **【终端·SKILLOPT_HOME】** 导出任务文件供人工审核：
    ```bash
