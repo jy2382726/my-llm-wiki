@@ -18,3 +18,6 @@ __pycache__/
 
 # playwright-mcp 缓存（BL-3 起引入，不入仓）
 .playwright-mcp/
+# SkillOpt-Sleep 运行时产物（staging 提案报告与 handoff 轮归档，可再生；全局 state/checkpoint 在 ~/.skillopt-sleep/ 不受影响）
+.skillopt-sleep/
+.skillopt-sleep-handoff*
