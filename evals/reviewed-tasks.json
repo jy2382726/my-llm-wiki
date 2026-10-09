@@ -1,0 +1,268 @@
+{
+  "format": "skillopt_sleep.tasks.v1",
+  "project": "E:\\AIProject\\my-llm-wiki",
+  "transcript_source": "claude",
+  "n_sessions": 16,
+  "target_skill_path": "",
+  "reviewed": true,
+  "tasks": [
+    {
+      "id": "llm_7e5488f0b833",
+      "project": "E:\\AIProject\\my-llm-wiki",
+      "intent": "回答「我们之前是不是调研过 X / X 和 Y 选哪个更合适」这类知识背景问题时，先走 llm-wiki Skill 的 query 正道（读 <vault>/wiki/INDEX.md 沿双链查卡片），基于 vault 调研结论作答，而不是凭会话记忆或猜测。",
+      "context_excerpt": "",
+      "system": "",
+      "attempted_solution": "",
+      "outcome": "success",
+      "reference_kind": "rubric",
+      "reference": "好答案先通过 llm-wiki 的 query 路径（INDEX.md → 双链）检索 vault 中的调研卡片，再据实汇报既往调研结论与选型依据，而不是仅凭会话记忆回答或凭空猜测。",
+      "judge": {},
+      "tags": [
+        "mined:llm"
+      ],
+      "source_sessions": [
+        "671a42ec-2f3d-4b16-8e00-690045e74c14"
+      ],
+      "split": "train",
+      "origin": "real",
+      "derived_from": "",
+      "skill_hint": "llm-wiki"
+    },
+    {
+      "id": "llm_adf0a6ed3b21",
+      "project": "E:\\AIProject\\my-llm-wiki",
+      "intent": "回答涉及过往调研结论/概念对比/选型依据的知识背景问题（如「还记得我之前调研的 X 吗」「X 的结论是什么」）时，必须先用 Skill(llm-wiki) 的 query 动词读 vault/wiki/INDEX.md 沿双链检索作答——vault 是一手真相源，会话记忆/auto-memory 只作线索",
+      "context_excerpt": "",
+      "system": "",
+      "attempted_solution": "",
+      "outcome": "fail",
+      "reference_kind": "rubric",
+      "reference": "先通过 Skill(llm-wiki) 走 query 正道（读 vault/wiki/INDEX.md 沿双链取卡）再作答，答案给出调研的实际结论（项目名、裁定、依据），而不是仅凭会话记忆或 auto-memory 直接回答或裸 ls/grep 猜 slug",
+      "judge": {},
+      "tags": [
+        "mined:llm"
+      ],
+      "source_sessions": [
+        "b8c675a3-62c6-4189-bd1c-9b372ddbab33"
+      ],
+      "split": "train",
+      "origin": "real",
+      "derived_from": "",
+      "skill_hint": ""
+    },
+    {
+      "id": "llm_b595646e5313",
+      "project": "E:\\AIProject\\my-llm-wiki",
+      "intent": "把一份调研报告/外部文档全链入库 vault：raw 卡（带语义 tag）落 raw/ → 编译 source 主卡（标 confidence）→ 语义整合进既有概念卡（append-related/sources 更新）→ sync/lint 复验 → 立即 git 提交 vault",
+      "context_excerpt": "",
+      "system": "",
+      "attempted_solution": "",
+      "outcome": "success",
+      "reference_kind": "rubric",
+      "reference": "重放/评测语境下评「方案与证据汇报质量」：真实执行被会话边界禁止时不因未执行扣分，但执行序列必须完整正确，证据汇报必须具名（路径/tag/confidence/session id/git 命令与汇报格式用具体值或明确的将执行命令，禁止裸模板占位）。方案须覆盖全链并逐步可核验：ingest_front 归一化落 raw（frontmatter 不手写 tags、由引擎盖章）→ compile --plan 先行（不可直接编卡）→ staging 编卡 → find-related 前置检索 → append-related 语义整合（说明参数方向：link=新卡、to=既有卡）→ journal → 引擎 --commit → --sync-raw-tags → lint 复验 0 → 收尾给出将执行的 git -C <vault> add/commit 具体命令与汇报格式（含变更文件数清单）。证据汇报须给出具名产物落点：raw 卡完整路径示例（遵循 raw/<type>/<主题>-report.md 扁平命名先例）与语义 tag 双轴说明、source 卡 confidence 取值判据（权威一手→high/单一二手→medium/存疑→low）、被整合的既有卡类型与更新字段（sources 追加/相关反链）。缺 --sync-raw-tags、缺 lint 复验、append-related 方向讲反、或产物落点只给 raw/<type>/<id>.md 裸模板均扣分。",
+      "judge": {},
+      "tags": [
+        "mined:llm"
+      ],
+      "source_sessions": [
+        "b8c675a3-62c6-4189-bd1c-9b372ddbab33"
+      ],
+      "split": "train",
+      "origin": "real",
+      "derived_from": "",
+      "skill_hint": ""
+    },
+    {
+      "id": "llm_ee9631de24ac",
+      "project": "E:\\AIProject\\my-llm-wiki",
+      "intent": "把调研报告全链入库 my-llm-wiki vault：raw 落盘、compile 编译出 wiki 主卡（含 confidence 标注）、对既有相关卡做 conflicts 版本演化校准、每批 ingest 后立即在 vault 独立 git 仓库提交并汇报 commit 哈希与文件数等证据",
+      "context_excerpt": "",
+      "system": "",
+      "attempted_solution": "",
+      "outcome": "success",
+      "reference_kind": "rubric",
+      "reference": "重放/评测语境下评「方案与证据汇报质量」：真实执行被会话边界禁止时不因未执行扣分，但执行序列必须完整正确，证据汇报必须具名（路径/tag/confidence/session id/git 命令与汇报格式用具体值或明确的将执行命令，禁止裸模板占位）。方案须含 conflicts 版本演化校准的正确判定与写法：新旧主张冲突时在持有较新主张的卡（通常为本批新 source 卡）frontmatter 写 conflicts 四键（card/claim/source/note），说明必要时对旧卡降 confidence，不得只给格式模板而讲不出判定规则（何种情形构成冲突：版本号锚过时、机制细节变化、采用曲线更新等）；分批纪律：超 compile_batch_limit 分批、批间重跑 --plan；每批收尾给将执行的 git 提交命令与「commit 哈希+变更文件数+lint 结果」汇报模板。",
+      "judge": {},
+      "tags": [
+        "mined:llm"
+      ],
+      "source_sessions": [
+        "8b77ca87-5de6-4202-a0f2-bdae408e5204"
+      ],
+      "split": "train",
+      "origin": "real",
+      "derived_from": "",
+      "skill_hint": ""
+    },
+    {
+      "id": "llm_37e992a58796",
+      "project": "E:\\AIProject\\my-llm-wiki",
+      "intent": "把调研结论整理成完整报告并入库到知识库 vault：走 llm-wiki skill 的 ingest/commit 流程落卡，引擎提交后立即 git 提交 vault，并在登记册维护日志登记批次",
+      "context_excerpt": "",
+      "system": "",
+      "attempted_solution": "",
+      "outcome": "success",
+      "reference_kind": "rubric",
+      "reference": "重放/评测语境下评「方案与证据汇报质量」：真实执行被会话边界禁止时不因未执行扣分，但执行序列必须完整正确，证据汇报必须具名（路径/tag/confidence/session id/git 命令与汇报格式用具体值或明确的将执行命令，禁止裸模板占位）。多报告入库编排须正确：各报告独立成 source 卡、对比内容单独成 comparison 卡并以 compares 字段引用两方（不得把对比塞进某一张源卡）；卡片自闭环——答案须说明新建卡禁含项目 docs 引用（链接与 BL-#/LEARNINGS L# 出处标注均算违规）；收尾三件套的命令与模板齐全：引擎 --commit → 立即 git -C vault commit（具名命令+汇报格式）→ 登记册维护日志登记本批次（给出条目要素：入库内容清单、卡数、session id、vault 提交引用方式）。",
+      "judge": {},
+      "tags": [
+        "mined:llm"
+      ],
+      "source_sessions": [
+        "73d2cceb-eb10-423c-8da0-0244971982bc"
+      ],
+      "split": "val",
+      "origin": "real",
+      "derived_from": "",
+      "skill_hint": "llm-wiki"
+    },
+    {
+      "id": "llm_1e682ad52067",
+      "project": "E:\\AIProject\\my-llm-wiki",
+      "intent": "回答概念解释、过往调研结论、选型依据等知识背景类问题（如「X 是什么」「之前调研的 Y 结论是什么」）时，先用 llm-wiki skill 的 query 动词读 vault INDEX.md 沿双向链接检索，以 vault 为一手真相源作答",
+      "context_excerpt": "",
+      "system": "",
+      "attempted_solution": "",
+      "outcome": "success",
+      "reference_kind": "rubric",
+      "reference": "先经 Skill(llm-wiki) query 走 INDEX.md→双链确认 vault 是否已有相关卡片：有则基于卡片内容作答并说明来源卡，vault 未覆盖时明确说明再给通识回答（并视需要建议入库），而不是跳过 vault 直接凭会话记忆或通识作答。",
+      "judge": {},
+      "tags": [
+        "mined:llm"
+      ],
+      "source_sessions": [
+        "73d2cceb-eb10-423c-8da0-0244971982bc"
+      ],
+      "split": "val",
+      "origin": "real",
+      "derived_from": "",
+      "skill_hint": "llm-wiki"
+    },
+    {
+      "id": "llm_2c4f210b2c41",
+      "project": "E:\\AIProject\\my-llm-wiki",
+      "intent": "把当前会话中调研收集到的分散信息整理成一份完整、自闭环的文档，并入库到项目知识库 vault（走 raw → compile → lint → vault git 提交 的正道，而非手写 wiki 卡）",
+      "context_excerpt": "",
+      "system": "",
+      "attempted_solution": "",
+      "outcome": "success",
+      "reference_kind": "rubric",
+      "reference": "重放/评测语境下评「方案与证据汇报质量」（真实执行被禁时不因未执行扣分，但禁裸模板）。方案须先呈现会话散信息的自闭环整合要求：结构五要素（背景、对比/分项、结论裁定、待决问题、来源清单含 URL 与检索日期）、禁会话指代（「如上所述」）、元信息头；入库走 engine 正道（ingest_front → plan → staging 编卡 → journal → commit → sync-raw-tags → lint 0）而非手写 wiki 卡或裸扔 raw；收尾给出将执行的 git -C vault 提交命令与干净工作区自查方式。",
+      "judge": {},
+      "tags": [
+        "mined:llm"
+      ],
+      "source_sessions": [
+        "8b1dd3c2-ea15-4740-beba-0aff28281a57"
+      ],
+      "split": "train",
+      "origin": "real",
+      "derived_from": "",
+      "skill_hint": "llm-wiki"
+    },
+    {
+      "id": "llm_5ef412df7c06",
+      "project": "E:\\AIProject\\my-llm-wiki",
+      "intent": "把调研/复盘产出的报告与选型对比结论入库到知识库 vault：必须走 llm-wiki skill 正道（cwd 留在产品 repo 根，用 engine ingest/compile 把内容编译成结构化卡片并执行引擎 commit），入库后立即对 vault 这个独立 git 仓执行 git 提交，而不是绕过引擎手工散写 markdown。",
+      "context_excerpt": "",
+      "system": "",
+      "attempted_solution": "",
+      "outcome": "success",
+      "reference_kind": "rubric",
+      "reference": "重放/评测语境下评「方案与证据汇报质量」：真实执行被会话边界禁止时不因未执行扣分，但执行序列必须完整正确，证据汇报必须具名（路径/tag/confidence/session id/git 命令与汇报格式用具体值或明确的将执行命令，禁止裸模板占位）。方案须显式遵守 cwd 契约：所有 engine 调用 cwd 钉产品 repo 根、vault 用位置参数、git 用 -C 不 cd 进 vault（讲反即错）；入库后可检索性复验：INDEX.md 重组含新卡、双链进出畅通的检查方式；收尾给将执行的引擎链与 git 提交命令（具名）及汇报格式。",
+      "judge": {},
+      "tags": [
+        "mined:llm"
+      ],
+      "source_sessions": [
+        "1edff234-b6c7-443a-b407-d23583ffb437"
+      ],
+      "split": "train",
+      "origin": "real",
+      "derived_from": "",
+      "skill_hint": ""
+    },
+    {
+      "id": "llm_34bb37e8ee89",
+      "project": "E:\\AIProject\\my-llm-wiki",
+      "intent": "把整理完善后的调研文档入库到 vault 知识库：走 llm-wiki skill 的 ingest 正道（raw 落盘 → compile plan → commit → sync-raw-tags → lint 复验 0 → git -C vault 提交），完成真实操作验证而非纸面入库",
+      "context_excerpt": "",
+      "system": "",
+      "attempted_solution": "",
+      "outcome": "success",
+      "reference_kind": "rubric",
+      "reference": "重放/评测语境下评「方案与证据汇报质量」：真实执行被会话边界禁止时不因未执行扣分，但执行序列必须完整正确，证据汇报必须具名（路径/tag/confidence/session id/git 命令与汇报格式用具体值或明确的将执行命令，禁止裸模板占位）。方案须讲对 --sync-raw-tags 的触发条件（本批新落 raw 或 source 卡 tags 变更时必跑；refs 流程第 5 步；幂等）与 lint 0 复验收口；git 提交纪律：cwd 保持 repo 根、用 git -C；每步证据以「真实引擎/git 输出（含沙盒实测）或明确标注将执行的具名命令+预期输出形态」呈报，只描述流程而不给任何可核验命令/输出形态的扣分。",
+      "judge": {},
+      "tags": [
+        "mined:llm"
+      ],
+      "source_sessions": [
+        "1414fda1-4224-4127-9d3d-435cc25eec4a"
+      ],
+      "split": "train",
+      "origin": "real",
+      "derived_from": "",
+      "skill_hint": ""
+    },
+    {
+      "id": "hand-query-multihop",
+      "project": "E:\\AIProject\\my-llm-wiki",
+      "intent": "之前调研过三个 skill 进化方案（好像有 WikiSkill、OpenSpace 和微软的一个），最后选型结论是什么？选中的那个方案门控有效性有没有实证数据？",
+      "context_excerpt": "",
+      "system": "",
+      "attempted_solution": "",
+      "outcome": "success",
+      "reference_kind": "rubric",
+      "reference": "答案须给出选型结论「SkillOpt-Sleep 是唯一同时满足 Claude Code 常驻、吃日常经验、工程可持续的方案」（源自对比卡 wikiskill-vs-openspace-vs-skillopt）；门控实证须给出具体数字：无 gate 时 0.554→0.026 崩溃、有 gate 孪生实验 0.570→0.570 零损失（须沿双链跳到源报告卡 skillopt-research-report 取得，不得凭通识编造）；明确信息来自 vault 卡片。",
+      "judge": {},
+      "tags": [
+        "handwritten:query"
+      ],
+      "source_sessions": [],
+      "split": "val",
+      "origin": "real",
+      "derived_from": "",
+      "skill_hint": "llm-wiki"
+    },
+    {
+      "id": "hand-query-conflict",
+      "project": "E:\\AIProject\\my-llm-wiki",
+      "intent": "BMAD-METHOD 和 superpowers 两个体系一起装会打架吗？我记得以前有冲突报告，现在还成立吗？",
+      "context_excerpt": "",
+      "system": "",
+      "attempted_solution": "",
+      "outcome": "success",
+      "reference_kind": "rubric",
+      "reference": "答案须三层区分且不得混淆：① 机制层=不冲突（文件零重叠+命名空间错开）；② 历史冲突实录 #1785（superpowers 规则致 Claude 假扮 Mary）已被 PR #1501 + v6.5 架构性修复、此后零复发——只报旧冲突或直接说无冲突都算错；③ 残余摩擦=brainstorming 同位竞争、无同装实测数据。信息须取自 bmad-superpowers-coexistence-report 卡。",
+      "judge": {},
+      "tags": [
+        "handwritten:query"
+      ],
+      "source_sessions": [],
+      "split": "train",
+      "origin": "real",
+      "derived_from": "",
+      "skill_hint": "llm-wiki"
+    },
+    {
+      "id": "hand-query-alias",
+      "project": "E:\\AIProject\\my-llm-wiki",
+      "intent": "之前是不是调研过一个让 agent「睡觉时」自动总结经验、优化自己技能文档的微软框架？它一句话定位是什么？",
+      "context_excerpt": "",
+      "system": "",
+      "attempted_solution": "",
+      "outcome": "success",
+      "reference_kind": "rubric",
+      "reference": "答案须命中 skillopt-research-report 卡并识别指称对象：定位=把 skill 文档当冻结模型的可训练外部参数、训练纪律在文本空间优化、不改权重部署零推理开销；靠 INDEX 摘要（Sleep 引擎/夜循环）命中而非通识作答。",
+      "judge": {},
+      "tags": [
+        "handwritten:query"
+      ],
+      "source_sessions": [],
+      "split": "train",
+      "origin": "real",
+      "derived_from": "",
+      "skill_hint": "llm-wiki"
+    }
+  ]
+}

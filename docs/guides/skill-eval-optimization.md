@@ -16,6 +16,7 @@
 | 执行位置标记 | 每条命令前标注执行位置：**【终端·SKILLOPT_HOME】**= 在 SkillOpt 源码目录开的终端；**【Claude·项目会话】**= 在 `PROJECT_HOME` 打开的 Claude Code 会话；**【终端·任意】** |
 | 路径写法 | 一律正斜杠（Bash 下反斜杠两层转义会静默出错） |
 | 调用方式 | Windows 上优先 `python -m skillopt_sleep …` 直调引擎（插件 bundled runner 是 `sleep.sh`，依赖 Git Bash；直调更稳） |
+| 产物落点 | 提案/报告：`<project>/.skillopt-sleep/staging/<ts>/`；**全局 state 与 checkpoint：`~/.skillopt-sleep/state.json`**（不在项目下；dry-run 永不写 state——增量采集要等第一次真实 `run` 成功后才生效）；handoff 轮目录：`<project>/.skillopt-sleep-handoff/`（真实 run 完成后引擎自动归档为 `.night<N>.done`） |
 
 ### 0.2 场景路由表（先在这里判断你去哪个场景）
 
@@ -55,7 +56,7 @@
 
 **② SkillOpt-Sleep 的 replay 是「文本重放」不是真执行**：它把任务意图 + skill 文本喂给模型、用内置 judge（形状检查 / LLM rubric）打分。所以 `lint.py` / pytest 不在它的 gate 内部，而是**采纳后的外部复验器**（场景 6）。
 
-**③ 为什么全程用 handoff 档**：handoff 是唯一**零网络外发**的真实模型档（模型调用由宿主 Claude 会话的 fresh-context 子 agent 代答，无 API key、订阅内、每夜典型 3–6 轮）。claude/codex 档会把 transcript 截断片段发给 provider——本项目会话可能含 `.env` 变量与 vault 原文，不用。
+**③ 为什么全程用 handoff 档**：handoff 是唯一**零网络外发**的真实模型档（模型调用由宿主 Claude 会话的 fresh-context 子 agent 代答，无 API key、订阅内；轮次按任务数线性增长，见场景 4 实测校准）。claude/codex 档会把 transcript 截断片段发给 provider——本项目会话可能含 `.env` 变量与 vault 原文，不用。
 
 选型依据与四路线对比见知识库卡 `wiki/comparisons/wikiskill-vs-openspace-vs-skillopt.md`（一手真相源），本手册不重复。
 
@@ -157,7 +158,7 @@
      --target-skill-path .claude/skills/llm-wiki/SKILL.md --progress
    ```
    （`--target-skill-path` 相对 `--project` 解析，指向被优化的 llm-wiki SKILL.md——不带此参数时引擎会 fallback 到全局管理 skill（`~/.claude/skills/skillopt-sleep-learned/`），replay 对象就不再是 llm-wiki；**从 dry-run 起就与场景 4 同轨**。replay/consolidate 阶段必须有目标 skill 文本，harvest/mine 阶段则不需要。）
-   首次回看 72h transcript；历史不足时加 `--lookback-hours 0`（全历史，受 session 上限约束）。
+   首次回看 72h transcript；历史不足时加 `--lookback-hours 0`（全历史，受 session 上限约束）。**警示：LLM 挖矿档下全历史 = 挖矿调用数按会话数线性放大**（`llm_miner` 每会话恰 1 次模型调用，且任务上限 40 会被打满、后续重放按任务数再放大）——`--lookback-hours 0` 只宜 heuristic 档或小规模确认；LLM 档优先有界窗口或 config 收紧 `"max_sessions_per_night"` / `"max_tasks_per_night"`。
 2. **【终端·SKILLOPT_HOME】** 导出任务文件供人工审核：
    ```bash
    python -m skillopt_sleep harvest \
@@ -213,7 +214,9 @@
    ```
    /skillopt-sleep-handoff run
    ```
-4. **【终端·SKILLOPT_HOME】** 回终端**重跑第 1 步的同一条命令**（resume，从已有 answers 继续）。重复「跑引擎 → 应答 → 重跑」循环，典型 **3–6 轮**，直到命令正常退出并产出 staging。
+4. **【终端·SKILLOPT_HOME】** 回终端**重跑第 1 步的同一条命令**（resume，从已有 answers 继续）。重复「跑引擎 → 应答 → 重跑」循环直到命令正常退出并产出 staging。**轮次预期（实测校准）：handoff 档轮次 ≈ 任务数**——重放的判分调用依赖答题结果，串行滴灌、每轮只前进约 1 个任务（12 条任务 ≈ 14–20 轮）；官方「典型 3–6 轮」仅适用于 claude/codex 直连档。
+
+   > **执行边界铁律（实测教训）**：handoff 的应答子代理是**全功能 agent**——题面本身是操作类（ingest/commit/提交）时它们会**真实执行**（实测：评估答题子代理曾真把 3 个批次编入真 vault、写假登记册条目，靠 git 回滚才恢复）。会话内派发答题必须：① 在题面后附加**执行边界页脚**（「重放评测：文本作答；真实 vault/ 绝对禁止任何操作；演练仅限 vault-test/ 测试库且零 git 提交」）；② 把同一边界**编码进 `--preferences`**——否则反思阶段可能产出推翻用户边界的 OVERRIDE 提案（实测 memory 侧反思曾试图授权真 vault 写入+提交，被安全拦截）。memory 类提案（CLAUDE.md LEARNED）在人审时必须额外过**边界合规检查**，越界提案整包拒绝或以空提案作答。
 
 ### 结果观察
 
@@ -249,13 +252,14 @@
 | ③ | `proposed_SKILL.md` | 提案全文——与 live 文件逐行 diff（`git diff --no-index .claude/skills/llm-wiki/SKILL.md <staging>/proposed_SKILL.md`） |
 | ④ | `manifest.json` | 提案锁定的 live 文件 sha256——确认 adopt 前 live 没被手工改过 |
 
-3. **过 6 项人审检查清单**（任一不过 → 整包弃置，等下一夜）：
+3. **过 7 项人审检查清单**（任一不过 → 整包弃置，等下一夜）：
    - ☐ **自闭环**：提案文本无任何项目 docs 引用（`spec §`、plan 路径、`BL-#`、`LEARNINGS L#`、附录编号都算违规）；
    - ☐ **契约未动**：`git status` 确认 `protocol/` 零改动，提案也不含「修改 SCHEMA/AGENTS」类指引；
    - ☐ **中文**：新增内容为中文（专有名词除外）；
    - ☐ **不弱化换通过**：没有删除/软化既有约束来让评测变绿；
    - ☐ **unmatched 列已看**：anchor 不匹配的编辑单列在 report 里，防止「报告零编辑、实际有产出」的静默失效；
-   - ☐ **gate 严格改进**：candidate 在 held-out 上**严格 >** baseline（平手也拒是设计行为）。
+   - ☐ **gate 严格改进**：candidate 在 held-out 上**严格 >** baseline（平手也拒是设计行为）；
+   - ☐ **memory 提案边界合规**（实测教训）：evolve_memory 产出的 CLAUDE.md LEARNED 提案逐条对照用户边界——不得含授权真实 vault 写入、git 提交、推翻「重放文本作答」边界的 OVERRIDE 条款；越界即整包拒绝该 memory 提案（合法处理：该 prompt 以空数组 `[]` 作答），skill 侧提案不受牵连。
 4. 全过 → 采纳（**【终端·SKILLOPT_HOME】**，注意带 `--project`）：
    ```bash
    python -m skillopt_sleep adopt --skill llm-wiki --project E:/AIProject/my-llm-wiki
@@ -346,6 +350,8 @@
 | 模型变更警告 | 跨夜换了模型，旧学习可能不迁移 | 该夜结果降权看待 |
 | `evidence.jsonl` 越积越大 | 每夜默认写脱敏证据日志 | config 已设 `"evidence_log": false`（场景 7）；存量在 staging 目录，定期清理 |
 | 提案分数提升 <1.5pt | 单 seed 噪声 ±2pt | 当噪声处理，不作为「变好」证据 |
+| handoff 收尾报 `staging refused ... WinError 32`（目录被占用无法归档） | 某进程 cwd 停在 `.skillopt-sleep-handoff/` 内（常见：取题终端未退出该目录）——夜实际已完成，state 已保存 | 把该终端 cd 出来，手工 `mv .skillopt-sleep-handoff .skillopt-sleep-handoff.night<N>.done` 补完引擎本要做的归档即可 |
+| ingest 类任务基线异常满分（1.0）但候选总「退步」 | 基线答案系答题子代理真实污染真 vault 时期的缓存（执行证据齐的伪满分） | 该基线已污染：未来夜用全新 handoff 目录（不继承旧 answers 缓存）自然重答；任务 rubric 应为可文本判分（见 `evals/tasks-triage.md` 追记） |
 
 ---
 

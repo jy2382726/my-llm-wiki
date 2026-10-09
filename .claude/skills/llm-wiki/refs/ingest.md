@@ -28,6 +28,20 @@ token 从 mineru.net → 头像 → API 管理 → 创建（精准解析，免�
 4. `python .claude/skills/llm-wiki/engine/compile.py --commit <sid> <vault>` → 原子落盘 + 更新 manifest/INDEX/log + 清空 journal。提交卡写当前 protocol_version。
 5. **commit 后补语义轴盖章（幂等，两触发形态）**：本批**新落了 raw**（commit 内盖章时语义轴投影只看 manifest，新 source 卡彼时仍在 staging）**或改动了既有 source 卡的 tags**（含词表治理，SCHEMA §3 既有约定）→ `python .claude/skills/llm-wiki/engine/compile.py --sync-raw-tags <vault>` 把 raw 语义轴对齐到 source 卡现值 → 复验 `lint.py <vault>` **0 finding** 作批次收尾。无此两形态的批次可跳过本步。
 
+## 批次收尾：git 提交与证据呈报
+
+引擎 `--commit` 后**立即对 vault 独立 git 仓提交**（引擎提交 ≠ git 提交，不积压工作区；cwd 保持 repo 根、用 `git -C <vault>` 不 cd 进 vault）：
+
+    git -C <vault> add -A
+    git -C <vault> commit -m "ingest: <批次简述>（raw N + 卡 N + 反链 N；lint 0）"
+
+随后向用户**呈报实际捕获值、禁模板占位**（这是批次可核验的唯一形态）：
+
+- raw 卡：完整真实路径 + 盖章后的语义 tag 轴（不止于 `raw/<type>/<id>.md` 模板）；
+- 卡：source 主卡 slug、confidence 取值与判据；append-related 实改的既有卡清单（slug + 五出口计数：正常追加 / staging 并入 / 幂等跳过 / 冲突 / 缺卡）；
+- 复验：lint 实际输出（0 finding）、复跑 `--plan` 清单为空；
+- 提交：本批 session id；git 提交后呈报短哈希与变更文件数（取自 `git -C <vault> show --stat`）。
+
 ## 协议变更后的重编
 
 改了 `protocol/` 后，`lint <vault>` 的 `protocol_stale` 列出落后卡 → 对这些卡重跑 ingest（plan 会因 protocol 变 → adapter/内容判定而标 to_compile，或手动重写 staging + commit）→ 提交后其 protocol_version 刷新、掉出清单。
